@@ -228,11 +228,17 @@ export function nextWorkoutDeleteMarkers(
  * by id). Only what the caller changed is applied: workouts it added or edited replace the relay
  * copy, and workouts it removed are dropped. Everything else comes from [remote], so a workout
  * made or deleted on the phone after the page loaded is not undone by a save from a stale tab.
+ *
+ * A workout this page loaded and left alone that is missing from [remote] stays unless
+ * [remoteDeleted] marks it deleted: every delete publishes a marker, so a missing workout without
+ * one means the re-read came back short (a relay returned only its newest events), and dropping it
+ * would publish an index without it.
  */
 export function rebaseWorkoutSave(
   loadedById: ReadonlyMap<string, string>,
   next: Workout[],
   remote: Workout[],
+  remoteDeleted: WorkoutDeleteMarkers = {},
 ): Workout[] {
   const nextIds = new Set(next.map((workout) => workout.id));
   const removed = new Set([...loadedById.keys()].filter((id) => !nextIds.has(id)));
@@ -241,7 +247,13 @@ export function rebaseWorkoutSave(
     if (!removed.has(workout.id)) merged.set(workout.id, workout);
   }
   for (const workout of next) {
-    if (loadedById.get(workout.id) !== JSON.stringify(workout)) merged.set(workout.id, workout);
+    const changed = loadedById.get(workout.id) !== JSON.stringify(workout);
+    if (changed) {
+      merged.set(workout.id, workout);
+    } else if (!merged.has(workout.id)) {
+      const kept = withoutDeletedWorkouts([workout], remoteDeleted);
+      if (kept.length > 0) merged.set(workout.id, workout);
+    }
   }
   return [...merged.values()];
 }
@@ -384,12 +396,27 @@ export function buildWorkoutLibraryPublishEntries(
   libraryUpdatedAtEpochSeconds: number,
   changedWorkoutIds?: ReadonlySet<string>,
   deletedWorkouts: WorkoutDeleteMarkers = {},
+  keepListedIds: readonly string[] = [],
 ): WorkoutLibraryPublishEntry[] {
+  // Ids the relay index lists whose shards this page never read stay listed, so a short read
+  // cannot drop them from every device's library.
+  const workoutIds = workouts.map((w) => w.id);
+  const present = new Set(workoutIds);
+  for (const id of keepListedIds) {
+    if (!present.has(id) && deletedWorkouts[id] == null) {
+      workoutIds.push(id);
+      present.add(id);
+    }
+  }
   if (workouts.length === 0) {
     return [
       {
         d_tag: WORKOUTS_LIBRARY_D_TAG,
-        plaintext: workoutLibraryIndexPayload([], libraryUpdatedAtEpochSeconds, deletedWorkouts),
+        plaintext: workoutLibraryIndexPayload(
+          workoutIds,
+          libraryUpdatedAtEpochSeconds,
+          deletedWorkouts,
+        ),
       },
     ];
   }
@@ -402,7 +429,7 @@ export function buildWorkoutLibraryPublishEntries(
   entries.push({
     d_tag: WORKOUTS_LIBRARY_D_TAG,
     plaintext: workoutLibraryIndexPayload(
-      workouts.map((w) => w.id),
+      workoutIds,
       libraryUpdatedAtEpochSeconds,
       deletedWorkouts,
     ),
@@ -495,12 +522,15 @@ function parseDeleteMarkersFromMaster(masterPlaintext: string | null | undefined
 export function parseWorkoutLibraryFromAppDataRecords(records: AppDataRecordLike[]): {
   workouts: Workout[];
   deletedWorkouts: WorkoutDeleteMarkers;
+  /** Ids the index lists, including any whose shards were not in [records]. */
+  listedIds: string[];
 } {
   const master = records.find((r) => r.d_tag === WORKOUTS_LIBRARY_D_TAG);
   const deletedWorkouts = parseDeleteMarkersFromMaster(master?.plaintext);
   return {
     workouts: withoutDeletedWorkouts(parseListedWorkouts(records), deletedWorkouts),
     deletedWorkouts,
+    listedIds: (master?.plaintext ? listedWorkoutIds(master.plaintext) : null) ?? [],
   };
 }
 

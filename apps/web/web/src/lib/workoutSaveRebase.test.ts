@@ -29,10 +29,14 @@ describe("rebaseWorkoutSave", () => {
   });
 
   it("does not bring back a workout deleted on the phone", () => {
-    expect(ids(rebaseWorkoutSave(loaded([a, b]), [a, b, workout("new")], [a]))).toEqual([
-      "a",
-      "new",
-    ]);
+    expect(
+      ids(rebaseWorkoutSave(loaded([a, b]), [a, b, workout("new")], [a], { b: 150 })),
+    ).toEqual(["a", "new"]);
+  });
+
+  it("keeps an untouched workout that a short re-read left out", () => {
+    const edited = { ...a, name: "Edited", lastModifiedEpochSeconds: 300 };
+    expect(ids(rebaseWorkoutSave(loaded([a, b]), [edited, b], [edited]))).toEqual(["a", "b"]);
   });
 
   it("takes the relay copy of a workout this tab did not touch", () => {
