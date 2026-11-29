@@ -95,7 +95,7 @@ fun formatStandardGap(result: StandardEventResult, metric: Boolean, latestBodyWe
 
 /** Why an event has no value yet. */
 fun standardMissingLabel(result: StandardEventResult): String? = when (result.missing) {
-    StandardMissing.BODYWEIGHT -> "Needs a weigh-in"
+    StandardMissing.BODYWEIGHT -> "Lift logged. Add your body weight in Body Tracker to score it"
     StandardMissing.HEIGHT -> "Add your height on the web Profile page"
     StandardMissing.RESULT ->
         if (result.event.measure.kind == StandardMeasureKind.MANUAL) "Log a test result on the web" else "Nothing logged yet"

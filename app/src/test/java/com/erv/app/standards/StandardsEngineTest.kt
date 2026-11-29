@@ -101,6 +101,21 @@ class StandardsEngineTest {
     }
 
     @Test
+    fun settingsBodyWeightStandsInWithoutWeighIns() {
+        val squat = event("erv-general-v1", "squat")
+        val sets = listOf(set("erv-weight-exercise-squat-v1", 1, 300.0))
+        val fallback = emptyList<StandardBodyWeight>().withFallbackBodyWeight(200 * lb)
+        val r = evaluateEvent("erv-general-v1", squat, inputs(liftSets = sets, bodyWeights = fallback))
+        assertEquals(1.5, r.value!!, 1e-6)
+        assertNull(r.missing)
+
+        // A real weigh-in wins over the Settings value.
+        val real = listOf(StandardBodyWeight("2026-01-01", 150 * lb))
+        assertEquals(real, real.withFallbackBodyWeight(200 * lb))
+        assertTrue(emptyList<StandardBodyWeight>().withFallbackBodyWeight(null).isEmpty())
+    }
+
+    @Test
     fun trapBarByNameElseDeadliftFallback() {
         val trap = event("seven-event-v1", "trap-bar-5")
         val byName = evaluateEvent("seven-event-v1", trap, inputs(liftSets = listOf(set("custom-trap", 5, 350.0))))

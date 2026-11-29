@@ -44,6 +44,7 @@ fun buildStandardInputs(
     body: BodyTrackerLibraryState,
     profile: TrainingProfileNostrPayload,
     testResults: List<StoredStandardResult>,
+    fallbackBodyWeightKg: Double? = null,
 ): StandardInputs {
     val liftSets = buildList {
         for (day in weight.logs) for (workout in day.workouts) for (entry in workout.entries) {
@@ -76,6 +77,7 @@ fun buildStandardInputs(
     }
     val bodyWeights = body.logs.mapNotNull { log -> log.weightKg?.takeIf { it > 0 }?.let { StandardBodyWeight(log.date, it) } }
         .sortedBy { it.date }
+        .withFallbackBodyWeight(fallbackBodyWeightKg)
     return StandardInputs(
         liftSets = liftSets,
         cardioSessions = cardioSessions,
@@ -85,3 +87,13 @@ fun buildStandardInputs(
         testResults = testResults,
     )
 }
+
+/**
+ * With no weigh-ins in Body Tracker, the body weight from Settings stands in for every day, so
+ * bodyweight-relative lifts still score. Real weigh-ins always win.
+ */
+fun List<StandardBodyWeight>.withFallbackBodyWeight(fallbackKg: Double?): List<StandardBodyWeight> =
+    if (isNotEmpty() || fallbackKg == null || fallbackKg <= 0) this else listOf(StandardBodyWeight(FALLBACK_BODY_WEIGHT_DATE, fallbackKg))
+
+/** Sorts before any real day, so [bodyWeightOn] finds it for every date. */
+internal const val FALLBACK_BODY_WEIGHT_DATE = "0000-01-01"
