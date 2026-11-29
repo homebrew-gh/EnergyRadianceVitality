@@ -28,7 +28,6 @@ import com.erv.app.lighttherapy.LightTherapyRepository
 import com.erv.app.supplements.SupplementLibraryState
 import com.erv.app.ui.dashboard.DashboardScreen
 import com.erv.app.ui.dashboard.DashboardViewModel
-import com.erv.app.ui.goals.GoalsEditScreen
 import com.erv.app.ui.lighttherapy.LightLogScreen
 import com.erv.app.ui.lighttherapy.LightTherapyCategoryScreen
 import com.erv.app.ui.settings.SettingsScreen
@@ -86,7 +85,6 @@ import kotlinx.coroutines.flow.StateFlow
 object Routes {
     const val DASHBOARD = "dashboard"
     const val SETTINGS = "settings"
-    const val GOALS = "goals"
     fun category(id: String) = "category/$id"
     fun supplementDetail(id: String) = "category/supplements/detail/$id"
     const val supplementLog = "category/supplements/log"
@@ -262,9 +260,6 @@ fun ErvNavHost(
                 onNavigateToSettings = {
                     navController.navigate(Routes.SETTINGS)
                 },
-                onNavigateToEditGoals = {
-                    navController.navigate(Routes.GOALS)
-                },
                 supplementRepository = supplementRepository,
                 lightTherapyRepository = lightTherapyRepository,
                 cardioRepository = cardioRepository,
@@ -345,13 +340,6 @@ fun ErvNavHost(
                 onRequestNostrLogin = onRequestNostrLogin,
                 onLogout = onLogout,
                 onAllDataDeleted = onAllDataDeleted,
-            )
-        }
-
-        composable(Routes.GOALS) {
-            GoalsEditScreen(
-                userPreferences = userPreferences,
-                onBack = { navController.popBackStack() },
             )
         }
 

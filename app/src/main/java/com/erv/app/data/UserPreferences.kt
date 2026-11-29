@@ -13,6 +13,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -135,6 +136,9 @@ class UserPreferences(private val context: Context) {
         val OWNED_EQUIPMENT_JSON_V1 = stringPreferencesKey("owned_equipment_json_v1")
         val TRAINING_PROFILE_JSON_V1 = stringPreferencesKey("training_profile_json_v1")
         val COACH_REVIEW_JSON_V1 = stringPreferencesKey("coach_review_json_v1")
+        val COACH_WEEKLY_ARCHIVE_JSON_V1 = stringPreferencesKey("coach_weekly_archive_json_v1")
+        /** generatedAt of the newest coach review the athlete has opened, for the Home "new" dot. */
+        val COACH_SEEN_GENERATED_AT_V1 = longPreferencesKey("coach_seen_generated_at_v1")
         val STANDARD_RESULTS_JSON_V1 = stringPreferencesKey("standard_results_json_v1")
         val CUSTOM_STANDARDS_JSON_V1 = stringPreferencesKey("custom_standards_json_v1")
         val STANDARDS_HOME_CARD_HIDDEN_V1 = booleanPreferencesKey("standards_home_card_hidden_v1")
@@ -725,6 +729,34 @@ class UserPreferences(private val context: Context) {
         }
     }
 
+    /** Weekly coach updates from the web (`erv/coach/review/week/<Monday>`), newest week first. */
+    val coachWeeklyUpdates: Flow<List<CoachReviewSyncPayload>> = context.dataStore.data.map { prefs ->
+        decodeCoachWeeklyArchive(prefs[Keys.COACH_WEEKLY_ARCHIVE_JSON_V1]).updates
+    }
+
+    /** Adds weekly updates read from the relay; older copies of the same week are replaced. */
+    suspend fun mergeCoachWeeklyUpdates(incoming: List<CoachReviewSyncPayload>) {
+        if (incoming.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = decodeCoachWeeklyArchive(prefs[Keys.COACH_WEEKLY_ARCHIVE_JSON_V1]).updates
+            val merged = mergeCoachWeeklyUpdates(current, incoming)
+            if (merged != current) {
+                prefs[Keys.COACH_WEEKLY_ARCHIVE_JSON_V1] = encodeCoachWeeklyArchive(CoachWeeklyArchive(merged))
+            }
+        }
+    }
+
+    val coachSeenGeneratedAt: Flow<Long> = context.dataStore.data.map { prefs ->
+        prefs[Keys.COACH_SEEN_GENERATED_AT_V1] ?: 0L
+    }
+
+    suspend fun markCoachSeen(generatedAtEpochSeconds: Long) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.COACH_SEEN_GENERATED_AT_V1] ?: 0L
+            if (generatedAtEpochSeconds > current) prefs[Keys.COACH_SEEN_GENERATED_AT_V1] = generatedAtEpochSeconds
+        }
+    }
+
     /** Fitness standard test results logged on the web (`erv/standards/results`). */
     val standardResults: Flow<StandardResultsPayload> = context.dataStore.data.map { prefs ->
         decodeStandardResults(prefs[Keys.STANDARD_RESULTS_JSON_V1]) ?: StandardResultsPayload()
@@ -1245,6 +1277,8 @@ class UserPreferences(private val context: Context) {
             prefs.remove(Keys.OWNED_EQUIPMENT_JSON_V1)
             prefs.remove(Keys.TRAINING_PROFILE_JSON_V1)
             prefs.remove(Keys.COACH_REVIEW_JSON_V1)
+            prefs.remove(Keys.COACH_WEEKLY_ARCHIVE_JSON_V1)
+            prefs.remove(Keys.COACH_SEEN_GENERATED_AT_V1)
             prefs.remove(Keys.STANDARD_RESULTS_JSON_V1)
             prefs.remove(Keys.CUSTOM_STANDARDS_JSON_V1)
             prefs.remove(Keys.BLE_HEART_RATE_DEVICE_ADDRESS)

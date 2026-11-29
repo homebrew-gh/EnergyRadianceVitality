@@ -59,7 +59,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MonitorWeight
-import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sports
@@ -142,10 +142,6 @@ import com.erv.app.cardio.summaryLabel
 import com.erv.app.cardio.needsOutdoorRuckWeightPrompt
 import com.erv.app.data.BodyWeightUnit
 import com.erv.app.data.LaunchPadTileId
-import com.erv.app.goals.GoalProgressRow
-import com.erv.app.goals.anySelectedGoalMet
-import com.erv.app.goals.computeWeeklyGoalProgress
-import com.erv.app.goals.summaryLine
 import com.erv.app.data.UserPreferences
 import com.erv.app.data.mergeVisibleLaunchPadTileOrder
 import com.erv.app.data.normalizeLaunchPadTileOrder
@@ -248,7 +244,6 @@ private data class LightTimerSession(
 @Composable
 fun DashboardScreen(
     onNavigateToSettings: () -> Unit,
-    onNavigateToEditGoals: () -> Unit,
     onNavigateToCategory: (Category) -> Unit,
     onOpenWorkoutRun: (String) -> Unit,
     onOpenCardioNewWorkout: () -> Unit,
@@ -295,6 +290,13 @@ fun DashboardScreen(
     val selectedDate by viewModel.selectedDate.collectAsState()
     val coachReview by userPreferences.coachReview.collectAsState(initial = null)
     var showCoachReview by remember { mutableStateOf(false) }
+    val coachWeeklyUpdates by userPreferences.coachWeeklyUpdates.collectAsState(initial = emptyList())
+    val coachSeenGeneratedAt by userPreferences.coachSeenGeneratedAt.collectAsState(initial = Long.MAX_VALUE)
+    var showCoachUpdates by remember { mutableStateOf(false) }
+    val newestCoachGeneratedAt = remember(coachReview, coachWeeklyUpdates) {
+        (listOfNotNull(coachReview) + coachWeeklyUpdates).maxOfOrNull { it.generatedAtEpochSeconds } ?: 0L
+    }
+    val hasNewCoachUpdate = newestCoachGeneratedAt > 0L && newestCoachGeneratedAt > coachSeenGeneratedAt
     val trainingProfileForStandards by userPreferences.trainingProfile.collectAsState(initial = TrainingProfileNostrPayload())
     val standardResultsPayload by userPreferences.standardResults.collectAsState(initial = StandardResultsPayload())
     val customStandardsPayload by userPreferences.customStandards.collectAsState(initial = CustomStandardsPayload())
@@ -314,32 +316,7 @@ fun DashboardScreen(
     val cardioDistanceUnit by userPreferences.cardioDistanceUnit.collectAsState(initial = CardioDistanceUnit.MILES)
     val cardioGpsPreferred by userPreferences.cardioGpsRecordingPreferred.collectAsState(initial = true)
     val weightTrainingLoadUnit by userPreferences.weightTrainingLoadUnit.collectAsState(initial = BodyWeightUnit.LB)
-    val goals by userPreferences.goals.collectAsState(initial = emptyList())
     val heartRateZoneInputs by userPreferences.heartRateZoneInputs.collectAsState(initial = HeartRateZoneInputs())
-    val goalsAsOfDate = LocalDate.now()
-    val weeklyGoalRows = remember(
-        goalsAsOfDate,
-        goals,
-        supplementState,
-        lightState,
-        cardioState,
-        weightState,
-        stretchState,
-        programsState,
-    ) {
-        computeWeeklyGoalProgress(
-            asOfDate = goalsAsOfDate,
-            goals = goals,
-            supplementState = supplementState,
-            lightState = lightState,
-            cardioState = cardioState,
-            weightState = weightState,
-            stretchState = stretchState,
-            programsState = programsState,
-        )
-    }
-    val anyGoalMetThisWeek = remember(weeklyGoalRows) { anySelectedGoalMet(weeklyGoalRows) }
-    val showGoalReachedIndicator = goals.isNotEmpty() && anyGoalMetThisWeek
     val reminderRepository = remember(context) { RoutineReminderRepository(context) }
     val supplementRows = remember(supplementState, selectedDate) {
         supplementState.groupedSupplementActivityFor(selectedDate)
@@ -424,7 +401,6 @@ fun DashboardScreen(
     val requestDashboardCardioLocation = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { ok -> dashboardLocationFineGranted = ok }
-    var showGoalsSheet by remember { mutableStateOf(false) }
     var showErvSummarySheet by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     // A sauna, cold plunge or light timer that finished while the dashboard is open.
@@ -816,15 +792,18 @@ fun DashboardScreen(
                     )
                     Box(modifier = Modifier.size(48.dp)) {
                         IconButton(
-                            onClick = { showGoalsSheet = true },
+                            onClick = {
+                                showCoachUpdates = true
+                                scope.launch { userPreferences.markCoachSeen(newestCoachGeneratedAt) }
+                            },
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             Icon(
-                                Icons.Filled.EmojiEvents,
-                                contentDescription = "Goals",
+                                Icons.Filled.Insights,
+                                contentDescription = if (hasNewCoachUpdate) "Coach updates, new update" else "Coach updates",
                             )
                         }
-                        if (showGoalReachedIndicator) {
+                        if (hasNewCoachUpdate) {
                             Badge(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
@@ -1299,15 +1278,12 @@ fun DashboardScreen(
                 }
             )
 
-            if (showGoalsSheet) {
-                GoalsOverviewSheet(
-                    hasGoals = goals.isNotEmpty(),
-                    progressRows = weeklyGoalRows,
-                    onDismiss = { showGoalsSheet = false },
-                    onEditGoals = {
-                        showGoalsSheet = false
-                        onNavigateToEditGoals()
-                    },
+            if (showCoachUpdates) {
+                CoachUpdatesSheet(
+                    latest = coachReview,
+                    weeklyUpdates = coachWeeklyUpdates,
+                    nowEpochSeconds = nowEpochSeconds,
+                    onDismiss = { showCoachUpdates = false },
                 )
             }
 
@@ -1799,95 +1775,6 @@ fun DashboardScreen(
             }
             null -> Unit
         }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun GoalsOverviewSheet(
-    hasGoals: Boolean,
-    progressRows: List<GoalProgressRow>,
-    onDismiss: () -> Unit,
-    onEditGoals: () -> Unit,
-) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp),
-        ) {
-            Text(
-                text = "Goals",
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(bottom = 12.dp),
-            )
-            if (!hasGoals) {
-                Text(
-                    text = "You have not created any goals yet. Add a few abstract weekly goals and the app will track progress from your logs.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                Text(
-                    text = "This week (Mon-Sun). The trophy shows a small indicator when at least one goal reaches its target.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
-                progressRows.forEach { row ->
-                    Text(
-                        text = row.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.padding(top = 10.dp),
-                    )
-                    Text(
-                        text = row.detail,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = row.summaryLine(),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (row.met) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurface,
-                        )
-                        if (row.met) {
-                            Text(
-                                text = "★",
-                                color = Color(0xFFFFA000),
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    LinearProgressIndicator(
-                        progress = { row.progress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp)),
-                        color = if (row.met) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.secondary,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    )
-                }
-            }
-            Spacer(Modifier.height(20.dp))
-            Button(
-                onClick = onEditGoals,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("Edit goals")
-            }
         }
     }
 }

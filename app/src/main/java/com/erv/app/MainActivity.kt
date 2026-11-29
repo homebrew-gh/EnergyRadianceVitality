@@ -36,6 +36,7 @@ import com.erv.app.data.ThemeMode
 import com.erv.app.data.UserPreferences
 import com.erv.app.data.WorkoutMediaUploadBackend
 import com.erv.app.nostr.*
+import com.erv.app.data.isWeekly
 import com.erv.app.cardio.CardioRepository
 import com.erv.app.fasting.FastingConstants
 import com.erv.app.fasting.FastingRepository
@@ -670,7 +671,13 @@ private fun MainAppShell(
                 }
                 latestByTag[CoachReviewSync.D_TAG]?.let { event ->
                     CoachReviewSync.fromLatestEvent(event, sig)
-                }?.let { remote -> userPreferences.setCoachReviewIfNewer(remote) }
+                }?.let { remote ->
+                    userPreferences.setCoachReviewIfNewer(remote)
+                    if (remote.isWeekly) userPreferences.mergeCoachWeeklyUpdates(listOf(remote))
+                }
+                latestByTag.filterKeys { CoachReviewSync.isWeeklyTag(it) }.values
+                    .mapNotNull { event -> CoachReviewSync.fromLatestEvent(event, sig) }
+                    .let { weekly -> userPreferences.mergeCoachWeeklyUpdates(weekly) }
                 latestByTag[StandardsSync.RESULTS_D_TAG]?.let { event ->
                     StandardsSync.plaintextOf(event, sig)
                 }?.let { raw -> userPreferences.setStandardResultsIfNewer(raw) }
