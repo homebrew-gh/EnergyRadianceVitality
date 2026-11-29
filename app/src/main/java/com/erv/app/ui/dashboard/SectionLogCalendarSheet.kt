@@ -12,12 +12,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.erv.app.SectionLogDateFilter
-import com.erv.app.ui.theme.ErvCalendarActivityDayDark
-import com.erv.app.ui.theme.ErvCalendarActivityDayLight
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
@@ -72,8 +69,6 @@ fun SectionLogCalendarSheet(
         )
     }
 
-    val darkCalendar = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val activityDayFill = if (darkCalendar) ErvCalendarActivityDayDark else ErvCalendarActivityDayLight
 
     val singleFocus = when (filter) {
         is SectionLogDateFilter.SingleDay -> filter.day
@@ -183,7 +178,6 @@ fun SectionLogCalendarSheet(
                 rangeStart = rangeStart,
                 rangeEnd = rangeEnd,
                 datesWithActivity = datesWithActivity,
-                activityDayFill = activityDayFill,
                 onDayClick = { date ->
                     when (mode) {
                         SectionCalendarMode.OneDay -> {
@@ -247,7 +241,6 @@ private fun SectionLogCalendarDayGrid(
     rangeStart: LocalDate?,
     rangeEnd: LocalDate?,
     datesWithActivity: Set<LocalDate>,
-    activityDayFill: androidx.compose.ui.graphics.Color,
     onDayClick: (LocalDate) -> Unit
 ) {
     val firstOfMonth = displayedMonth.atDay(1)
@@ -301,7 +294,6 @@ private fun SectionLogCalendarDayGrid(
                                         MaterialTheme.colorScheme.secondaryContainer,
                                         CircleShape
                                     )
-                                    hasActivity -> Modifier.background(activityDayFill, CircleShape)
                                     else -> Modifier
                                 }
                             )
@@ -319,6 +311,19 @@ private fun SectionLogCalendarDayGrid(
                                 else -> MaterialTheme.colorScheme.onSurface
                             }
                         )
+                        if (hasActivity) {
+                            CalendarActivityDot(
+                                color = when {
+                                    isSinglePick || isRangeEndpoint -> MaterialTheme.colorScheme.onPrimary
+                                    inRangeFill -> MaterialTheme.colorScheme.onPrimaryContainer
+                                    isToday -> MaterialTheme.colorScheme.onSecondaryContainer
+                                    else -> MaterialTheme.colorScheme.primary
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 5.dp)
+                            )
+                        }
                     }
                 } else {
                     Spacer(Modifier.weight(1f).aspectRatio(1f))
