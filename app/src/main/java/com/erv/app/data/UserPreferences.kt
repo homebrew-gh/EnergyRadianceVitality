@@ -141,7 +141,6 @@ class UserPreferences(private val context: Context) {
         val COACH_SEEN_GENERATED_AT_V1 = longPreferencesKey("coach_seen_generated_at_v1")
         val STANDARD_RESULTS_JSON_V1 = stringPreferencesKey("standard_results_json_v1")
         val CUSTOM_STANDARDS_JSON_V1 = stringPreferencesKey("custom_standards_json_v1")
-        val STANDARDS_HOME_CARD_HIDDEN_V1 = booleanPreferencesKey("standards_home_card_hidden_v1")
         val ENABLED_WEIGHT_EXERCISE_PACK_IDS_V1 = stringPreferencesKey("enabled_weight_exercise_pack_ids_v1")
         val LIVE_WEIGHT_WORKOUT_DRAFT_JSON_V1 = stringPreferencesKey("live_weight_workout_draft_json_v1")
         val LIVE_WEIGHT_WORKOUT_NOTIFICATION_SUPPRESSED_V1 =
@@ -787,15 +786,6 @@ class UserPreferences(private val context: Context) {
                 prefs[Keys.CUSTOM_STANDARDS_JSON_V1] = raw
             }
         }
-    }
-
-    /** True when the user hid the Standards card on Home. */
-    val standardsHomeCardHidden: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[Keys.STANDARDS_HOME_CARD_HIDDEN_V1] ?: false
-    }
-
-    suspend fun setStandardsHomeCardHidden(hidden: Boolean) {
-        context.dataStore.edit { prefs -> prefs[Keys.STANDARDS_HOME_CARD_HIDDEN_V1] = hidden }
     }
 
     /** Specialty exercise packs that should be visible in library pickers. */

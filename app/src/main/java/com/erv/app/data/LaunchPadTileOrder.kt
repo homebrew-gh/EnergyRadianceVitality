@@ -17,6 +17,7 @@ enum class LaunchPadTileId {
     BODY_TRACKER,
     SUPPLEMENTS,
     LIGHT_THERAPY,
+    STANDARDS,
 }
 
 val defaultLaunchPadTileOrder: List<LaunchPadTileId> = listOf(
@@ -29,6 +30,7 @@ val defaultLaunchPadTileOrder: List<LaunchPadTileId> = listOf(
     LaunchPadTileId.BODY_TRACKER,
     LaunchPadTileId.SUPPLEMENTS,
     LaunchPadTileId.LIGHT_THERAPY,
+    LaunchPadTileId.STANDARDS,
 )
 
 val defaultFirstRunLaunchPadTileIds: Set<LaunchPadTileId> = setOf(

@@ -58,6 +58,7 @@ import com.erv.app.unifiedroutines.UnifiedRoutineRepository
 import com.erv.app.bodytracker.BodyTrackerRepository
 import com.erv.app.ui.bodytracker.BodyTrackerCategoryScreen
 import com.erv.app.ui.bodytracker.BodyTrackerLogScreen
+import com.erv.app.ui.standards.StandardsScreen
 import com.erv.app.weighttraining.WeightLibraryState
 import com.erv.app.weighttraining.WeightRepository
 import com.erv.app.ui.heatcold.HeatColdCategoryScreen
@@ -129,6 +130,7 @@ object Routes {
     fun bodyTrackerLogOpenCalendar(logDateIso: String) = "category/body_tracker/log/open/$logDateIso"
     const val bodyTrackerDayRoute = "category/body_tracker/day/{date}"
     fun bodyTrackerDay(dateIso: String) = "category/body_tracker/day/$dateIso"
+    const val standards = "standards"
 
     /** Cardio flows show live HR in-session; the global HR strip above the nav host is redundant there. */
     fun isCardioDestination(route: String?): Boolean =
@@ -307,6 +309,9 @@ fun ErvNavHost(
                     navController.navigate(Routes.workoutRun(workoutId)) {
                         launchSingleTop = true
                     }
+                },
+                onOpenStandards = {
+                    navController.navigate(Routes.standards) { launchSingleTop = true }
                 },
                 heatColdRepository = heatColdRepository,
                 stretchingRepository = stretchingRepository,
@@ -829,6 +834,16 @@ fun ErvNavHost(
                 onOpenProgram = { id ->
                     navController.navigate(Routes.programDetail(id))
                 }
+            )
+        }
+
+        composable(Routes.standards) {
+            StandardsScreen(
+                userPreferences = userPreferences,
+                weightRepository = weightRepository,
+                cardioRepository = cardioRepository,
+                bodyTrackerRepository = bodyTrackerRepository,
+                onBack = { navController.popBackStack() },
             )
         }
 

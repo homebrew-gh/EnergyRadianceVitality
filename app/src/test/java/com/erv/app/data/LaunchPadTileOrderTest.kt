@@ -91,4 +91,15 @@ class LaunchPadTileOrderTest {
             decodeLaunchPadHiddenTiles(encoded),
         )
     }
+
+    @Test
+    fun decodeLaunchPadTileOrder_appendsStandardsTile_toOlderSavedOrder() {
+        // A layout saved before the Fitness Standards tile existed.
+        val saved = """["CARDIO","TRAINING"]"""
+
+        val decoded = decodeLaunchPadTileOrder(saved)
+
+        assertEquals(LaunchPadTileId.STANDARDS, decoded.last())
+        assertEquals(listOf(LaunchPadTileId.CARDIO, LaunchPadTileId.TRAINING), decoded.take(2))
+    }
 }
