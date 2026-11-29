@@ -8,6 +8,7 @@ import {
   tiersFor,
   type StandardEvent,
   type StandardInputs,
+  withProfileBodyWeight,
 } from "./standards";
 import { ARMY_AFT, BUILT_IN_STANDARDS, ERV_GENERAL, RUCK_12_MILE, SEVEN_EVENT } from "./standardsLibrary";
 import type { CardioDayLog, CardioSession, WeightDayLog, WeightSet } from "./trainingHistory";
@@ -80,6 +81,12 @@ describe("bodyWeightOn", () => {
     expect(bodyWeightOn(entries, "2026-03-01")).toBe(88);
     expect(bodyWeightOn(entries, "2026-01-01")).toBe(90);
     expect(bodyWeightOn([], "2026-01-01")).toBeNull();
+  });
+
+  it("uses the profile body weight only when Body Tracker has no weigh-ins", () => {
+    expect(bodyWeightOn(withProfileBodyWeight([], 85), "2026-11-27")).toBe(85);
+    expect(withProfileBodyWeight(entries, 85)).toBe(entries);
+    expect(withProfileBodyWeight([], null)).toEqual([]);
   });
 });
 

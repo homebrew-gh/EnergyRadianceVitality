@@ -187,6 +187,21 @@ export function tierOf(value: number, tiers: StandardTierValues, lowerIsBetter: 
   return tier;
 }
 
+/** Sorts before any real day, so [bodyWeightOn] finds a profile weight for every date. */
+export const PROFILE_BODY_WEIGHT_DATE = "0000-01-01";
+
+/**
+ * Body Tracker weigh-ins, or, when there are none, the Training Profile body weight standing in
+ * for every day. Real weigh-ins always win.
+ */
+export function withProfileBodyWeight(
+  entries: BodyWeightEntry[],
+  profileKg: number | null | undefined,
+): BodyWeightEntry[] {
+  if (entries.length > 0 || !profileKg || profileKg <= 0) return entries;
+  return [{ date: PROFILE_BODY_WEIGHT_DATE, weightKg: profileKg }];
+}
+
 /** Bodyweight on [date]: the last weigh-in on or before it, else the first one after. */
 export function bodyWeightOn(entries: BodyWeightEntry[], date: string): number | null {
   let before: BodyWeightEntry | null = null;

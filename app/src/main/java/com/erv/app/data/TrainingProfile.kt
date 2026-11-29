@@ -59,6 +59,11 @@ data class TrainingProfileNostrPayload(
     val sex: String? = null,
     /** Height in cm, for fitness standards measured against it (broad jump). */
     val heightCm: Double? = null,
+    /**
+     * Body weight in kg, set on the web Profile page; standards use it when Body Tracker has no
+     * weigh-ins. A Body Tracker weigh-in always wins.
+     */
+    val bodyWeightKg: Double? = null,
     /** Fitness standards shown on Progress, by id; set on the web companion. */
     val followedStandardIds: List<String> = emptyList(),
     /** The followed standard shown first. */
@@ -126,6 +131,7 @@ fun TrainingProfileNostrPayload.isBlank(): Boolean {
     if (ageYears != null) return false
     if (!sex.isNullOrBlank()) return false
     if (heightCm != null) return false
+    if (bodyWeightKg != null) return false
     if (followedStandardIds.isNotEmpty()) return false
     if (!mainStandardId.isNullOrBlank()) return false
     if (heartRateMaxBpm != null) return false
@@ -151,6 +157,12 @@ fun decodeTrainingProfile(raw: String?): TrainingProfileNostrPayload {
     } catch (_: Exception) {
         TrainingProfileNostrPayload()
     }
+}
+
+/** "185 lb (83.9 kg)" for the profile summary. */
+fun formatProfileBodyWeight(kg: Double): String {
+    val lb = kg / 0.45359237
+    return "${Math.round(lb)} lb (${String.format(java.util.Locale.US, "%.1f", kg)} kg)"
 }
 
 /** "5 ft 11 in (180 cm)" for the profile summary. */

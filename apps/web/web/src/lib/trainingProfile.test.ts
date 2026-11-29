@@ -20,3 +20,13 @@ describe("training profile sex and height", () => {
     expect(parsed.heightCm).toBeNull();
   });
 });
+
+describe("training profile body weight", () => {
+  it("round-trips and drops out-of-range values", () => {
+    const parsed = parseTrainingProfilePayload(JSON.stringify({ bodyWeightKg: 83.914 }));
+    expect(parsed.bodyWeightKg).toBe(83.91);
+    expect(isTrainingProfileBlank(parsed)).toBe(false);
+    expect(JSON.parse(trainingProfilePayload(parsed)).bodyWeightKg).toBe(83.91);
+    expect(parseTrainingProfilePayload(JSON.stringify({ bodyWeightKg: 5000 })).bodyWeightKg).toBeNull();
+  });
+});
