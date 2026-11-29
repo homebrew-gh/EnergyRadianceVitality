@@ -289,7 +289,6 @@ fun DashboardScreen(
     val ergPowerWatts by concept2Ble.currentPowerWatts.collectAsState()
     val selectedDate by viewModel.selectedDate.collectAsState()
     val coachReview by userPreferences.coachReview.collectAsState(initial = null)
-    var showCoachReview by remember { mutableStateOf(false) }
     val coachWeeklyUpdates by userPreferences.coachWeeklyUpdates.collectAsState(initial = emptyList())
     val coachSeenGeneratedAt by userPreferences.coachSeenGeneratedAt.collectAsState(initial = Long.MAX_VALUE)
     var showCoachUpdates by remember { mutableStateOf(false) }
@@ -968,21 +967,6 @@ fun DashboardScreen(
                                                 scope.launch { userPreferences.setStandardsHomeCardHidden(true) }
                                             },
                                             onDismiss = { showStandards = false },
-                                        )
-                                    }
-                                }
-                                coachReview?.let { review ->
-                                    CoachReviewDashboardCard(
-                                        payload = review,
-                                        nowEpochSeconds = nowEpochSeconds,
-                                        onOpen = { showCoachReview = true },
-                                        modifier = Modifier.padding(bottom = 14.dp),
-                                    )
-                                    if (showCoachReview) {
-                                        CoachReviewSheet(
-                                            payload = review,
-                                            nowEpochSeconds = nowEpochSeconds,
-                                            onDismiss = { showCoachReview = false },
                                         )
                                     }
                                 }
