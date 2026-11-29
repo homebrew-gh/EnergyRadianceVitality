@@ -20,7 +20,23 @@ data class CoachReviewSyncPayload(
     val promptVersion: String = "",
     val review: CoachReview = CoachReview(),
     val liftTargets: List<CoachLiftTarget> = emptyList(),
+    /** "weekly" for the Monday to Sunday update the web writes on its own; "review" for a manual run. */
+    val kind: String = "review",
+    /** Monday of the reviewed week, for weekly updates only. */
+    val weekStart: String? = null,
 )
+
+val CoachReviewSyncPayload.isWeekly: Boolean
+    get() = kind == "weekly" && !weekStart.isNullOrBlank()
+
+/** Weekly coach updates kept on the phone, newest week first. */
+@Serializable
+data class CoachWeeklyArchive(
+    val updates: List<CoachReviewSyncPayload> = emptyList(),
+)
+
+/** How many weekly updates the phone keeps. */
+const val COACH_WEEKLY_ARCHIVE_MAX = 104
 
 @Serializable
 data class CoachReview(
@@ -117,4 +133,47 @@ fun coachStatusLabel(value: String): String = when (value) {
     "on_track" -> "On track"
     "ok" -> "OK"
     else -> value.replace('_', ' ').replaceFirstChar { it.uppercase() }
+}
+
+fun decodeCoachWeeklyArchive(raw: String?): CoachWeeklyArchive {
+    if (raw.isNullOrBlank()) return CoachWeeklyArchive()
+    return try {
+        coachReviewJson.decodeFromString(CoachWeeklyArchive.serializer(), raw)
+    } catch (_: Exception) {
+        CoachWeeklyArchive()
+    }
+}
+
+fun encodeCoachWeeklyArchive(archive: CoachWeeklyArchive): String =
+    coachReviewJson.encodeToString(CoachWeeklyArchive.serializer(), archive)
+
+/**
+ * Adds [incoming] weekly updates to [current]: one entry per week, the newer write wins, newest week
+ * first, capped at [COACH_WEEKLY_ARCHIVE_MAX]. Non-weekly or empty reviews are ignored.
+ */
+fun mergeCoachWeeklyUpdates(
+    current: List<CoachReviewSyncPayload>,
+    incoming: List<CoachReviewSyncPayload>,
+): List<CoachReviewSyncPayload> {
+    val byWeek = LinkedHashMap<String, CoachReviewSyncPayload>()
+    for (update in current + incoming) {
+        if (!update.isWeekly || update.review.headline.isBlank()) continue
+        val week = update.weekStart!!
+        val existing = byWeek[week]
+        if (existing == null || update.generatedAtEpochSeconds >= existing.generatedAtEpochSeconds) {
+            byWeek[week] = update
+        }
+    }
+    return byWeek.values
+        .sortedByDescending { it.weekStart }
+        .take(COACH_WEEKLY_ARCHIVE_MAX)
+}
+
+/** "Nov 16 to Nov 22" for a weekly update, or its period label otherwise. */
+fun CoachReviewSyncPayload.weekLabel(): String {
+    val start = weekStart?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+        ?: return periodLabel
+    val end = start.plusDays(6)
+    val fmt = java.time.format.DateTimeFormatter.ofPattern("MMM d", java.util.Locale.US)
+    return "${start.format(fmt)} to ${end.format(fmt)}"
 }

@@ -28,6 +28,7 @@ import com.erv.app.data.CoachReviewSyncPayload
 import com.erv.app.data.ageDays
 import com.erv.app.data.coachStatusLabel
 import com.erv.app.data.isStale
+import com.erv.app.data.isWeekly
 import com.erv.app.ui.components.FormSectionLabel
 
 /** Launch Pad card for the latest coach review made on the web companion. Tap opens the full review. */
@@ -98,7 +99,6 @@ internal fun CoachReviewSheet(
     nowEpochSeconds: Long,
     onDismiss: () -> Unit,
 ) {
-    val review = payload.review
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
@@ -110,95 +110,7 @@ internal fun CoachReviewSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Coach review", style = MaterialTheme.typography.titleLarge)
-            Text(
-                listOfNotNull(
-                    payload.periodLabel.takeIf { it.isNotBlank() },
-                    reviewAgeText(payload, nowEpochSeconds),
-                    "Confidence ${review.confidence}",
-                ).joinToString(" · "),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(review.headline, style = MaterialTheme.typography.titleMedium)
-
-            if (review.lifts.isNotEmpty()) {
-                FormSectionLabel("Next session")
-                review.lifts.forEach { lift ->
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(lift.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                            Text(coachStatusLabel(lift.trend), color = statusColor(lift.trend))
-                        }
-                        Text(lift.next, style = MaterialTheme.typography.bodyLarge)
-                        if (lift.why.isNotBlank()) {
-                            Text(
-                                lift.why,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    HorizontalDivider()
-                }
-            }
-
-            if (review.nextWeek.isNotEmpty()) {
-                FormSectionLabel("Next week")
-                review.nextWeek.forEachIndexed { index, item ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            "${index + 1}",
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Column {
-                            Text(item.action, style = MaterialTheme.typography.bodyMedium)
-                            if (item.why.isNotBlank()) {
-                                Text(
-                                    item.why,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            review.bodyWeight?.takeIf { it.isNotBlank() }?.let {
-                FormSectionLabel("Body weight")
-                Text(it, style = MaterialTheme.typography.bodyMedium)
-            }
-
-            if (review.wins.isNotEmpty()) {
-                FormSectionLabel("What went well")
-                review.wins.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
-            }
-
-            if (review.watchOuts.isNotEmpty()) {
-                FormSectionLabel("Watch-outs")
-                review.watchOuts.forEach { item ->
-                    val evidence = item.evidence.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
-                    Text("• ${item.text}$evidence", style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-
-            review.missingData?.takeIf { it.isNotBlank() }?.let {
-                Text(
-                    "Missing data: $it",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Text(
-                "Made on the web companion with ${payload.model.ifBlank { "the AI coach" }}. Run a new review there after more sessions.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            CoachReviewContent(payload, nowEpochSeconds)
             TextButton(onClick = onDismiss, modifier = Modifier.align(androidx.compose.ui.Alignment.End)) {
                 Text("Close")
             }
@@ -206,7 +118,108 @@ internal fun CoachReviewSheet(
     }
 }
 
-private fun reviewAgeText(payload: CoachReviewSyncPayload, nowEpochSeconds: Long): String =
+/** The review itself, shared by the single-review sheet and the coach updates sheet. */
+@Composable
+internal fun CoachReviewContent(payload: CoachReviewSyncPayload, nowEpochSeconds: Long) {
+    val review = payload.review
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            listOfNotNull(
+                payload.periodLabel.takeIf { it.isNotBlank() },
+                reviewAgeText(payload, nowEpochSeconds),
+                "Confidence ${review.confidence}",
+            ).joinToString(" · "),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(review.headline, style = MaterialTheme.typography.titleMedium)
+
+        if (review.lifts.isNotEmpty()) {
+            FormSectionLabel("Next session")
+            review.lifts.forEach { lift ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(lift.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                        Text(coachStatusLabel(lift.trend), color = statusColor(lift.trend))
+                    }
+                    Text(lift.next, style = MaterialTheme.typography.bodyLarge)
+                    if (lift.why.isNotBlank()) {
+                        Text(
+                            lift.why,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                HorizontalDivider()
+            }
+        }
+
+        if (review.nextWeek.isNotEmpty()) {
+            FormSectionLabel("Next week")
+            review.nextWeek.forEachIndexed { index, item ->
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "${index + 1}",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Column {
+                        Text(item.action, style = MaterialTheme.typography.bodyMedium)
+                        if (item.why.isNotBlank()) {
+                            Text(
+                                item.why,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        review.bodyWeight?.takeIf { it.isNotBlank() }?.let {
+            FormSectionLabel("Body weight")
+            Text(it, style = MaterialTheme.typography.bodyMedium)
+        }
+
+        if (review.wins.isNotEmpty()) {
+            FormSectionLabel("What went well")
+            review.wins.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
+        }
+
+        if (review.watchOuts.isNotEmpty()) {
+            FormSectionLabel("Watch-outs")
+            review.watchOuts.forEach { item ->
+                val evidence = item.evidence.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                Text("• ${item.text}$evidence", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+
+        review.missingData?.takeIf { it.isNotBlank() }?.let {
+            Text(
+                "Missing data: $it",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Text(
+            if (payload.isWeekly) {
+                "Weekly update written on the web companion with ${payload.model.ifBlank { "the AI coach" }}."
+            } else {
+                "Made on the web companion with ${payload.model.ifBlank { "the AI coach" }}. Run a new review there after more sessions."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+internal fun reviewAgeText(payload: CoachReviewSyncPayload, nowEpochSeconds: Long): String =
     when (val days = payload.ageDays(nowEpochSeconds)) {
         0L -> "Today"
         1L -> "Yesterday"
