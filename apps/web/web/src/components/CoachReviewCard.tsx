@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { buildAnalysisContext } from "../lib/aiContext";
 import { api, type AiContextLevel, type AiProvider } from "../lib/api";
-import { streamAi } from "../lib/aiClient";
+import { runCoachReview } from "../lib/coachReviewRun";
 import {
   coachReviewToMarkdown,
   liftTrendLabel,
@@ -17,6 +17,8 @@ import {
   writeSendToPhone,
 } from "../lib/coachReviewSync";
 import type { TrainingContextBundleInput } from "../lib/trainingContextBundle";
+import { coachWeekLabel } from "../lib/coachWeekly";
+import { useWeeklyCoach } from "../lib/coachWeeklyData";
 import { FieldLabel, SectionHeader } from "./FieldLabel";
 import { ContextPreviewModal } from "./ContextPreviewModal";
 
@@ -83,63 +85,6 @@ function writeCache(period: string, review: CachedReview) {
   } catch {
     // Storage full or blocked: the review still shows, it just is not cached.
   }
-}
-
-/** Collect one streamed reply. Throws on a stream error event. */
-async function streamText(
-  request: Parameters<typeof streamAi>[0],
-  onProgress: (characters: number) => void,
-): Promise<StreamedReply> {
-  let text = "";
-  let model = request.model_id ?? "";
-  let promptVersion = "";
-  let finishReason: string | null = null;
-  let reasoningChars = 0;
-  await streamAi(request, (event) => {
-    if (event.event === "delta") {
-      text += event.data;
-      onProgress(text.length);
-    } else if (event.event === "done") {
-      try {
-        const meta = JSON.parse(event.data) as {
-          model?: string;
-          promptVersion?: string;
-          finishReason?: string | null;
-          reasoningChars?: number;
-        };
-        if (meta.model) model = meta.model;
-        if (meta.promptVersion) promptVersion = meta.promptVersion;
-        finishReason = meta.finishReason ?? null;
-        reasoningChars = meta.reasoningChars ?? 0;
-      } catch {
-        promptVersion = "";
-      }
-    } else if (event.event === "error") {
-      throw new Error(event.data);
-    }
-  });
-  return { text, model, promptVersion, finishReason, reasoningChars };
-}
-
-type StreamedReply = {
-  text: string;
-  model: string;
-  promptVersion: string;
-  finishReason: string | null;
-  reasoningChars: number;
-};
-
-/** Why a reply had no usable JSON, in words the athlete can act on. */
-function replyProblem(reply: StreamedReply, errors: string[]): string {
-  if (reply.finishReason === "length") {
-    return reply.reasoningChars > 0
-      ? `The model used its whole reply budget thinking (${reply.reasoningChars.toLocaleString()} characters) and never wrote the review.`
-      : "The model ran out of room before it finished the review.";
-  }
-  if (reply.text.trim() === "" && reply.reasoningChars > 0) {
-    return "The model only sent its thinking, with no review after it.";
-  }
-  return errors.join(" ");
 }
 
 export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: CoachReviewCardProps) {
@@ -265,57 +210,31 @@ export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: Coach
     setStreaming(true);
     setError(null);
     setProgress("Reviewing your training…");
-    const request = {
-      task: "analysis" as const,
-      model_id: modelId || undefined,
-      context: analysis.context,
-      user_prompt: REVIEW_PROMPT(periodLabel),
-      response_format: "json" as const,
-    };
-    const onProgress = (characters: number) => setProgress(`Writing the review… ${characters} characters`);
     try {
-      let reply = await streamText(request, onProgress);
-      let parsed = parseCoachReviewJson(reply.text);
-      if (!parsed.ok) {
-        setProgress("Fixing the review format…");
-        reply = await streamText(
-          {
-            ...request,
-            user_prompt: `${request.user_prompt}\n\nYour previous reply could not be used: ${parsed.errors.join(" ")} Reply again with the JSON object only.`,
-          },
-          onProgress,
-        );
-        parsed = parseCoachReviewJson(reply.text);
-      }
-      if (!parsed.ok) {
-        console.warn("Coach review reply could not be used", {
-          finishReason: reply.finishReason,
-          reasoningChars: reply.reasoningChars,
-          start: reply.text.slice(0, 500),
-        });
-        throw new Error(
-          `The model did not return a usable review (${replyProblem(reply, parsed.errors)}). Try again or pick another model.`,
-        );
-      }
-      const generated = new Date().toISOString();
-      setContent(reply.text);
+      const result = await runCoachReview({
+        context: analysis.context,
+        userPrompt: REVIEW_PROMPT(periodLabel),
+        modelId,
+        onStatus: setProgress,
+      });
+      setContent(result.text);
       setFormat("json");
-      setModel(reply.model || modelId);
-      setPromptVersion(reply.promptVersion);
-      setGeneratedAt(generated);
+      setModel(result.model);
+      setPromptVersion(result.promptVersion);
+      setGeneratedAt(result.generatedAt);
       writeCache(periodKey(periodWeeks), {
         contextHash: analysis.hash,
-        content: reply.text,
+        content: result.text,
         format: "json",
-        model: reply.model || modelId,
-        promptVersion: reply.promptVersion,
-        generatedAt: generated,
+        model: result.model,
+        promptVersion: result.promptVersion,
+        generatedAt: result.generatedAt,
       });
       if (sendToPhone) {
-        await publishToPhone(parsed.review, {
-          generatedAt: generated,
-          model: reply.model || modelId,
-          promptVersion: reply.promptVersion,
+        await publishToPhone(result.review, {
+          generatedAt: result.generatedAt,
+          model: result.model,
+          promptVersion: result.promptVersion,
         });
       }
     } catch (err) {
@@ -412,6 +331,8 @@ export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: Coach
         </div>
       </div>
 
+      <WeeklyUpdateRow />
+
       {error ? (
         <p className="text-sm text-error" role="alert">
           {error}
@@ -491,6 +412,46 @@ export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: Coach
         />
       ) : null}
     </section>
+  );
+}
+
+function WeeklyUpdateRow() {
+  const { week, status, updates, autoRun, setAutoRun, runNow } = useWeeklyCoach();
+  const label = coachWeekLabel(week);
+  const running = status.phase === "running";
+  const hasThisWeek = updates.some((update) => update.weekStart === week.weekStart);
+  const tone =
+    status.phase === "error" ? "text-error" : status.phase === "done" ? "text-success" : "text-muted";
+  return (
+    <div className="space-y-2 rounded-card border border-outline p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <SectionHeader>Weekly update</SectionHeader>
+          <p className="text-sm text-muted">
+            {hasThisWeek
+              ? `The update for ${label} is done.`
+              : `Reviews last week (${label}) against the three weeks before it.`}
+          </p>
+        </div>
+        <button type="button" className="btn-ghost border border-outline" disabled={running} onClick={runNow}>
+          {running ? "Writing…" : hasThisWeek ? "Write it again" : "Write it now"}
+        </button>
+      </div>
+      {status.phase !== "idle" ? (
+        <p className={`text-sm ${tone}`} role="status">
+          {status.message}
+        </p>
+      ) : null}
+      <label className="flex items-center gap-2 text-xs text-muted" htmlFor="coach-weekly-auto-run">
+        <input
+          id="coach-weekly-auto-run"
+          type="checkbox"
+          checked={autoRun}
+          onChange={(event) => setAutoRun(event.target.checked)}
+        />
+        <FieldLabel>Write weekly update automatically</FieldLabel>
+      </label>
+    </div>
   );
 }
 
