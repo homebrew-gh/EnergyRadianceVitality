@@ -113,7 +113,7 @@ export function sourceLabel(result: StandardEventResult): string | null {
 export function missingLabel(result: StandardEventResult): string | null {
   switch (result.missing) {
     case "BODYWEIGHT":
-      return "Lift logged. Add your body weight in Body Tracker on the phone to score it";
+      return "Lift logged. Add your body weight on Profile to score it";
     case "HEIGHT":
       return "Add your height on Profile";
     case "RESULT":

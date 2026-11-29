@@ -10,6 +10,7 @@ import {
   type StandardEventResult,
   type StandardResult,
   type StandardTierId,
+  withProfileBodyWeight,
 } from "../lib/standards";
 import { BUILT_IN_STANDARDS, builtInStandard } from "../lib/standardsLibrary";
 import {
@@ -436,13 +437,17 @@ export function StandardsSection({
   };
 
   const exerciseNames = useMemo(() => new Map(exercises.map((e) => [e.id, e.name])), [exercises]);
+  const scoringBodyWeights = useMemo(
+    () => withProfileBodyWeight(bodyWeights, profile.bodyWeightKg),
+    [bodyWeights, profile.bodyWeightKg],
+  );
   const result = useMemo(
     () =>
       standard
         ? evaluateStandard(standard, {
             weightLogs,
             cardioLogs,
-            bodyWeights,
+            bodyWeights: scoringBodyWeights,
             exerciseNames,
             profile: { ageYears: profile.ageYears, sex: profile.sex, heightCm: profile.heightCm },
             testResults: results.results,
@@ -452,7 +457,7 @@ export function StandardsSection({
       standard,
       weightLogs,
       cardioLogs,
-      bodyWeights,
+      scoringBodyWeights,
       exerciseNames,
       profile.ageYears,
       profile.sex,
@@ -460,7 +465,8 @@ export function StandardsSection({
       results,
     ],
   );
-  const latestBodyWeightKg = bodyWeights.length > 0 ? bodyWeights[bodyWeights.length - 1].weightKg : null;
+  const latestBodyWeightKg =
+    scoringBodyWeights.length > 0 ? scoringBodyWeights[scoringBodyWeights.length - 1].weightKg : null;
 
   const navigate = useNavigate();
   const { updateDrafts } = useWorkoutDrafts();

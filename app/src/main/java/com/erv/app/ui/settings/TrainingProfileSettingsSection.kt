@@ -13,6 +13,7 @@ import com.erv.app.data.TrainingProfileNostrPayload
 import com.erv.app.data.avoidMovementPatternLabel
 import com.erv.app.data.displayLabel
 import com.erv.app.data.hasSummaryContent
+import com.erv.app.data.formatProfileBodyWeight
 import com.erv.app.data.formatProfileHeight
 import com.erv.app.data.trainingStylePresetLabel
 import com.erv.app.ui.components.FormSectionLabelMedium
@@ -100,6 +101,9 @@ fun TrainingProfileSettingsSection(profile: TrainingProfileNostrPayload) {
         }
         profile.heightCm?.let { cm ->
             ProfileSummaryRow("Height", formatProfileHeight(cm))
+        }
+        profile.bodyWeightKg?.takeIf { it > 0 }?.let { kg ->
+            ProfileSummaryRow("Body weight", formatProfileBodyWeight(kg))
         }
         if (profile.heartRateMaxBpm != null || profile.heartRateRestingBpm != null) {
             val hrParts = buildList {

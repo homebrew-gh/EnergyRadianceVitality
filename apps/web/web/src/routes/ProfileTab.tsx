@@ -19,6 +19,7 @@ import { PageHeader } from "../components/PageHeader";
 import { useWeightLoadUnit } from "../lib/weightLoadUnit";
 
 const INCH_CM = 2.54;
+const LB_KG = 0.45359237;
 
 /** Whole feet and inches for a height in cm. */
 function feetInches(cm: number | null | undefined): { feet: number; inches: number } | null {
@@ -294,6 +295,36 @@ export function ProfileTab() {
             </select>
             <span className="text-xs text-muted block">
               Only used for fitness standards that set different targets.
+            </span>
+          </label>
+          <label className="block space-y-1">
+            <span className="label">
+              <FieldLabel>{weightUnit === "LB" ? "Body weight (lb)" : "Body weight (kg)"}</FieldLabel>
+            </span>
+            <input
+              type="number"
+              className="input w-full"
+              min={weightUnit === "LB" ? 45 : 20}
+              max={weightUnit === "LB" ? 770 : 350}
+              step="0.1"
+              value={
+                profile.bodyWeightKg
+                  ? weightUnit === "LB"
+                    ? Math.round((profile.bodyWeightKg / LB_KG) * 10) / 10
+                    : profile.bodyWeightKg
+                  : ""
+              }
+              onChange={(e) => {
+                const v = e.target.value ? Number(e.target.value) : null;
+                patch({
+                  bodyWeightKg:
+                    v && v > 0 ? Math.round((weightUnit === "LB" ? v * LB_KG : v) * 100) / 100 : null,
+                });
+              }}
+            />
+            <span className="text-xs text-muted block">
+              For standards scored against your body weight. Your newest Body Tracker weigh-in is used
+              instead when you have one.
             </span>
           </label>
           {weightUnit === "LB" ? (

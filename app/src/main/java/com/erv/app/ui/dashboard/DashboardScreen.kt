@@ -966,8 +966,9 @@ fun DashboardScreen(
                                         )
                                         followed.map { evaluateStandard(it, inputs) }
                                     }
-                                    val latestBodyWeightKg = remember(bodyTrackerState, weightKg) {
+                                    val latestBodyWeightKg = remember(bodyTrackerState, trainingProfileForStandards, weightKg) {
                                         bodyTrackerState.logs.filter { (it.weightKg ?: 0.0) > 0 }.maxByOrNull { it.date }?.weightKg
+                                            ?: trainingProfileForStandards.bodyWeightKg?.takeIf { it > 0 }
                                             ?: weightKg?.takeIf { it > 0 }
                                     }
                                     val metric = weightTrainingLoadUnit == BodyWeightUnit.KG
