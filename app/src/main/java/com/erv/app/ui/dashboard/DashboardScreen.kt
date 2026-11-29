@@ -3,12 +3,10 @@ package com.erv.app.ui.dashboard
 import com.erv.app.bodytracker.BodyTrackerLibraryState
 import com.erv.app.bodytracker.BodyTrackerRepository
 import com.erv.app.data.TrainingProfileNostrPayload
-import com.erv.app.standards.BuiltInStandards
 import com.erv.app.standards.CustomStandardsPayload
 import com.erv.app.standards.StandardResultsPayload
-import com.erv.app.standards.buildStandardInputs
-import com.erv.app.standards.evaluateStandard
-import com.erv.app.standards.followedStandards
+import com.erv.app.ui.standards.rememberStandardsSnapshot
+import com.erv.app.ui.standards.standardsLaunchPadSubtitle
 import androidx.compose.material3.SnackbarResult
 import com.erv.app.workouts.startCardioQuickStart
 import com.erv.app.workouts.sessionScreenCardioDraft
@@ -46,6 +44,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.filled.FitnessCenter
@@ -246,6 +245,7 @@ fun DashboardScreen(
     onNavigateToSettings: () -> Unit,
     onNavigateToCategory: (Category) -> Unit,
     onOpenWorkoutRun: (String) -> Unit,
+    onOpenStandards: () -> Unit,
     onOpenCardioNewWorkout: () -> Unit,
     /** Cardio manual log: opens cardio log with calendar (dashboard date pre-selected). */
     onOpenCardioLogBackfill: (LocalDate) -> Unit,
@@ -299,9 +299,7 @@ fun DashboardScreen(
     val trainingProfileForStandards by userPreferences.trainingProfile.collectAsState(initial = TrainingProfileNostrPayload())
     val standardResultsPayload by userPreferences.standardResults.collectAsState(initial = StandardResultsPayload())
     val customStandardsPayload by userPreferences.customStandards.collectAsState(initial = CustomStandardsPayload())
-    val standardsCardHidden by userPreferences.standardsHomeCardHidden.collectAsState(initial = true)
     val bodyTrackerState by bodyTrackerRepository.state.collectAsState(initial = BodyTrackerLibraryState())
-    var showStandards by remember { mutableStateOf(false) }
     val nowEpochSeconds = remember(selectedDate) { System.currentTimeMillis() / 1000 }
     val supplementState by supplementRepository.state.collectAsState(initial = SupplementLibraryState())
     val lightState by lightTherapyRepository.state.collectAsState(initial = LightLibraryState())
@@ -316,6 +314,17 @@ fun DashboardScreen(
     val cardioGpsPreferred by userPreferences.cardioGpsRecordingPreferred.collectAsState(initial = true)
     val weightTrainingLoadUnit by userPreferences.weightTrainingLoadUnit.collectAsState(initial = BodyWeightUnit.LB)
     val heartRateZoneInputs by userPreferences.heartRateZoneInputs.collectAsState(initial = HeartRateZoneInputs())
+    val standardsSnapshot = rememberStandardsSnapshot(
+        profile = trainingProfileForStandards,
+        resultsPayload = standardResultsPayload,
+        customPayload = customStandardsPayload,
+        weightState = weightState,
+        cardioState = cardioState,
+        bodyTrackerState = bodyTrackerState,
+        fallbackBodyWeightKg = weightKg,
+        loadUnit = weightTrainingLoadUnit,
+    )
+    val standardsTileSubtitle = standardsLaunchPadSubtitle(standardsSnapshot.results.firstOrNull())
     val reminderRepository = remember(context) { RoutineReminderRepository(context) }
     val supplementRows = remember(supplementState, selectedDate) {
         supplementState.groupedSupplementActivityFor(selectedDate)
@@ -431,6 +440,7 @@ fun DashboardScreen(
             add(LaunchPadTileId.BODY_TRACKER)
             add(LaunchPadTileId.SUPPLEMENTS)
             add(LaunchPadTileId.LIGHT_THERAPY)
+            add(LaunchPadTileId.STANDARDS)
         }
     }
     val resolvedLaunchPadTileIds = remember(savedLaunchPadTileOrder) {
@@ -928,48 +938,6 @@ fun DashboardScreen(
                                     .padding(bottom = if (launchPadEditMode) 112.dp else 16.dp)
                             ) {
                                 Spacer(Modifier.height(14.dp))
-                                if (!standardsCardHidden) {
-                                    val builtInStandards = remember { BuiltInStandards.all(context) }
-                                    val followed = remember(trainingProfileForStandards, customStandardsPayload) {
-                                        followedStandards(trainingProfileForStandards, builtInStandards, customStandardsPayload.standards)
-                                    }
-                                    val standardResults = remember(followed, weightState, cardioState, bodyTrackerState, standardResultsPayload, weightKg) {
-                                        val inputs = buildStandardInputs(
-                                            weightState,
-                                            cardioState,
-                                            bodyTrackerState,
-                                            trainingProfileForStandards,
-                                            standardResultsPayload.results,
-                                            fallbackBodyWeightKg = weightKg,
-                                        )
-                                        followed.map { evaluateStandard(it, inputs) }
-                                    }
-                                    val latestBodyWeightKg = remember(bodyTrackerState, trainingProfileForStandards, weightKg) {
-                                        bodyTrackerState.logs.filter { (it.weightKg ?: 0.0) > 0 }.maxByOrNull { it.date }?.weightKg
-                                            ?: trainingProfileForStandards.bodyWeightKg?.takeIf { it > 0 }
-                                            ?: weightKg?.takeIf { it > 0 }
-                                    }
-                                    val metric = weightTrainingLoadUnit == BodyWeightUnit.KG
-                                    StandardsDashboardCard(
-                                        main = standardResults.firstOrNull(),
-                                        metric = metric,
-                                        latestBodyWeightKg = latestBodyWeightKg,
-                                        onOpen = { showStandards = true },
-                                        modifier = Modifier.padding(bottom = 14.dp),
-                                    )
-                                    if (showStandards) {
-                                        StandardsSheet(
-                                            results = standardResults,
-                                            metric = metric,
-                                            latestBodyWeightKg = latestBodyWeightKg,
-                                            onHideCard = {
-                                                showStandards = false
-                                                scope.launch { userPreferences.setStandardsHomeCardHidden(true) }
-                                            },
-                                            onDismiss = { showStandards = false },
-                                        )
-                                    }
-                                }
                                 RoutinesSection(
                                     showSectionHeading = false,
                                     launchPadLibrariesReady = launchPadLibrariesReady,
@@ -1059,6 +1027,8 @@ fun DashboardScreen(
                                     onOpenStretchingCategory = { onNavigateToCategory(stretchingCategory) },
                                     onOpenTraining = { onNavigateToCategory(trainingCategory) },
                                     onOpenBodyTrackerCategory = { onNavigateToCategory(bodyTrackerCategory) },
+                                    standardsSubtitle = standardsTileSubtitle,
+                                    onOpenStandards = onOpenStandards,
                                     launchPadEditMode = launchPadEditMode,
                                     draftLaunchPadTileIds = draftLaunchPadTileIds
                                         .filter { it in availableLaunchPadTileIds && it !in draftLaunchPadHiddenTileIds },
@@ -2170,6 +2140,8 @@ private fun RoutinesSection(
     onOpenStretchingCategory: () -> Unit,
     onOpenTraining: () -> Unit,
     onOpenBodyTrackerCategory: () -> Unit,
+    standardsSubtitle: String,
+    onOpenStandards: () -> Unit,
     launchPadEditMode: Boolean,
     draftLaunchPadTileIds: List<LaunchPadTileId>,
     draftHiddenLaunchPadTileIds: Set<LaunchPadTileId>,
@@ -2333,6 +2305,8 @@ private fun RoutinesSection(
                 onOpenStretchingCategory,
                 onOpenFastingCategory,
                 onOpenBodyTrackerCategory,
+                standardsSubtitle,
+                onOpenStandards,
             ) {
                 val workoutById = workoutState.workouts.associateBy { it.id }
                 val trainingSubtitle = trainingLaunchPadSubtitle(todayTrainingBlocks, workoutById)
@@ -2435,6 +2409,17 @@ private fun RoutinesSection(
                                     else -> showSupplementPicker = true
                                 }
                             },
+                        )
+                    )
+                    put(
+                        LaunchPadTileId.STANDARDS,
+                        QuickLogTileSpec(
+                            id = LaunchPadTileId.STANDARDS,
+                            icon = Icons.Default.Radar,
+                            label = "Fitness Standards",
+                            subtitle = standardsSubtitle,
+                            subtitleMarquee = true,
+                            onClick = onOpenStandards,
                         )
                     )
                     put(
@@ -4071,6 +4056,7 @@ private fun LaunchPadTileId.accentCategoryId(): String = when (this) {
     LaunchPadTileId.BODY_TRACKER -> "body_tracker"
     LaunchPadTileId.SUPPLEMENTS -> "supplements"
     LaunchPadTileId.LIGHT_THERAPY -> "light_therapy"
+    LaunchPadTileId.STANDARDS -> "standards"
 }
 
 private fun routineIconFor(index: Int) = when (index % 7) {

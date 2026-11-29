@@ -143,6 +143,11 @@ private val setupSectionOptions: List<SetupSectionOption> = listOf(
         "Light Therapy",
         "Manage red-light devices, therapy routines, session timers, and logs."
     ),
+    SetupSectionOption(
+        LaunchPadTileId.STANDARDS,
+        "Fitness Standards",
+        "See your tiers against a fitness standard on a radar chart, scored from your lifts and cardio."
+    ),
 )
 
 suspend fun shouldShowFirstRunSetup(
