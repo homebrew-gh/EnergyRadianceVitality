@@ -164,7 +164,7 @@ fn media_library_filter(keys: &Keys) -> Filter {
 }
 
 /// How many `#d` values go in one targeted workout-library REQ.
-const WORKOUT_TAG_FETCH_CHUNK: usize = 50;
+const WORKOUT_TAG_FETCH_CHUNK: usize = 150;
 
 /// Workout ids listed by the `erv/workouts/library` index (sharded or monolithic).
 fn workout_ids_from_library_index(plain: &str) -> Vec<String> {
@@ -248,62 +248,91 @@ async fn fetch_events_for_d_tags(
     events
 }
 
+fn is_workout_library_d_tag(d_tag: &str) -> bool {
+    d_tag == WORKOUTS_LIBRARY_D_TAG || d_tag.starts_with(WORKOUTS_LIBRARY_WORKOUT_PREFIX)
+}
+
+/// Workout-library tags still to ask for, given what is known so far: the index, every head shard
+/// the index lists (or that was seen), and the segment shards of segment-sharded heads.
+fn missing_workout_library_tags(
+    keys: &Keys,
+    known: &[Event],
+    requested: &std::collections::HashSet<String>,
+) -> Vec<String> {
+    let library: Vec<Event> = known
+        .iter()
+        .filter(|e| e.tags.identifier().is_some_and(is_workout_library_d_tag))
+        .cloned()
+        .collect();
+    let plain = newest_plaintext_by_d_tag(keys, &library);
+    let mut wanted = vec![WORKOUTS_LIBRARY_D_TAG.to_string()];
+    let mut workout_ids: Vec<String> = plain
+        .get(WORKOUTS_LIBRARY_D_TAG)
+        .map(|index| workout_ids_from_library_index(index))
+        .unwrap_or_default();
+    workout_ids.extend(plain.keys().filter_map(|d| workouts_library_workout_id(d)).map(str::to_owned));
+    for id in workout_ids {
+        let head_tag = format!("{WORKOUTS_LIBRARY_WORKOUT_PREFIX}{id}");
+        if let Some(head) = plain.get(&head_tag) {
+            for segment_id in segment_ids_from_workout_head(head) {
+                wanted.push(format!("{head_tag}/segment/{segment_id}"));
+            }
+        }
+        wanted.push(head_tag);
+    }
+    let mut seen = std::collections::HashSet::new();
+    wanted
+        .into_iter()
+        .filter(|tag| !requested.contains(tag) && seen.insert(tag.clone()))
+        .collect()
+}
+
 /// The workout library by `#d`: the index, every head shard it lists, and their segment shards.
 ///
 /// The broad kind-30078 query returns only the newest events up to the relay's own limit (often
 /// far below ours). Once day logs fill that window, older workout shards fall out of it and the
 /// web shows only the workouts saved recently. The phone already fetches these tags directly.
+/// Usually one extra REQ: the index and heads seen in [broad] go together; a second pass runs only
+/// when the newest index or a head names tags not asked for yet.
 async fn fetch_workout_library_events(
     keys: &Keys,
     relay_url: &str,
     opts: RelayConnectOptions,
     broad: &[Event],
 ) -> Vec<Event> {
-    let mut found = fetch_events_for_d_tags(
-        keys,
-        relay_url,
-        &[WORKOUTS_LIBRARY_D_TAG.to_string()],
-        opts,
-    )
-    .await;
-
-    let known: Vec<Event> = broad.iter().chain(found.iter()).cloned().collect();
-    let plain = newest_plaintext_by_d_tag(keys, &known);
-    let mut workout_ids: Vec<String> = plain
-        .get(WORKOUTS_LIBRARY_D_TAG)
-        .map(|index| workout_ids_from_library_index(index))
-        .unwrap_or_default();
-    for d_tag in plain.keys() {
-        if let Some(id) = workouts_library_workout_id(d_tag) {
-            workout_ids.push(id.to_owned());
+    let mut requested = std::collections::HashSet::new();
+    let mut found: Vec<Event> = Vec::new();
+    for _ in 0..3 {
+        let known: Vec<Event> = broad.iter().chain(found.iter()).cloned().collect();
+        let tags = missing_workout_library_tags(keys, &known, &requested);
+        if tags.is_empty() {
+            break;
         }
-    }
-    workout_ids.sort();
-    workout_ids.dedup();
-    if workout_ids.is_empty() {
-        return found;
-    }
-
-    let head_tags: Vec<String> = workout_ids
-        .iter()
-        .map(|id| format!("{WORKOUTS_LIBRARY_WORKOUT_PREFIX}{id}"))
-        .collect();
-    let heads = fetch_events_for_d_tags(keys, relay_url, &head_tags, opts).await;
-    let known: Vec<Event> = broad.iter().chain(heads.iter()).cloned().collect();
-    let head_plain = newest_plaintext_by_d_tag(keys, &known);
-    found.extend(heads);
-
-    let mut segment_tags = Vec::new();
-    for head_tag in &head_tags {
-        let Some(head) = head_plain.get(head_tag) else { continue };
-        for segment_id in segment_ids_from_workout_head(head) {
-            segment_tags.push(format!("{head_tag}/segment/{segment_id}"));
-        }
-    }
-    if !segment_tags.is_empty() {
-        found.extend(fetch_events_for_d_tags(keys, relay_url, &segment_tags, opts).await);
+        requested.extend(tags.iter().cloned());
+        found.extend(fetch_events_for_d_tags(keys, relay_url, &tags, opts).await);
     }
     found
+}
+
+/// Workout-library lookups on every relay at once, each capped so a slow relay cannot hold up
+/// the whole app-data load (the page shows nothing until it returns).
+async fn fetch_workout_library_from_relays(
+    keys: &Keys,
+    targets: Vec<(String, RelayConnectOptions, Vec<Event>)>,
+) -> Vec<Event> {
+    const BUDGET: Duration = Duration::from_secs(20);
+    let lookups = targets.iter().map(|(relay_url, opts, broad)| async move {
+        match tokio::time::timeout(BUDGET, fetch_workout_library_events(keys, relay_url, *opts, broad))
+            .await
+        {
+            Ok(events) => events,
+            Err(_) => {
+                tracing::warn!(%relay_url, "workout library lookup timed out");
+                Vec::new()
+            }
+        }
+    });
+    futures_util::future::join_all(lookups).await.into_iter().flatten().collect()
 }
 
 async fn fetch_filtered_events(
@@ -445,6 +474,7 @@ pub async fn fetch_raw_app_data_events_from_relays(
     let mut all_events = Vec::new();
     let mut errors = Vec::new();
     let mut possibly_truncated = false;
+    let mut workout_targets = Vec::new();
     for relay_url in relay_urls {
         let connect_url = resolve_relay_url(relay_url);
         if connect_url != *relay_url {
@@ -467,15 +497,13 @@ pub async fn fetch_raw_app_data_events_from_relays(
                         "relay app-data fetch hit limit; older day logs may be missing on web"
                     );
                 }
-                let workout_events =
-                    fetch_workout_library_events(keys, relay_url, opts, &events).await;
-                tracing::debug!(
-                    %connect_url,
-                    count = workout_events.len(),
-                    "fetched erv/workouts/library by #d"
-                );
+                let library: Vec<Event> = events
+                    .iter()
+                    .filter(|e| e.tags.identifier().is_some_and(is_workout_library_d_tag))
+                    .cloned()
+                    .collect();
+                workout_targets.push((relay_url.clone(), opts, library));
                 all_events.extend(events);
-                all_events.extend(workout_events);
                 match fetch_filtered_events(keys, relay_url, media_library_filter(keys), opts).await
                 {
                     Ok(media_events) => {
@@ -501,6 +529,10 @@ pub async fn fetch_raw_app_data_events_from_relays(
             }
         }
     }
+
+    let workout_events = fetch_workout_library_from_relays(keys, workout_targets).await;
+    tracing::debug!(count = workout_events.len(), "fetched erv/workouts/library by #d");
+    all_events.extend(workout_events);
 
     if all_events.is_empty() && !errors.is_empty() {
         return Err(anyhow!("all relay fetches failed: {}", errors.join("; ")));
@@ -815,6 +847,36 @@ mod tests {
         assert_eq!(segment_ids_from_workout_head(sharded), vec!["s1", "s2"]);
         let whole = r#"{"workout":{"id":"a","segments":[]}}"#;
         assert!(segment_ids_from_workout_head(whole).is_empty());
+    }
+
+    #[test]
+    fn missing_tags_cover_index_listed_heads_and_segments() {
+        let keys = Keys::generate();
+        let index = build_app_data_event(
+            &keys,
+            WORKOUTS_LIBRARY_D_TAG,
+            r#"{"workouts":[],"sharded":true,"workoutIds":["a","b"]}"#,
+        )
+        .unwrap();
+        let head_a = build_app_data_event(
+            &keys,
+            "erv/workouts/library/workout/a",
+            r#"{"workout":{"id":"a"},"segmentShards":true,"segmentIds":["s1"]}"#,
+        )
+        .unwrap();
+        let mut requested = std::collections::HashSet::new();
+        let first = missing_workout_library_tags(&keys, &[index.clone(), head_a.clone()], &requested);
+        assert_eq!(
+            first,
+            vec![
+                WORKOUTS_LIBRARY_D_TAG.to_string(),
+                "erv/workouts/library/workout/a/segment/s1".to_string(),
+                "erv/workouts/library/workout/a".to_string(),
+                "erv/workouts/library/workout/b".to_string(),
+            ]
+        );
+        requested.extend(first);
+        assert!(missing_workout_library_tags(&keys, &[index, head_a], &requested).is_empty());
     }
 
     #[test]
