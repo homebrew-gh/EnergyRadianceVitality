@@ -1,6 +1,7 @@
 /**
  * Latest coach review for the phone: kind 30078, NIP-44 encrypt-to-self, d-tag `erv/coach/review`
  * (replaceable, so the relay keeps only the newest). Web publishes; Android reads it read-only.
+ * Weekly updates are also kept one per week under `erv/coach/review/week/<Monday>` (see coachWeekly.ts).
  */
 
 import type { BodyWeightUnit } from "./fitnessEquipment";
@@ -33,7 +34,13 @@ export type CoachReviewSyncPayload = {
   promptVersion: string;
   review: CoachReviewJson;
   liftTargets: CoachLiftTarget[];
+  /** "weekly" for the automatic Monday to Sunday update; "review" for a run from the Progress card. */
+  kind: CoachReviewKind;
+  /** Monday of the reviewed week, for weekly updates only. */
+  weekStart: string | null;
 };
+
+export type CoachReviewKind = "weekly" | "review";
 
 export function buildCoachReviewSyncPayload(options: {
   review: CoachReviewJson;
@@ -45,6 +52,8 @@ export function buildCoachReviewSyncPayload(options: {
   unit: BodyWeightUnit;
   model: string;
   promptVersion: string;
+  kind?: CoachReviewKind;
+  weekStart?: string | null;
 }): CoachReviewSyncPayload {
   return {
     ervCoachReviewVersion: COACH_REVIEW_SYNC_VERSION,
@@ -57,6 +66,8 @@ export function buildCoachReviewSyncPayload(options: {
     promptVersion: options.promptVersion,
     review: options.review,
     liftTargets: liftTargets(options.review, options.exercises),
+    kind: options.kind ?? "review",
+    weekStart: options.weekStart ?? null,
   };
 }
 

@@ -10,6 +10,8 @@ import { TrainingProfileProvider } from "../lib/trainingProfileData";
 import { TrainingProvider } from "../lib/trainingData";
 import { ErvLogo, ErvSunMark } from "../components/ErvLogo";
 import { NavIcon, type NavIconName } from "../components/NavIcon";
+import { WeeklyCoachProvider } from "../lib/coachWeeklyData";
+import { WeeklyCoachStatus } from "../components/WeeklyCoachStatus";
 import { RelaySidebarStatus, RelayStatusBanner, RelayStatusProvider } from "../components/RelayStatus";
 
 type NavItem = { to: string; label: string; icon: NavIconName };
@@ -194,6 +196,7 @@ export function AppShell() {
           <TrainingProfileProvider>
             <TrainingHistoryProvider>
               <RelayStatusProvider>
+              <WeeklyCoachProvider>
               <div className="flex min-h-full">
                 <aside
                   className={clsx(
@@ -236,6 +239,8 @@ export function AppShell() {
                   </main>
                 </div>
               </div>
+              <WeeklyCoachStatus />
+              </WeeklyCoachProvider>
               </RelayStatusProvider>
             </TrainingHistoryProvider>
           </TrainingProfileProvider>

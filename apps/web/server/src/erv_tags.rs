@@ -16,6 +16,8 @@ pub const TRAINING_PROFILE_D_TAG: &str = "erv/training-profile";
 pub const MEDIA_LIBRARY_D_TAG: &str = "erv/media/library";
 /// Latest AI coach review, published by the web companion and read by Android.
 pub const COACH_REVIEW_D_TAG: &str = "erv/coach/review";
+/// One weekly coach update per Monday to Sunday week: `erv/coach/review/week/<Monday>`.
+pub const COACH_WEEKLY_REVIEW_PREFIX: &str = "erv/coach/review/week/";
 /// Logged fitness standard test results (plank, broad jump, carry, ...), written by the web companion.
 pub const STANDARD_RESULTS_D_TAG: &str = "erv/standards/results";
 /// Custom fitness standards the user built on the web companion.
@@ -106,6 +108,14 @@ pub fn workouts_library_workout_id(d_tag: &str) -> Option<&str> {
     Some(suffix)
 }
 
+/// Whether a d-tag is exactly `erv/coach/review/week/<YYYY-MM-DD>`.
+pub fn is_coach_weekly_review_d_tag(d_tag: &str) -> bool {
+    d_tag
+        .trim()
+        .strip_prefix(COACH_WEEKLY_REVIEW_PREFIX)
+        .is_some_and(is_iso_date)
+}
+
 /// Whether the web companion may publish this d-tag in v1.
 pub fn is_erv_publishable_d_tag(d_tag: &str) -> bool {
     let d_tag = d_tag.trim();
@@ -120,6 +130,7 @@ pub fn is_erv_publishable_d_tag(d_tag: &str) -> bool {
         || d_tag == TRAINING_PROFILE_D_TAG
         || d_tag == MEDIA_LIBRARY_D_TAG
         || d_tag == COACH_REVIEW_D_TAG
+        || is_coach_weekly_review_d_tag(d_tag)
         || d_tag == STANDARD_RESULTS_D_TAG
         || d_tag == CUSTOM_STANDARDS_D_TAG
         || is_erv_catalog_d_tag(d_tag)
@@ -162,6 +173,8 @@ mod tests {
         assert!(is_erv_publishable_d_tag(FITNESS_EQUIPMENT_D_TAG));
         assert!(is_erv_publishable_d_tag(TRAINING_PROFILE_D_TAG));
         assert!(is_erv_publishable_d_tag(COACH_REVIEW_D_TAG));
+        assert!(is_erv_publishable_d_tag("erv/coach/review/week/2026-11-16"));
+        assert!(!is_erv_publishable_d_tag("erv/coach/review/week/latest"));
         assert!(is_erv_publishable_d_tag(STANDARD_RESULTS_D_TAG));
         assert!(is_erv_publishable_d_tag(CUSTOM_STANDARDS_D_TAG));
         assert!(is_erv_publishable_d_tag(MEDIA_LIBRARY_D_TAG));
