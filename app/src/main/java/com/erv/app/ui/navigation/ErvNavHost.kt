@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -72,6 +73,8 @@ import com.erv.app.ui.supplements.SupplementLogScreen
 import com.erv.app.ui.training.TrainingCategoryScreen
 import com.erv.app.ui.workouts.WorkoutComposerScreen
 import com.erv.app.ui.workouts.WorkoutLibraryScreen
+import com.erv.app.ui.workouts.workoutPlannedItemLabelContext
+import com.erv.app.cardio.CardioDistanceUnit
 import com.erv.app.ui.workouts.WorkoutLiveRunScreen
 import com.erv.app.workouts.WorkoutLibraryState
 import com.erv.app.workouts.WorkoutRepository
@@ -553,7 +556,11 @@ fun ErvNavHost(
             val weightState by weightRepository.state.collectAsState(initial = WeightLibraryState())
             val cardioState by cardioRepository.state.collectAsState(initial = CardioLibraryState())
             val stretchState by stretchingRepository.state.collectAsState(initial = StretchLibraryState())
+            val loadUnit by userPreferences.weightTrainingLoadUnit.collectAsState(initial = BodyWeightUnit.LB)
+            val distanceUnit by userPreferences.cardioDistanceUnit.collectAsState(initial = CardioDistanceUnit.MILES)
             TrainingCategoryScreen(
+                loadUnit = loadUnit,
+                distanceUnit = distanceUnit,
                 programsState = programsState,
                 workoutState = workoutState,
                 workoutRepository = workoutRepository,
@@ -584,7 +591,16 @@ fun ErvNavHost(
 
         composable(Routes.workoutLibrary) {
             val workoutState by workoutRepository.state.collectAsState(initial = WorkoutLibraryState())
+            val weightState by weightRepository.state.collectAsState(initial = WeightLibraryState())
+            val loadUnit by userPreferences.weightTrainingLoadUnit.collectAsState(initial = BodyWeightUnit.LB)
+            val distanceUnit by userPreferences.cardioDistanceUnit.collectAsState(initial = CardioDistanceUnit.MILES)
+            val labelContext = remember(weightState) {
+                workoutPlannedItemLabelContext(weightState, stretchingRepository.catalog)
+            }
             WorkoutLibraryScreen(
+                plannedItemContext = labelContext,
+                loadUnit = loadUnit,
+                distanceUnit = distanceUnit,
                 state = workoutState,
                 repository = workoutRepository,
                 keyManager = keyManager,
