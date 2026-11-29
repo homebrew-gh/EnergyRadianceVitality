@@ -52,88 +52,131 @@ pub async fn send_event(
     Ok(())
 }
 
+/// One open, authenticated socket for several REQs in a row. Relays rate-limit connections far
+/// more tightly than REQs, so a page load reuses one session instead of reconnecting per query.
+pub struct RawSession {
+    ws: WsStream,
+    keys: Keys,
+    relay_url: String,
+    next_sub: u32,
+}
+
+impl RawSession {
+    pub async fn open(keys: &Keys, relay_url: &str, opts: RelayConnectOptions) -> anyhow::Result<Self> {
+        if !opts.insecure_tls || !relay_url.starts_with("wss://") {
+            return Err(anyhow!(
+                "raw fetch requires wss:// with insecure relay TLS enabled"
+            ));
+        }
+        let mut ws = connect(relay_url, opts).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        let auth_deadline = Instant::now() + AUTH_WAIT_FALLBACK;
+        while Instant::now() < auth_deadline {
+            let remaining = auth_deadline.saturating_duration_since(Instant::now());
+            let slice = remaining.min(READ_SLICE);
+            let Some(msg) = read_ws_message(&mut ws, slice).await? else {
+                break;
+            };
+            if handle_inbound_for_auth(&mut ws, keys, relay_url, &msg).await? {
+                continue;
+            }
+            let _ = msg;
+        }
+        Ok(Self {
+            ws,
+            keys: keys.clone(),
+            relay_url: relay_url.to_string(),
+            next_sub: 0,
+        })
+    }
+
+    pub async fn fetch(&mut self, filter: Filter) -> anyhow::Result<Vec<Event>> {
+        self.next_sub += 1;
+        let filter_json = serde_json::to_string(&filter).context("serialize filter")?;
+        let sub_id = format!(
+            "erv-raw-{}-{}",
+            Instant::now().elapsed().as_millis(),
+            self.next_sub
+        );
+        let req = format!(r#"["REQ","{sub_id}",{filter_json}]"#);
+        let ws = &mut self.ws;
+        ws.send(Message::Text(req.into()))
+            .await
+            .context("send REQ")?;
+
+        let mut events = Vec::new();
+        let mut eose = false;
+        let deadline = Instant::now() + FETCH_HARD_TIMEOUT;
+        while Instant::now() < deadline && !eose {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let slice = remaining.min(READ_SLICE);
+            let Some(msg) = read_ws_message(ws, slice).await? else {
+                break;
+            };
+            let Message::Text(text) = msg else {
+                continue;
+            };
+            let arr: serde_json::Value =
+                serde_json::from_str(&text).context("parse relay message")?;
+            let Some(kind) = arr.get(0).and_then(|v| v.as_str()) else {
+                continue;
+            };
+            match kind {
+                "AUTH" => {
+                    handle_inbound_for_auth(
+                        ws,
+                        &self.keys,
+                        &self.relay_url,
+                        &Message::Text(text.clone()),
+                    )
+                    .await?;
+                }
+                "EVENT" if arr.get(1).and_then(|v| v.as_str()) == Some(sub_id.as_str()) => {
+                    if let Some(ev_val) = arr.get(2) {
+                        let ev: Event = Event::from_json(ev_val.to_string())
+                            .map_err(|e| anyhow!("bad EVENT json: {e}"))?;
+                        events.push(ev);
+                    }
+                }
+                "EOSE" if arr.get(1).and_then(|v| v.as_str()) == Some(sub_id.as_str()) => {
+                    eose = true;
+                }
+                "CLOSED" if arr.get(1).and_then(|v| v.as_str()) == Some(sub_id.as_str()) => {
+                    let reason = arr
+                        .get(2)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("subscription closed");
+                    if events.is_empty() {
+                        return Err(anyhow!("relay closed subscription: {reason}"));
+                    }
+                    return Ok(events);
+                }
+                _ => {}
+            }
+        }
+        // Free the subscription on the relay; the socket stays open for the next REQ.
+        let _ = ws
+            .send(Message::Text(format!(r#"["CLOSE","{sub_id}"]"#).into()))
+            .await;
+        Ok(events)
+    }
+
+    pub async fn close(mut self) {
+        let _ = self.ws.close(None).await;
+    }
+}
+
 pub async fn fetch_events(
     keys: &Keys,
     relay_url: &str,
     filter: Filter,
     opts: RelayConnectOptions,
 ) -> anyhow::Result<Vec<Event>> {
-    if !opts.insecure_tls || !relay_url.starts_with("wss://") {
-        return Err(anyhow!(
-            "raw fetch requires wss:// with insecure relay TLS enabled"
-        ));
-    }
-    let mut ws = connect(relay_url, opts).await?;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-
-    let filter_json = serde_json::to_string(&filter).context("serialize filter")?;
-    let sub_id = format!("erv-raw-{}", Instant::now().elapsed().as_millis());
-    let req = format!(r#"["REQ","{sub_id}",{filter_json}]"#);
-    let mut events = Vec::new();
-    let mut eose = false;
-
-    let auth_deadline = Instant::now() + AUTH_WAIT_FALLBACK;
-    while Instant::now() < auth_deadline {
-        let remaining = auth_deadline.saturating_duration_since(Instant::now());
-        let slice = remaining.min(READ_SLICE);
-        let Some(msg) = read_ws_message(&mut ws, slice).await? else {
-            break;
-        };
-        if handle_inbound_for_auth(&mut ws, keys, relay_url, &msg).await? {
-            continue;
-        }
-        let _ = msg;
-    }
-
-    ws.send(Message::Text(req.into()))
-        .await
-        .context("send REQ")?;
-
-    let deadline = Instant::now() + FETCH_HARD_TIMEOUT;
-    while Instant::now() < deadline && !eose {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let slice = remaining.min(READ_SLICE);
-        let Some(msg) = read_ws_message(&mut ws, slice).await? else {
-            break;
-        };
-        let Message::Text(text) = msg else {
-            continue;
-        };
-        let arr: serde_json::Value = serde_json::from_str(&text).context("parse relay message")?;
-        let Some(kind) = arr.get(0).and_then(|v| v.as_str()) else {
-            continue;
-        };
-        match kind {
-            "AUTH" => {
-                handle_inbound_for_auth(&mut ws, keys, relay_url, &Message::Text(text.clone()))
-                    .await?;
-            }
-            "EVENT" if arr.get(1).and_then(|v| v.as_str()) == Some(sub_id.as_str()) => {
-                if let Some(ev_val) = arr.get(2) {
-                    let ev: Event = Event::from_json(ev_val.to_string())
-                        .map_err(|e| anyhow!("bad EVENT json: {e}"))?;
-                    events.push(ev);
-                }
-            }
-            "EOSE" if arr.get(1).and_then(|v| v.as_str()) == Some(sub_id.as_str()) => {
-                eose = true;
-            }
-            "CLOSED" if arr.get(1).and_then(|v| v.as_str()) == Some(sub_id.as_str()) => {
-                let reason = arr
-                    .get(2)
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("subscription closed");
-                if events.is_empty() {
-                    return Err(anyhow!("relay closed subscription: {reason}"));
-                }
-                break;
-            }
-            _ => {}
-        }
-    }
-
-    let _ = ws.close(None).await;
-    Ok(events)
+    let mut session = RawSession::open(keys, relay_url, opts).await?;
+    let result = session.fetch(filter).await;
+    session.close().await;
+    result
 }
 
 async fn read_ws_message(ws: &mut WsStream, wait: Duration) -> anyhow::Result<Option<Message>> {

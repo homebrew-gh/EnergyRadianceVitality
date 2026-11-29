@@ -25,6 +25,22 @@ use crate::nostr_support::send_event_to_relays;
 const MAX_ATTEMPTS: u32 = 5;
 /// Backoff schedule (seconds) between attempts.
 const BACKOFF_SECS: [u64; 4] = [1, 3, 8, 20];
+/// Pause before the next send of any item. Each send is its own relay connection, and relays
+/// count connections and events per minute; a save of several workouts is a burst of both.
+const SEND_GAP: Duration = Duration::from_millis(1500);
+/// Queue-wide pause after the relay says it is rate limiting, by how many times in a row.
+const RATE_LIMIT_PAUSE_SECS: [u64; 5] = [30, 60, 120, 300, 600];
+/// Rate-limited tries an item may spend before it is parked in `failed`.
+const MAX_RATE_LIMITED: u32 = 8;
+
+/// Whether a relay error means "slow down" rather than "this event is bad".
+fn is_rate_limited(error: &str) -> bool {
+    let e = error.to_ascii_lowercase();
+    e.contains("rate-limited")
+        || e.contains("rate limit")
+        || e.contains("too many")
+        || e.contains("slow down")
+}
 
 #[derive(Clone)]
 pub struct Outbox {
@@ -32,6 +48,14 @@ pub struct Outbox {
     /// One relay send at a time. A burst of parallel sends (a workout library save is
     /// index + one event per workout) trips relay rate limits and gets events rejected.
     send_slot: Arc<Semaphore>,
+    /// Shared rate-limit pause: every queued send waits until it has passed.
+    pause: Arc<Mutex<Pause>>,
+}
+
+#[derive(Default)]
+struct Pause {
+    until: Option<tokio::time::Instant>,
+    streak: usize,
 }
 
 struct Inner {
@@ -74,6 +98,7 @@ impl Outbox {
                 failed: Vec::new(),
             })),
             send_slot: Arc::new(Semaphore::new(1)),
+            pause: Arc::new(Mutex::new(Pause::default())),
         }
     }
 
@@ -108,7 +133,9 @@ impl Outbox {
         let outbox = self.clone();
         tokio::spawn(async move {
             let mut last_error = String::new();
-            for attempt in 0..MAX_ATTEMPTS {
+            let mut attempt: u32 = 0;
+            let mut rate_limited: u32 = 0;
+            while attempt < MAX_ATTEMPTS && rate_limited < MAX_RATE_LIMITED {
                 let cfg_for_opts = cfg.clone();
                 let result = {
                     let _slot = outbox
@@ -116,13 +143,24 @@ impl Outbox {
                         .acquire()
                         .await
                         .expect("outbox send semaphore is never closed");
-                    send_event_to_relays(&keys, &relay_urls, &event, |url| {
+                    let until = outbox.pause.lock().await.until;
+                    if let Some(until) = until {
+                        tokio::time::sleep_until(until).await;
+                    }
+                    let result = send_event_to_relays(&keys, &relay_urls, &event, |url| {
                         cfg_for_opts.relay_connect_options(url)
                     })
-                    .await
+                    .await;
+                    tokio::time::sleep(SEND_GAP).await;
+                    result
                 };
                 match result {
                     Ok(()) => {
+                        {
+                            let mut pause = outbox.pause.lock().await;
+                            pause.until = None;
+                            pause.streak = 0;
+                        }
                         let mut inner = outbox.inner.lock().await;
                         inner.pending = inner.pending.saturating_sub(1);
                         tracing::debug!(%id, %label, "outbox delivered event");
@@ -130,10 +168,25 @@ impl Outbox {
                     }
                     Err(err) => {
                         last_error = err.to_string();
+                        if is_rate_limited(&last_error) {
+                            rate_limited += 1;
+                            let mut pause = outbox.pause.lock().await;
+                            let secs = RATE_LIMIT_PAUSE_SECS
+                                [pause.streak.min(RATE_LIMIT_PAUSE_SECS.len() - 1)];
+                            let until = tokio::time::Instant::now() + Duration::from_secs(secs);
+                            // Items failing together extend one pause rather than stacking.
+                            if pause.until.map_or(true, |current| current < until) {
+                                pause.until = Some(until);
+                                pause.streak += 1;
+                            }
+                            tracing::warn!(%id, %label, pause_secs = secs, error = %last_error, "relay rate limited; pausing outbox");
+                            continue;
+                        }
                         tracing::warn!(%id, %label, attempt, error = %last_error, "outbox send failed");
                         if let Some(backoff) = BACKOFF_SECS.get(attempt as usize) {
                             tokio::time::sleep(Duration::from_secs(*backoff)).await;
                         }
+                        attempt += 1;
                     }
                 }
             }
@@ -207,5 +260,17 @@ impl Outbox {
 impl Default for Outbox {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_rate_limited;
+
+    #[test]
+    fn recognises_rate_limit_replies() {
+        assert!(is_rate_limited("relay rejected event: rate-limited: slow down"));
+        assert!(is_rate_limited("wss://r: relay rejected event: Too many requests"));
+        assert!(!is_rate_limited("relay rejected event: invalid: bad signature"));
     }
 }
