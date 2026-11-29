@@ -281,6 +281,9 @@ internal fun guidedSessionTotalMinutes(
 }
 
 
+/** The workout run (and its first stretch step) a guided session belongs to. */
+data class GuidedStretchWorkoutOwner(val workoutId: String, val firstStepIndex: Int)
+
 /** How a guided session ended, for the Stretching screen to log (or not) and then [GuidedStretchController.clear]. */
 sealed interface GuidedStretchOutcome {
     data class Finished(val result: GuidedStretchResult) : GuidedStretchOutcome
@@ -314,6 +317,8 @@ data class GuidedStretchSessionState(
     val heldStepIndexes: Set<Int> = emptySet(),
     val activeSeconds: Int = 0,
     val outcome: GuidedStretchOutcome? = null,
+    /** Set when a workout's stretch block is playing: the workout screen draws and records it, not Stretching. */
+    val workoutOwner: GuidedStretchWorkoutOwner? = null,
 ) {
     val currentStep: GuidedStretchStep? get() = steps.getOrNull(index)
     val nextStep: GuidedStretchStep? get() = steps.getOrNull(index + 1)
@@ -390,6 +395,33 @@ object GuidedStretchController {
         /** Settle In and Rest: a minute's breathing settle and a closing rest with a soft bell. */
         settleAndRest: Boolean = false,
     ) {
+        startSteps(
+            context = context,
+            routineId = routineId,
+            routineName = routineName,
+            entries = entries,
+            steps = entries.toGuidedSessionSteps(),
+            stepHoldSeconds = guidedStepHoldSeconds(entries, entryHoldSeconds),
+            gapSeconds = gapSeconds,
+            settleAndRest = settleAndRest,
+        )
+    }
+
+    /**
+     * Starts already expanded [steps] (one hold each in [stepHoldSeconds]), unless that routine is
+     * already running. A workout's stretch block uses this, so the workout's own sides and holds play.
+     */
+    fun startSteps(
+        context: Context,
+        routineId: String,
+        routineName: String,
+        entries: List<StretchCatalogEntry>,
+        steps: List<GuidedStretchStep>,
+        stepHoldSeconds: List<Int>,
+        gapSeconds: Int = TRANSITION_SECONDS_NEW_STRETCH,
+        settleAndRest: Boolean = false,
+        workoutOwner: GuidedStretchWorkoutOwner? = null,
+    ) {
         val current = _state.value
         if (current != null && current.outcome == null && current.routineId == routineId) return
         stopEngine()
@@ -399,11 +431,12 @@ object GuidedStretchController {
             routineId = routineId,
             routineName = routineName,
             entries = entries,
-            steps = entries.toGuidedSessionSteps(),
-            stepHoldSeconds = guidedStepHoldSeconds(entries, entryHoldSeconds),
+            steps = steps,
+            stepHoldSeconds = stepHoldSeconds,
             gapSeconds = gapSeconds,
             settleSeconds = if (settleAndRest) STRETCH_SETTLE_SECONDS else FIRST_STRETCH_PREP_SECONDS,
             closingRestSeconds = if (settleAndRest) STRETCH_CLOSING_REST_SECONDS else 0,
+            workoutOwner = workoutOwner,
         )
         val prefs = UserPreferences(app)
         prefsJob = scope.launch {

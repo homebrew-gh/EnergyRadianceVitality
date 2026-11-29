@@ -148,6 +148,11 @@ import com.erv.app.ui.media.playHiitWorkSegmentEndCue
 import com.erv.app.ui.media.StretchCuePlayer
 import com.erv.app.data.StretchSoundStyle
 import com.erv.app.stretching.StretchCue
+import com.erv.app.ui.stretching.GuidedStretchController
+import com.erv.app.ui.stretching.GuidedStretchOutcome
+import com.erv.app.ui.stretching.GuidedStretchWorkoutOwner
+import com.erv.app.ui.stretching.StretchGuidedSessionOverlay
+import com.erv.app.workouts.guidedStretchBlock
 import com.erv.app.stretching.stretchCueForSecondLeft
 import com.erv.app.ui.media.playHiitWorkCountdownTickCue
 import androidx.compose.material3.SnackbarHost
@@ -1220,6 +1225,47 @@ fun WorkoutLiveRunScreen(
         startStep(step)
     }
 
+    // A workout's stretches play in the guided stretch player, like Stretching > Routines > Play:
+    // the voice, the calm screen and the gaps between stretches. It runs in GuidedStretchController
+    // (so it keeps going with the screen off); this screen draws it and records each hold.
+    val anyGuidedStretch by GuidedStretchController.state.collectAsState()
+    val guidedStretch = anyGuidedStretch?.takeIf { it.workoutOwner?.workoutId == workoutId }
+
+    /** Starts the stretch block at the current step in the guided player; false when it can't. */
+    fun startGuidedStretchBlock(step: WorkoutSessionStep.StretchHold): Boolean {
+        val runPlan = plan ?: return false
+        val atStep = session?.stepIndex ?: return false
+        val block = runPlan.guidedStretchBlock(atStep, stretchingRepository.catalog) ?: return false
+        val sectionTitle = workout.segments.getOrNull(step.segmentIndex)?.title?.takeIf { it.isNotBlank() }
+        GuidedStretchController.startSteps(
+            context = appContext,
+            routineId = "workout:${activeRun?.sessionId ?: workoutId}:$atStep",
+            routineName = sectionTitle ?: workout.name.ifBlank { "Stretches" },
+            entries = block.entries,
+            steps = block.steps,
+            stepHoldSeconds = block.holds,
+            workoutOwner = GuidedStretchWorkoutOwner(workoutId, atStep),
+        )
+        return true
+    }
+
+    LaunchedEffect(guidedStretch?.outcome) {
+        val ended = guidedStretch ?: return@LaunchedEffect
+        val outcome = ended.outcome ?: return@LaunchedEffect
+        // Forget it first so it is recorded once.
+        GuidedStretchController.clear()
+        // Discard leaves the workout on its first stretch, to start again or skip.
+        if (outcome !is GuidedStretchOutcome.Finished) return@LaunchedEffect
+        val owner = ended.workoutOwner ?: return@LaunchedEffect
+        val runPlan = repository.currentState().activeRun?.takeIf { it.workoutId == workoutId }?.sessionPlan()
+            ?: return@LaunchedEffect
+        val block = runPlan.guidedStretchBlock(owner.firstStepIndex, stretchingRepository.catalog)
+            ?: return@LaunchedEffect
+        if (block.steps.size != ended.steps.size) return@LaunchedEffect
+        repository.applySessionEvents(block.recordEvents(ended.heldStepIndexes), atStepIndex = owner.firstStepIndex)
+        runCatching { logFinishedSections() }
+    }
+
     cardioSummary?.let { finished ->
         val darkTheme = isSystemInDarkTheme()
         CardioWorkoutSummaryFullScreen(
@@ -1744,6 +1790,11 @@ fun WorkoutLiveRunScreen(
         return if (records.any { it?.outcome == WorkoutStepOutcome.DONE }) "done" else "skipped"
     }
 
+    guidedStretch?.takeIf { it.outcome == null }?.let { stretchSession ->
+        StretchGuidedSessionOverlay(session = stretchSession)
+        return
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
     // The plug icon connects machines for the cardio on screen, or the workout's first cardio.
     val sensorActivity = run {
@@ -2049,7 +2100,7 @@ fun WorkoutLiveRunScreen(
                                         procedure = entry?.procedure,
                                         awaitingStart = awaitingStart,
                                         secondsLeft = remaining ?: step.holdSeconds,
-                                        onStart = { startStep(step) },
+                                        onStart = { if (!startGuidedStretchBlock(step)) startStep(step) },
                                         onDone = { send(WorkoutSessionEvent.TimedStepDone(stepElapsedSeconds())) },
                                         onSkipHold = { send(WorkoutSessionEvent.SkipStep) },
                                         onSkipStretch = { pendingSkipLabel = stepNames.nameFor(step) ?: "this stretch" },

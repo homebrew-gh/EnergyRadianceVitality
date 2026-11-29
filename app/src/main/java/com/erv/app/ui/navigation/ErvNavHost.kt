@@ -217,8 +217,15 @@ fun ErvNavHost(
     LaunchedEffect(openGuidedStretch) {
         if (!openGuidedStretch) return@LaunchedEffect
         com.erv.app.ui.stretching.GuidedStretchController.openRequests.value = false
-        if (com.erv.app.ui.stretching.GuidedStretchController.state.value != null) {
-            navController.navigate(Routes.stretchingCategoryTab("Routines")) {
+        val guided = com.erv.app.ui.stretching.GuidedStretchController.state.value
+        val owner = guided?.workoutOwner
+        when {
+            guided == null -> Unit
+            // A workout's stretch block plays on the workout screen.
+            owner != null -> navController.navigate(Routes.workoutRun(owner.workoutId)) {
+                launchSingleTop = true
+            }
+            else -> navController.navigate(Routes.stretchingCategoryTab("Routines")) {
                 launchSingleTop = true
             }
         }

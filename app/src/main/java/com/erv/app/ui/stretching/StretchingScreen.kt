@@ -335,7 +335,9 @@ fun StretchingCategoryScreen(
 
     // The guided session runs in GuidedStretchController (it keeps going with the screen off); this
     // screen starts it, draws it, and logs it when it ends.
-    val guidedSession by GuidedStretchController.state.collectAsState()
+    val anyGuidedSession by GuidedStretchController.state.collectAsState()
+    // A workout's stretch block is drawn and recorded by the workout screen, not here.
+    val guidedSession = anyGuidedSession?.takeIf { it.workoutOwner == null }
     LaunchedEffect(guidedRoutine) {
         val r = guidedRoutine ?: return@LaunchedEffect
         guidedRoutine = null
@@ -784,8 +786,9 @@ private fun StretchRoutinesTab(
     }
 }
 
+/** The calm guided stretch player; also drawn by the workout screen for a workout's stretch block. */
 @Composable
-private fun StretchGuidedSessionOverlay(session: GuidedStretchSessionState) {
+internal fun StretchGuidedSessionOverlay(session: GuidedStretchSessionState) {
     val view = LocalView.current
     DisposableEffect(Unit) {
         val window = view.context.findActivity()?.window
