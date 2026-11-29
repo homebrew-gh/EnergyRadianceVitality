@@ -15,7 +15,8 @@ use serde::Serialize;
 
 use crate::config::resolve_relay_url;
 use crate::erv_tags::{
-    cardio_day_log_date, is_training_day_log_d_tag, weight_day_log_date, MEDIA_LIBRARY_D_TAG,
+    cardio_day_log_date, is_training_day_log_d_tag, weight_day_log_date, workouts_library_workout_id,
+    MEDIA_LIBRARY_D_TAG, WORKOUTS_LIBRARY_D_TAG, WORKOUTS_LIBRARY_WORKOUT_PREFIX,
 };
 use crate::relay_raw::{self, RelayConnectOptions};
 
@@ -160,6 +161,149 @@ fn media_library_filter(keys: &Keys) -> Filter {
         .kind(Kind::Custom(KIND_APP_DATA))
         .identifier(MEDIA_LIBRARY_D_TAG)
         .limit(5)
+}
+
+/// How many `#d` values go in one targeted workout-library REQ.
+const WORKOUT_TAG_FETCH_CHUNK: usize = 50;
+
+/// Workout ids listed by the `erv/workouts/library` index (sharded or monolithic).
+fn workout_ids_from_library_index(plain: &str) -> Vec<String> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(plain) else {
+        return Vec::new();
+    };
+    let sharded = value.get("sharded").and_then(|v| v.as_bool()).unwrap_or(false);
+    let ids: Vec<String> = if sharded {
+        value
+            .get("workoutIds")
+            .and_then(|v| v.as_array())
+            .map(|ids| ids.iter().filter_map(|id| id.as_str().map(str::to_owned)).collect())
+            .unwrap_or_default()
+    } else {
+        value
+            .get("workouts")
+            .and_then(|v| v.as_array())
+            .map(|workouts| {
+                workouts
+                    .iter()
+                    .filter_map(|w| w.get("id").and_then(|id| id.as_str()).map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    ids.into_iter().filter(|id| !id.trim().is_empty()).collect()
+}
+
+/// Segment ids a workout head shard says live in `.../segment/<id>` rows.
+fn segment_ids_from_workout_head(plain: &str) -> Vec<String> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(plain) else {
+        return Vec::new();
+    };
+    if !value.get("segmentShards").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return Vec::new();
+    }
+    value
+        .get("segmentIds")
+        .and_then(|v| v.as_array())
+        .map(|ids| ids.iter().filter_map(|id| id.as_str().map(str::to_owned)).collect())
+        .unwrap_or_default()
+}
+
+/// Newest decryptable plaintext per `#d` among [events].
+fn newest_plaintext_by_d_tag(keys: &Keys, events: &[Event]) -> HashMap<String, String> {
+    let mut sorted: Vec<&Event> = events.iter().collect();
+    sorted.sort_by_key(|e| std::cmp::Reverse(e.created_at));
+    let mut out = HashMap::new();
+    for event in sorted {
+        let Some(d_tag) = event.tags.identifier() else { continue };
+        if out.contains_key(d_tag) {
+            continue;
+        }
+        if let Ok(Some(plain)) = try_decrypt_event_plaintext(keys, &event.content) {
+            out.insert(d_tag.to_owned(), plain);
+        }
+    }
+    out
+}
+
+async fn fetch_events_for_d_tags(
+    keys: &Keys,
+    relay_url: &str,
+    d_tags: &[String],
+    opts: RelayConnectOptions,
+) -> Vec<Event> {
+    let mut events = Vec::new();
+    for chunk in d_tags.chunks(WORKOUT_TAG_FETCH_CHUNK) {
+        let filter = Filter::new()
+            .author(keys.public_key())
+            .kind(Kind::Custom(KIND_APP_DATA))
+            .identifiers(chunk.iter().cloned())
+            .limit(chunk.len() * 5);
+        match fetch_filtered_events(keys, relay_url, filter, opts).await {
+            Ok(found) => events.extend(found),
+            Err(err) => {
+                tracing::warn!(%relay_url, ?err, "workout library targeted fetch failed");
+            }
+        }
+    }
+    events
+}
+
+/// The workout library by `#d`: the index, every head shard it lists, and their segment shards.
+///
+/// The broad kind-30078 query returns only the newest events up to the relay's own limit (often
+/// far below ours). Once day logs fill that window, older workout shards fall out of it and the
+/// web shows only the workouts saved recently. The phone already fetches these tags directly.
+async fn fetch_workout_library_events(
+    keys: &Keys,
+    relay_url: &str,
+    opts: RelayConnectOptions,
+    broad: &[Event],
+) -> Vec<Event> {
+    let mut found = fetch_events_for_d_tags(
+        keys,
+        relay_url,
+        &[WORKOUTS_LIBRARY_D_TAG.to_string()],
+        opts,
+    )
+    .await;
+
+    let known: Vec<Event> = broad.iter().chain(found.iter()).cloned().collect();
+    let plain = newest_plaintext_by_d_tag(keys, &known);
+    let mut workout_ids: Vec<String> = plain
+        .get(WORKOUTS_LIBRARY_D_TAG)
+        .map(|index| workout_ids_from_library_index(index))
+        .unwrap_or_default();
+    for d_tag in plain.keys() {
+        if let Some(id) = workouts_library_workout_id(d_tag) {
+            workout_ids.push(id.to_owned());
+        }
+    }
+    workout_ids.sort();
+    workout_ids.dedup();
+    if workout_ids.is_empty() {
+        return found;
+    }
+
+    let head_tags: Vec<String> = workout_ids
+        .iter()
+        .map(|id| format!("{WORKOUTS_LIBRARY_WORKOUT_PREFIX}{id}"))
+        .collect();
+    let heads = fetch_events_for_d_tags(keys, relay_url, &head_tags, opts).await;
+    let known: Vec<Event> = broad.iter().chain(heads.iter()).cloned().collect();
+    let head_plain = newest_plaintext_by_d_tag(keys, &known);
+    found.extend(heads);
+
+    let mut segment_tags = Vec::new();
+    for head_tag in &head_tags {
+        let Some(head) = head_plain.get(head_tag) else { continue };
+        for segment_id in segment_ids_from_workout_head(head) {
+            segment_tags.push(format!("{head_tag}/segment/{segment_id}"));
+        }
+    }
+    if !segment_tags.is_empty() {
+        found.extend(fetch_events_for_d_tags(keys, relay_url, &segment_tags, opts).await);
+    }
+    found
 }
 
 async fn fetch_filtered_events(
@@ -323,7 +467,15 @@ pub async fn fetch_raw_app_data_events_from_relays(
                         "relay app-data fetch hit limit; older day logs may be missing on web"
                     );
                 }
+                let workout_events =
+                    fetch_workout_library_events(keys, relay_url, opts, &events).await;
+                tracing::debug!(
+                    %connect_url,
+                    count = workout_events.len(),
+                    "fetched erv/workouts/library by #d"
+                );
                 all_events.extend(events);
+                all_events.extend(workout_events);
                 match fetch_filtered_events(keys, relay_url, media_library_filter(keys), opts).await
                 {
                     Ok(media_events) => {
@@ -647,6 +799,40 @@ pub async fn send_event_to_relays(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workout_ids_from_sharded_and_monolithic_index() {
+        let sharded = r#"{"workouts":[],"sharded":true,"workoutIds":["a","b",""]}"#;
+        assert_eq!(workout_ids_from_library_index(sharded), vec!["a", "b"]);
+        let monolithic = r#"{"workouts":[{"id":"x","name":"X"}]}"#;
+        assert_eq!(workout_ids_from_library_index(monolithic), vec!["x"]);
+        assert!(workout_ids_from_library_index("not json").is_empty());
+    }
+
+    #[test]
+    fn segment_ids_only_when_head_is_segment_sharded() {
+        let sharded = r#"{"workout":{"id":"a"},"segmentShards":true,"segmentIds":["s1","s2"]}"#;
+        assert_eq!(segment_ids_from_workout_head(sharded), vec!["s1", "s2"]);
+        let whole = r#"{"workout":{"id":"a","segments":[]}}"#;
+        assert!(segment_ids_from_workout_head(whole).is_empty());
+    }
+
+    #[test]
+    fn newest_plaintext_wins_per_d_tag() {
+        let keys = Keys::generate();
+        let old = EventBuilder::new(Kind::Custom(KIND_APP_DATA), encrypt_to_self(&keys, "old").unwrap())
+            .tag(Tag::identifier(WORKOUTS_LIBRARY_D_TAG))
+            .custom_created_at(Timestamp::from_secs(100))
+            .sign_with_keys(&keys)
+            .unwrap();
+        let new = EventBuilder::new(Kind::Custom(KIND_APP_DATA), encrypt_to_self(&keys, "new").unwrap())
+            .tag(Tag::identifier(WORKOUTS_LIBRARY_D_TAG))
+            .custom_created_at(Timestamp::from_secs(200))
+            .sign_with_keys(&keys)
+            .unwrap();
+        let plain = newest_plaintext_by_d_tag(&keys, &[old, new]);
+        assert_eq!(plain.get(WORKOUTS_LIBRARY_D_TAG).map(String::as_str), Some("new"));
+    }
 
     #[test]
     fn nip44_roundtrip_to_self() {

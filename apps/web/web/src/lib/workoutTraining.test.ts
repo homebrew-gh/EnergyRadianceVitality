@@ -130,3 +130,18 @@ describe("delete round trip", () => {
     expect(loaded.deletedWorkouts).toEqual({ drop: 300 });
   });
 });
+
+describe("short relay read", () => {
+  it("keeps index ids whose shards were not read, unless deleted", () => {
+    const seen = workout("seen", 100);
+    const entries = buildWorkoutLibraryPublishEntries([seen], 300, new Set<string>(), { gone: 250 }, [
+      "seen",
+      "unread",
+      "gone",
+    ]);
+    const index = entries.find((e) => e.d_tag === "erv/workouts/library");
+    expect(JSON.parse(index!.plaintext).workoutIds).toEqual(["seen", "unread"]);
+    const parsed = parseWorkoutLibraryFromAppDataRecords(entries.map((e) => ({ ...e, created_at: 300 })));
+    expect(parsed.listedIds).toEqual(["seen", "unread"]);
+  });
+});

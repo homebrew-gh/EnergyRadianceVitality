@@ -320,12 +320,21 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       let toSave = nextWorkouts;
       let published = relayWorkoutsRef.current;
       let previousMarkers = deletedWorkoutsRef.current;
+      let listedIds: string[] = [];
+      const nextIds = new Set(nextWorkouts.map((workout) => workout.id));
+      const removedHere = [...relayWorkoutsRef.current.keys()].filter((id) => !nextIds.has(id));
       try {
         const { records } = await getAppData({ force: true });
         const remote = parseWorkoutLibraryFromAppDataRecords(records);
-        toSave = rebaseWorkoutSave(relayWorkoutsRef.current, nextWorkouts, remote.workouts);
+        toSave = rebaseWorkoutSave(
+          relayWorkoutsRef.current,
+          nextWorkouts,
+          remote.workouts,
+          remote.deletedWorkouts,
+        );
         published = workoutSnapshotById(remote.workouts);
         previousMarkers = remote.deletedWorkouts;
+        listedIds = remote.listedIds;
       } catch {
         // Fall through with the loaded library.
       }
@@ -346,7 +355,15 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
         stamped,
         now,
       );
-      const entries = buildWorkoutLibraryPublishEntries(stamped, now, changedIds, deletedWorkouts);
+      // A workout removed in this tab is marked even when the re-read did not return its shard.
+      for (const id of removedHere) deletedWorkouts[id] = now;
+      const entries = buildWorkoutLibraryPublishEntries(
+        stamped,
+        now,
+        changedIds,
+        deletedWorkouts,
+        listedIds,
+      );
       let lastEventIdLocal: string | null = null;
       for (const entry of entries) {
         const result = await api.publishAppData(entry);
