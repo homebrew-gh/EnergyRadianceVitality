@@ -79,6 +79,9 @@ import com.erv.app.programs.programBlocksForDate
 import com.erv.app.stretching.StretchCatalogEntry
 import com.erv.app.stretching.StretchLibraryState
 import com.erv.app.ui.workouts.WorkoutLibraryListContent
+import com.erv.app.ui.workouts.workoutPlannedItemLabelContext
+import com.erv.app.data.BodyWeightUnit
+import com.erv.app.cardio.CardioDistanceUnit
 import com.erv.app.weighttraining.WeightLibraryState
 import com.erv.app.weighttraining.WeightRoutine
 import com.erv.app.workouts.startQuickStart
@@ -119,6 +122,8 @@ fun TrainingCategoryScreen(
     onOpenComposer: (String?) -> Unit,
     onRunWorkout: (String) -> Unit,
     modifier: Modifier = Modifier,
+    loadUnit: BodyWeightUnit = BodyWeightUnit.LB,
+    distanceUnit: CardioDistanceUnit = CardioDistanceUnit.MILES,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -137,14 +142,7 @@ fun TrainingCategoryScreen(
         weekDates.associateWith { date -> trainingDayActivity(date, weightState, cardioState, stretchState) }
     }
     val plannedItemContext = remember(weightState, stretchCatalog) {
-        WorkoutPlannedItemLabelContext(
-            weightExerciseName = { id -> weightState.exercises.firstOrNull { it.id == id }?.name },
-            stretchName = { id -> stretchCatalog.firstOrNull { it.id == id }?.name },
-            cardioActivityLabel = { activity ->
-                runCatching { CardioBuiltinActivity.valueOf(activity) }.getOrNull()?.displayName()
-                    ?: activity
-            },
-        )
+        workoutPlannedItemLabelContext(weightState, stretchCatalog)
     }
 
     var activeTab by rememberSaveable { mutableStateOf(TrainingTab.Schedule.name) }
@@ -333,6 +331,9 @@ fun TrainingCategoryScreen(
                         },
                         onDelete = { deletingWorkout = it },
                         modifier = Modifier.fillMaxSize(),
+                        plannedItemContext = plannedItemContext,
+                        loadUnit = loadUnit,
+                        distanceUnit = distanceUnit,
                         weightRoutines = weightState.routines,
                         onQuickStart = ::quickStart,
                     )
