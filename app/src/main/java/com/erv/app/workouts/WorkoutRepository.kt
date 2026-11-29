@@ -207,6 +207,19 @@ class WorkoutRepository(context: Context) {
         }
     }
 
+    /**
+     * Applies [events] one after another, starting at step [atStepIndex] (a guided stretch block
+     * recording each of its holds). Ignored when the session has already moved off that step.
+     */
+    suspend fun applySessionEvents(events: List<WorkoutSessionEvent>, atStepIndex: Int) {
+        updateState { state ->
+            val run = state.activeRun ?: return@updateState state
+            if (run.session?.stepIndex != atStepIndex) return@updateState state
+            val now = nowWorkoutEpochSeconds()
+            state.copy(activeRun = events.fold(run) { acc, event -> acc.applyingSessionEvent(event, now) })
+        }
+    }
+
     /** Links a lifting section to the weight log entry saved for it (see [sessionLiftSectionsToLog]). */
     suspend fun recordSessionLiftLog(section: WorkoutSessionLiftSection, logDate: String, entryId: String) {
         updateState { state ->
