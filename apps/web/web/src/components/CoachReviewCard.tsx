@@ -17,7 +17,7 @@ import {
   writeSendToPhone,
 } from "../lib/coachReviewSync";
 import type { TrainingContextBundleInput } from "../lib/trainingContextBundle";
-import { coachWeekLabel } from "../lib/coachWeekly";
+import { coachWeekLabel, type StoredWeeklyUpdate } from "../lib/coachWeekly";
 import { useWeeklyCoach } from "../lib/coachWeeklyData";
 import { FieldLabel, SectionHeader } from "./FieldLabel";
 import { ContextPreviewModal } from "./ContextPreviewModal";
@@ -451,6 +451,57 @@ function WeeklyUpdateRow() {
         />
         <FieldLabel>Write weekly update automatically</FieldLabel>
       </label>
+      <PastWeeklyUpdates updates={updates} />
+    </div>
+  );
+}
+
+const PAST_UPDATES_SHOWN = 6;
+
+/** Saved weekly updates from the relay, newest first; each opens to the full review. */
+function PastWeeklyUpdates({ updates }: { updates: StoredWeeklyUpdate[] }) {
+  const [showAll, setShowAll] = useState(false);
+  const readable = useMemo(
+    () =>
+      updates.flatMap((update) => {
+        const parsed = parseCoachReviewJson(JSON.stringify(update.payload.review));
+        if (!parsed.ok) return [];
+        const weekEnd = update.payload.periodEnd || update.weekStart;
+        return [{ update, review: parsed.review, label: coachWeekLabel({ weekStart: update.weekStart, weekEnd }) }];
+      }),
+    [updates],
+  );
+  if (readable.length === 0) return null;
+  const shown = showAll ? readable : readable.slice(0, PAST_UPDATES_SHOWN);
+  return (
+    <div className="space-y-2 border-t border-outline pt-3">
+      <SectionHeader>Past updates</SectionHeader>
+      <ul className="space-y-2">
+        {shown.map(({ update, review, label }) => (
+          <li key={update.dTag}>
+            <details className="rounded-card border border-outline p-3">
+              <summary className="cursor-pointer text-sm">
+                <span className="font-semibold text-heading">{label}</span>
+                <span className="text-muted"> · {review.headline}</span>
+              </summary>
+              <div className="mt-3">
+                <ReviewBody review={review} />
+                <p className="mt-3 text-xs text-muted">
+                  {update.payload.model}
+                  {update.payload.generatedAtEpochSeconds
+                    ? ` · ${new Date(update.payload.generatedAtEpochSeconds * 1000).toLocaleString()}`
+                    : ""}
+                </p>
+              </div>
+            </details>
+          </li>
+        ))}
+      </ul>
+      {readable.length > PAST_UPDATES_SHOWN ? (
+        <button type="button" className="btn-ghost px-2 py-1 text-xs" onClick={() => setShowAll((was) => !was)}>
+          {showAll ? "Show fewer" : `Show all ${readable.length}`}
+        </button>
+      ) : null}
     </div>
   );
 }
