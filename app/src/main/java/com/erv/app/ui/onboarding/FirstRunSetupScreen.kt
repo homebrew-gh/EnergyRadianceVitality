@@ -49,15 +49,12 @@ import com.erv.app.cardio.CardioDistanceUnit
 import com.erv.app.cardio.CardioRepository
 import com.erv.app.data.BodyWeightUnit
 import com.erv.app.data.EquipmentCatalogKind
-import com.erv.app.data.GoalTemplateOptions
 import com.erv.app.data.LaunchPadTileId
 import com.erv.app.data.OwnedEquipmentItem
 import com.erv.app.data.UserPreferences
 import com.erv.app.data.WorkoutModality
-import com.erv.app.data.createGoalFromTemplate
 import com.erv.app.data.defaultFirstRunLaunchPadTileIds
 import com.erv.app.data.defaultLaunchPadTileOrder
-import com.erv.app.data.goalTemplateOptionForId
 import com.erv.app.heatcold.HeatColdRepository
 import com.erv.app.lighttherapy.LightTherapyRepository
 import com.erv.app.programs.ProgramRepository
@@ -72,7 +69,6 @@ private enum class FirstRunSetupStep {
     WELCOME,
     SECTIONS,
     UNITS_BODY,
-    GOALS,
     EQUIPMENT,
 }
 
@@ -226,7 +222,6 @@ fun FirstRunSetupScreen(
     val savedBodyWeightUnit by userPreferences.bodyWeightUnit.collectAsState(initial = BodyWeightUnit.LB)
     val savedWeightLoadUnit by userPreferences.weightTrainingLoadUnit.collectAsState(initial = BodyWeightUnit.LB)
     val savedCardioDistanceUnit by userPreferences.cardioDistanceUnit.collectAsState(initial = CardioDistanceUnit.MILES)
-    val savedGoals by userPreferences.goals.collectAsState(initial = emptyList())
     val savedGymMembership by userPreferences.gymMembership.collectAsState(initial = false)
     val savedOwnedEquipment by userPreferences.ownedEquipment.collectAsState(initial = emptyList())
     val savedLaunchPadHiddenTileIds by userPreferences.launchPadHiddenTiles.collectAsState(initial = emptySet())
@@ -236,15 +231,6 @@ fun FirstRunSetupScreen(
     var bodyWeightUnit by rememberSaveable(savedBodyWeightUnit.name) { mutableStateOf(savedBodyWeightUnit) }
     var weightLoadUnit by rememberSaveable(savedWeightLoadUnit.name) { mutableStateOf(savedWeightLoadUnit) }
     var cardioDistanceUnit by rememberSaveable(savedCardioDistanceUnit.name) { mutableStateOf(savedCardioDistanceUnit) }
-    var selectedGoalTemplateIds by rememberSaveable(savedGoals.joinToString(",") { it.id }) {
-        mutableStateOf(
-            savedGoals.mapNotNull { goal ->
-                GoalTemplateOptions.firstOrNull { template ->
-                    template.metricType == goal.metricType && template.cardioFilter == goal.cardioFilter
-                }?.id
-            }.distinct()
-        )
-    }
     var gymMembership by rememberSaveable(savedGymMembership) { mutableStateOf(savedGymMembership) }
     var selectedEquipmentKinds by rememberSaveable(savedOwnedEquipment.map { it.catalogKind.name }.sorted().joinToString(",")) {
         mutableStateOf(savedOwnedEquipment.map { it.catalogKind.name }.distinct().sorted())
@@ -268,7 +254,6 @@ fun FirstRunSetupScreen(
             FirstRunSetupStep.WELCOME,
             FirstRunSetupStep.SECTIONS,
             FirstRunSetupStep.UNITS_BODY,
-            FirstRunSetupStep.GOALS,
             FirstRunSetupStep.EQUIPMENT,
         )
     }
@@ -289,9 +274,6 @@ fun FirstRunSetupScreen(
                 saveLaunchPadSections(selectedSectionTileNames.mapNotNull { name ->
                     runCatching { LaunchPadTileId.valueOf(name) }.getOrNull()
                 }.toSet())
-                userPreferences.setGoals(
-                    selectedGoalTemplateIds.mapNotNull(::goalTemplateOptionForId).map(::createGoalFromTemplate)
-                )
                 userPreferences.setGymMembership(gymMembership)
                 userPreferences.setOwnedEquipment(buildQuickSetupEquipment(selectedEquipmentKinds))
             } else {
@@ -371,7 +353,6 @@ fun FirstRunSetupScreen(
                     )
                     SetupBullet("Pick your units and optionally add body weight.")
                     SetupBullet("Choose which sections appear on your dashboard.")
-                    SetupBullet("Choose the health and training goals you care about.")
                     SetupBullet("Tell the app if you train at home, in a gym, or both.")
                 }
 
@@ -453,33 +434,6 @@ fun FirstRunSetupScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                }
-
-                FirstRunSetupStep.GOALS -> {
-                    Text("What matters most?", style = MaterialTheme.typography.headlineMedium)
-                    Text(
-                        "Pick a few starter goals. We will create editable weekly goals that you can fine-tune later.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    GoalTemplateOptions.forEach { option ->
-                        val selected = option.id in selectedGoalTemplateIds
-                        FilterChip(
-                            selected = selected,
-                            onClick = {
-                                selectedGoalTemplateIds =
-                                    if (selected) selectedGoalTemplateIds - option.id
-                                    else selectedGoalTemplateIds + option.id
-                            },
-                            label = { Text(option.title) },
-                        )
-                        Text(
-                            option.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
-                        )
-                    }
                 }
 
                 FirstRunSetupStep.EQUIPMENT -> {
