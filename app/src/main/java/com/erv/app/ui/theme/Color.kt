@@ -153,6 +153,6 @@ val ErvDarkCategoryMenuOnSurface = Color(0xFF1A1408)
 val ErvDarkCategoryMenuHandleAccent = Color(0xFFA67C00)
 val ErvDarkCategoryMenuDivider = Color(0xFF926E0A)
 
-// Calendar: day cell when any activity was logged (supplements, light, cardio, weight, sauna/cold).
+// Calendar: legacy day-cell fill for logged activity (calendars now draw [CalendarActivityDot]).
 val ErvCalendarActivityDayLight = Color(0xFFFFF0D4)
 val ErvCalendarActivityDayDark = Color(0xFF3D3518)

@@ -12,11 +12,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.erv.app.ui.theme.ErvCalendarActivityDayDark
-import com.erv.app.ui.theme.ErvCalendarActivityDayLight
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
@@ -33,8 +31,6 @@ fun CalendarPopup(
     datesWithActivity: Set<LocalDate> = emptySet()
 ) {
     var displayedMonth by remember { mutableStateOf(YearMonth.from(selectedDate)) }
-    val darkCalendar = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val activityDayFill = if (darkCalendar) ErvCalendarActivityDayDark else ErvCalendarActivityDayLight
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -118,10 +114,6 @@ fun CalendarPopup(
                                                 MaterialTheme.colorScheme.primaryContainer,
                                                 CircleShape
                                             )
-                                            hasActivity -> Modifier.background(
-                                                activityDayFill,
-                                                CircleShape
-                                            )
                                             else -> Modifier
                                         }
                                     )
@@ -137,6 +129,18 @@ fun CalendarPopup(
                                         else -> MaterialTheme.colorScheme.onSurface
                                     }
                                 )
+                                if (hasActivity) {
+                                    CalendarActivityDot(
+                                        color = when {
+                                            isSelected -> MaterialTheme.colorScheme.onPrimary
+                                            isToday -> MaterialTheme.colorScheme.onPrimaryContainer
+                                            else -> MaterialTheme.colorScheme.primary
+                                        },
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(bottom = 5.dp)
+                                    )
+                                }
                             }
                         } else {
                             Spacer(Modifier.weight(1f).aspectRatio(1f))
@@ -146,4 +150,17 @@ fun CalendarPopup(
             }
         }
     }
+}
+
+/**
+ * Small dot under the day number marking a day with logged activity (workouts, cardio, etc.).
+ * Drawn on top of the today / selected circles so a completed workout still shows on those days.
+ */
+@Composable
+fun CalendarActivityDot(color: Color, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(5.dp)
+            .background(color, CircleShape)
+    )
 }
