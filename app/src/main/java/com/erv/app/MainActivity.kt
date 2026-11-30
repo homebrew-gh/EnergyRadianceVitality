@@ -16,6 +16,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.Alignment
@@ -52,6 +53,7 @@ import com.erv.app.heatcold.HeatColdSync
 import com.erv.app.cardio.CardioSync
 import com.erv.app.cardio.CardioLiveWorkoutConstants
 import com.erv.app.cardio.isTimerRunning
+import com.erv.app.cardio.timerStartEpochSeconds
 import com.erv.app.weighttraining.WeightLiveWorkoutConstants
 import com.erv.app.weighttraining.WeightRepository
 import com.erv.app.weighttraining.WeightSync
@@ -980,13 +982,24 @@ private fun MainAppShell(
         val activeComposedWorkoutRun = workoutState.activeRun?.startedAtEpochSeconds != null
         val liveWorkoutActive =
             activeWeightWorkout != null || cardioTimerRunning || activeComposedWorkoutRun
-        LaunchedEffect(liveWorkoutActive) {
-            if (liveWorkoutActive) {
-                heartRateBleViewModel.resetWorkoutRecordingOnLiveStart()
-                cyclingCscBleViewModel.resetWorkoutRecordingOnLiveStart()
-                concept2BleViewModel.resetWorkoutRecordingOnLiveStart()
-                ftmsBleViewModel.resetWorkoutRecordingOnLiveStart()
-            }
+        // Which live workout is under way, so sensor totals start from zero once per workout.
+        // The last one is kept across the activity being rebuilt (a window resize, split screen):
+        // the run is still going then, and its distance, power and heart rate must not reset.
+        val liveWorkoutKey = when {
+            activeComposedWorkoutRun -> "run:${workoutState.activeRun?.sessionId}"
+            activeWeightWorkout != null -> "weight:${activeWeightWorkout?.startedAtEpochSeconds}"
+            cardioTimerRunning -> "cardio:${activeCardioTimer?.timerStartEpochSeconds()}"
+            else -> null
+        }
+        var sensorTotalsLiveWorkoutKey by rememberSaveable { mutableStateOf<String?>(null) }
+        LaunchedEffect(liveWorkoutKey) {
+            val key = liveWorkoutKey ?: return@LaunchedEffect
+            if (key == sensorTotalsLiveWorkoutKey) return@LaunchedEffect
+            sensorTotalsLiveWorkoutKey = key
+            heartRateBleViewModel.resetWorkoutRecordingOnLiveStart()
+            cyclingCscBleViewModel.resetWorkoutRecordingOnLiveStart()
+            concept2BleViewModel.resetWorkoutRecordingOnLiveStart()
+            ftmsBleViewModel.resetWorkoutRecordingOnLiveStart()
         }
         val keepScreenAwakeForLiveWorkout = liveWorkoutActive
         val windowContentView = LocalView.current

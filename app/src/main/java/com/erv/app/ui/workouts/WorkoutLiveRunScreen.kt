@@ -1085,7 +1085,8 @@ fun WorkoutLiveRunScreen(
     val anySensorConnected = ergConnection == Concept2BleConnectionState.Connected ||
         ftmsConnection == FtmsBleConnectionState.Connected ||
         cscConnection == CyclingCscBleConnectionState.Connected
-    var legStartSensorMeters by remember(session?.stepIndex) { mutableStateOf<Double?>(null) }
+    // Saved with the screen, so the leg's progress outlasts the activity being rebuilt.
+    var legStartSensorMeters by rememberSaveable(session?.stepIndex) { mutableStateOf<Double?>(null) }
     val sensorLegMeters = sensorMeters?.takeIf { distanceLeg != null && liveRoute == null }
     if (sensorLegMeters != null && legStartSensorMeters == null) legStartSensorMeters = sensorLegMeters
     val legMeters = if (distanceLeg != null && liveRoute != null) {
