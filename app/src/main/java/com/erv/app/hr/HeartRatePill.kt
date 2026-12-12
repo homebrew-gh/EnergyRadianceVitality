@@ -83,7 +83,7 @@ private data class LiveZone(val index: Int, val name: String, val color: Color)
 private fun liveZoneFor(bpm: Int?, zoneInputs: HeartRateZoneInputs): LiveZone? {
     if (bpm == null) return null
     if (zoneInputs.manualMaxBpm == null && zoneInputs.ageYears == null) return null
-    val maxHr = resolvedMaxHrForZones(zoneInputs.manualMaxBpm, emptyList(), zoneInputs.ageYears)
+    val maxHr = resolvedMaxHrForZones(zoneInputs)
     val zone = heartRateZoneIndex(bpm, maxHr, zoneInputs.restingBpm, zoneInputs.method)
     return LiveZone(zone, heartRateZoneShortName(zone), zoneColor(zone))
 }

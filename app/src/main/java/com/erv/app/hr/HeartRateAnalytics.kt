@@ -6,6 +6,7 @@ import com.erv.app.cardio.CardioHrSample
 import com.erv.app.cardio.CardioHrScaffolding
 import com.erv.app.cardio.CardioLibraryState
 import com.erv.app.cardio.DatedCardioSession
+import com.erv.app.data.TrainingProfileNostrPayload
 import com.erv.app.unifiedroutines.UnifiedRoutineLibraryState
 import com.erv.app.unifiedroutines.UnifiedWorkoutSession
 import com.erv.app.weighttraining.WeightLibraryState
@@ -28,6 +29,27 @@ data class HeartRateZoneInputs(
     val ageYears: Int? = null,
     val restingBpm: Int? = null,
     val method: HeartRateZoneMethod = HeartRateZoneMethod.PERCENT_MAX_HR,
+)
+
+/**
+ * Fills whatever the phone's Settings → Cardio leave blank from the training profile set on the web
+ * Profile page, so both apps use the same max, age, resting HR and formula. A phone setting wins.
+ */
+fun HeartRateZoneInputs.withProfileFallback(
+    profile: TrainingProfileNostrPayload,
+    phoneMethodSet: Boolean,
+): HeartRateZoneInputs = copy(
+    manualMaxBpm = manualMaxBpm ?: profile.heartRateMaxBpm?.takeIf { it in 90..230 },
+    ageYears = ageYears ?: profile.ageYears?.takeIf { it in 10..100 },
+    restingBpm = restingBpm ?: profile.heartRateRestingBpm?.takeIf { it in 35..100 },
+    method = if (phoneMethodSet) {
+        method
+    } else {
+        when (profile.heartRateZoneMethod?.trim()) {
+            "karvonen_hrr" -> HeartRateZoneMethod.KARVONEN_HRR
+            else -> method
+        }
+    },
 )
 
 data class HeartRateDatedWorkout(
@@ -69,22 +91,31 @@ private const val HRR_ZONE5_MIN_PCT = 90
 fun estimateMaxHrFromAge(ageYears: Int): Int =
     (220 - ageYears.coerceIn(10, 100)).coerceIn(90, 230)
 
+/** Max HR assumed when neither a max HR nor an age is set (same on the live screen and summaries). */
+const val DEFAULT_MAX_HR_FOR_ZONES = 175
+
 /**
- * Effective max HR for zone math: manual setting, then age estimate, then workout peak proxy.
+ * Effective max HR for zone math: manual setting, then age estimate, then [DEFAULT_MAX_HR_FOR_ZONES].
+ *
+ * This never looks at the workout's own samples. It used to fall back to the workout's peak, which
+ * made the summary disagree with the live zone bar: on an easy ride the peak sits low, so most of
+ * the ride landed in zone 5.
  */
 fun resolvedMaxHrForZones(
     userMaxBpm: Int?,
-    samples: List<CardioHrSample>,
     userAgeYears: Int? = null,
 ): Int {
     userMaxBpm?.takeIf { it in 90..230 }?.let { return it }
     userAgeYears?.takeIf { it in 10..100 }?.let { return estimateMaxHrFromAge(it) }
-    val peak = samples.maxOfOrNull { it.bpm } ?: return 175
-    return peak.coerceIn(120, 220)
+    return DEFAULT_MAX_HR_FOR_ZONES
 }
 
-fun resolvedMaxHrForZones(inputs: HeartRateZoneInputs, samples: List<CardioHrSample>): Int =
-    resolvedMaxHrForZones(inputs.manualMaxBpm, samples, inputs.ageYears)
+fun resolvedMaxHrForZones(inputs: HeartRateZoneInputs): Int =
+    resolvedMaxHrForZones(inputs.manualMaxBpm, inputs.ageYears)
+
+/** True when zones come from a max HR or age the person set, not [DEFAULT_MAX_HR_FOR_ZONES]. */
+val HeartRateZoneInputs.hasConfiguredMax: Boolean
+    get() = manualMaxBpm != null || ageYears != null
 
 private fun restingForKarvonen(restingBpm: Int?, maxHr: Int): Int =
     restingBpm?.takeIf { it in 35..100 } ?: (maxHr / 4).coerceIn(40, 90)
@@ -246,7 +277,7 @@ fun zoneDurationsSeconds(
 }
 
 fun zoneDurationsSeconds(samples: List<CardioHrSample>, inputs: HeartRateZoneInputs): IntArray {
-    val maxHr = resolvedMaxHrForZones(inputs, samples)
+    val maxHr = resolvedMaxHrForZones(inputs)
     return zoneDurationsSeconds(samples, maxHr, inputs.restingBpm, inputs.method)
 }
 
@@ -262,7 +293,7 @@ fun buildHeartRateLoadSummary(
 ): CardioHrLoadSummary? {
     val samples = heartRate.samples
     if (samples.size < 2) return heartRate.load
-    val maxHr = resolvedMaxHrForZones(inputs, samples)
+    val maxHr = resolvedMaxHrForZones(inputs)
     val zones = zoneDurationsSeconds(samples, maxHr, inputs.restingBpm, inputs.method).toList()
     val durationSeconds = zones.sum().takeIf { it > 0 }
     return CardioHrLoadSummary(

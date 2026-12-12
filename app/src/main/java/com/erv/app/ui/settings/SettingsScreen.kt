@@ -2341,7 +2341,7 @@ private fun MaxHeartRateZonesSectionLegacy(
     ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                "Optional max heart rate (90–230 bpm) for Z1–Z5 time charts after cardio or live lifts. Leave blank to use each workout’s peak BPM as a proxy.",
+                "Optional max heart rate (90–230 bpm) for Z1–Z5 time charts after cardio or live lifts. Leave blank to assume 175 bpm.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

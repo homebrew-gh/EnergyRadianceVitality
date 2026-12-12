@@ -1,6 +1,8 @@
 package com.erv.app.hr
 
 import com.erv.app.cardio.CardioHrSample
+import com.erv.app.cardio.CardioHrScaffolding
+import com.erv.app.data.TrainingProfileNostrPayload
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -22,9 +24,44 @@ class HeartRateAnalyticsTest {
 
     @Test
     fun resolvedMaxHr_prefersManualOverAge() {
-        val samples = listOf(CardioHrSample(1L, 150))
-        assertEquals(185, resolvedMaxHrForZones(185, samples, 40))
-        assertEquals(180, resolvedMaxHrForZones(null, samples, 40))
+        assertEquals(185, resolvedMaxHrForZones(185, 40))
+        assertEquals(180, resolvedMaxHrForZones(null, 40))
+    }
+
+    @Test
+    fun summaryZones_matchTheLiveBar_whenNoMaxIsSet() {
+        // An easy ride peaking at 135 bpm with nothing set in Settings. The summary used to treat
+        // the 135 peak as max HR, which put the whole 125-135 stretch in zone 5.
+        val inputs = HeartRateZoneInputs()
+        val samples = (0 until 60).map { CardioHrSample(it.toLong(), if (it < 50) 125 else 135) }
+        val maxHr = resolvedMaxHrForZones(inputs)
+        assertEquals(DEFAULT_MAX_HR_FOR_ZONES, maxHr)
+        val zones = zoneDurationsSeconds(samples, inputs)
+        val liveZone = heartRateZoneIndex(125, maxHr, inputs.restingBpm, inputs.method)
+        assertEquals(3, liveZone)
+        assertEquals(60, zones[liveZone - 1])
+        assertEquals(0, zones[4])
+        assertEquals(DEFAULT_MAX_HR_FOR_ZONES, buildHeartRateLoadSummary(CardioHrScaffolding(samples = samples), inputs)?.maxBpm)
+    }
+
+    @Test
+    fun withProfileFallback_fillsBlanksFromTheWebProfile() {
+        val profile = TrainingProfileNostrPayload(
+            ageYears = 45,
+            heartRateMaxBpm = 182,
+            heartRateRestingBpm = 55,
+            heartRateZoneMethod = "karvonen_hrr",
+        )
+        val fromProfile = HeartRateZoneInputs().withProfileFallback(profile, phoneMethodSet = false)
+        assertEquals(182, fromProfile.manualMaxBpm)
+        assertEquals(45, fromProfile.ageYears)
+        assertEquals(55, fromProfile.restingBpm)
+        assertEquals(HeartRateZoneMethod.KARVONEN_HRR, fromProfile.method)
+
+        val phoneWins = HeartRateZoneInputs(manualMaxBpm = 190, method = HeartRateZoneMethod.PERCENT_MAX_HR)
+            .withProfileFallback(profile, phoneMethodSet = true)
+        assertEquals(190, phoneWins.manualMaxBpm)
+        assertEquals(HeartRateZoneMethod.PERCENT_MAX_HR, phoneWins.method)
     }
 
     @Test

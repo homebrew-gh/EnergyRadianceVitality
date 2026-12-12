@@ -98,7 +98,7 @@ object HeartRateShareImage {
         val chartW = (WIDTH - padL - padR).coerceAtLeast(1f)
         val chartH = (HEIGHT - padT - padB).coerceAtLeast(1f)
 
-        val maxHr = resolvedMaxHrForZones(zoneInputs, ordered)
+        val maxHr = resolvedMaxHrForZones(zoneInputs)
         val minB = ordered.minOf { it.bpm } - 5
         val maxB = max(maxHr, ordered.maxOf { it.bpm } + 5)
         val bSpan = (maxB - minB).coerceAtLeast(1)
