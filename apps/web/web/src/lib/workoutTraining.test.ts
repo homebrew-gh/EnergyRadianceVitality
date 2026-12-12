@@ -5,7 +5,9 @@ import {
   parseWorkoutLibraryFromAppDataRecords,
   WORKOUT_DELETE_MARKER_RETENTION_SECONDS,
   WORKOUTS_LIBRARY_D_TAG,
+  workoutLibrarySegmentShardTag,
   workoutLibraryWorkoutShardTag,
+  workoutsAfterLoad,
   type AppDataRecordLike,
   type Workout,
   type WorkoutLibraryPayload,
@@ -143,5 +145,83 @@ describe("short relay read", () => {
     expect(JSON.parse(index!.plaintext).workoutIds).toEqual(["seen", "unread"]);
     const parsed = parseWorkoutLibraryFromAppDataRecords(entries.map((e) => ({ ...e, created_at: 300 })));
     expect(parsed.listedIds).toEqual(["seen", "unread"]);
+  });
+});
+
+function libraryIndexRecord(ids: string[], created_at: number, deletedWorkouts?: Record<string, number>): AppDataRecordLike {
+  return {
+    d_tag: WORKOUTS_LIBRARY_D_TAG,
+    plaintext: JSON.stringify({ sharded: true, workoutIds: ids, deletedWorkouts }),
+    created_at,
+  };
+}
+
+function snapshot(workouts: Workout[]): Map<string, string> {
+  return new Map(workouts.map((w) => [w.id, JSON.stringify(w)]));
+}
+
+describe("workout list after a short load", () => {
+  it("reports listed workouts whose shards did not come back", () => {
+    const a = workout("a", 100);
+    const parsed = parseWorkoutLibraryFromAppDataRecords([
+      libraryIndexRecord(["a", "b", "gone"], 300, { gone: 250 }),
+      shardRecord(a, 100),
+    ]);
+    expect(parsed.hasIndex).toBe(true);
+    expect(parsed.missingListedIds).toEqual(["b"]);
+  });
+
+  it("treats a head whose segment shards are missing as unread, not as a shorter workout", () => {
+    const head = {
+      d_tag: workoutLibraryWorkoutShardTag("big"),
+      plaintext: JSON.stringify({
+        workout: { id: "big", name: "Big", segments: [] },
+        segmentShards: true,
+        segmentIds: ["s1", "s2"],
+      }),
+      created_at: 100,
+    };
+    const s1 = {
+      d_tag: workoutLibrarySegmentShardTag("big", "s1"),
+      plaintext: JSON.stringify({ segment: { id: "s1", kind: "STRENGTH", items: [] } }),
+      created_at: 100,
+    };
+    const parsed = parseWorkoutLibraryFromAppDataRecords([libraryIndexRecord(["big"], 300), head, s1]);
+    expect(parsed.workouts).toEqual([]);
+    expect(parsed.missingListedIds).toEqual(["big"]);
+  });
+
+  it("keeps the copy already shown for a listed workout that did not load", () => {
+    const a = workout("a", 100);
+    const b = workout("b", 100);
+    const parsed = parseWorkoutLibraryFromAppDataRecords([libraryIndexRecord(["a", "b"], 300), shardRecord(a, 100)]);
+    const after = workoutsAfterLoad(parsed, snapshot([a, b]));
+    expect(after.workouts.map((w) => w.id)).toEqual(["a", "b"]);
+    expect(after.unread).toBe(0);
+  });
+
+  it("counts listed workouts it has no copy of", () => {
+    const a = workout("a", 100);
+    const parsed = parseWorkoutLibraryFromAppDataRecords([libraryIndexRecord(["a", "b"], 300), shardRecord(a, 100)]);
+    const after = workoutsAfterLoad(parsed, new Map());
+    expect(after.workouts.map((w) => w.id)).toEqual(["a"]);
+    expect(after.unread).toBe(1);
+  });
+
+  it("keeps the whole previous list when the read has no index", () => {
+    const a = workout("a", 100);
+    const b = workout("b", 100);
+    const parsed = parseWorkoutLibraryFromAppDataRecords([shardRecord(a, 100)]);
+    const after = workoutsAfterLoad(parsed, snapshot([a, b]));
+    expect(after.keptPrevious).toBe(true);
+    expect(after.workouts.map((w) => w.id)).toEqual(["a", "b"]);
+  });
+
+  it("drops a workout the index no longer lists", () => {
+    const a = workout("a", 100);
+    const b = workout("b", 100);
+    const parsed = parseWorkoutLibraryFromAppDataRecords([libraryIndexRecord(["a"], 300, { b: 250 }), shardRecord(a, 100)]);
+    const after = workoutsAfterLoad(parsed, snapshot([a, b]));
+    expect(after.workouts.map((w) => w.id)).toEqual(["a"]);
   });
 });

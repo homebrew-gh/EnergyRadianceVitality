@@ -92,6 +92,13 @@ impl RawSession {
     }
 
     pub async fn fetch(&mut self, filter: Filter) -> anyhow::Result<Vec<Event>> {
+        Ok(self.fetch_with_eose(filter).await?.0)
+    }
+
+    /// Events for [filter], and whether the relay finished the query (EOSE) before the deadline.
+    /// `false` means the list may be short: callers that must not mistake a short read for the
+    /// relay's real state (the workout library) check it.
+    pub async fn fetch_with_eose(&mut self, filter: Filter) -> anyhow::Result<(Vec<Event>, bool)> {
         self.next_sub += 1;
         let filter_json = serde_json::to_string(&filter).context("serialize filter")?;
         let sub_id = format!(
@@ -111,8 +118,10 @@ impl RawSession {
         while Instant::now() < deadline && !eose {
             let remaining = deadline.saturating_duration_since(Instant::now());
             let slice = remaining.min(READ_SLICE);
+            // A quiet slice is not the end of the query: a relay scanning a large index can go
+            // several seconds before its first EVENT. Keep waiting until EOSE or the deadline.
             let Some(msg) = read_ws_message(ws, slice).await? else {
-                break;
+                continue;
             };
             let Message::Text(text) = msg else {
                 continue;
@@ -150,7 +159,7 @@ impl RawSession {
                     if events.is_empty() {
                         return Err(anyhow!("relay closed subscription: {reason}"));
                     }
-                    return Ok(events);
+                    return Ok((events, false));
                 }
                 _ => {}
             }
@@ -159,7 +168,7 @@ impl RawSession {
         let _ = ws
             .send(Message::Text(format!(r#"["CLOSE","{sub_id}"]"#).into()))
             .await;
-        Ok(events)
+        Ok((events, eose))
     }
 
     pub async fn close(mut self) {

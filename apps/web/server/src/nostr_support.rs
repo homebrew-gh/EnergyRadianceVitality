@@ -44,6 +44,11 @@ pub struct AppDataFetchMeta {
     pub relay_urls_queried: Vec<String>,
     pub training_weight_day_logs_on_relay: usize,
     pub training_cardio_day_logs_on_relay: usize,
+    /// False when the workout library lookup by `#d` did not finish on any relay (timeout,
+    /// CLOSED, error), so head or segment shards may be missing from `records` even though the
+    /// relay still has them. The web keeps what it already had for those workouts and will not
+    /// publish an index built from such a read.
+    pub workout_library_complete: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -219,26 +224,41 @@ fn newest_plaintext_by_d_tag(keys: &Keys, events: &[Event]) -> HashMap<String, S
     out
 }
 
+/// Events for [d_tags] into [events]; false when any REQ did not finish (error, CLOSED, no EOSE
+/// before [deadline]). Events found before a failure are still kept.
 async fn fetch_events_for_d_tags(
     keys: &Keys,
     reader: &mut RelayReader,
     d_tags: &[String],
-) -> Vec<Event> {
-    let mut events = Vec::new();
+    deadline: tokio::time::Instant,
+    events: &mut Vec<Event>,
+) -> bool {
+    let mut complete = true;
     for chunk in d_tags.chunks(WORKOUT_TAG_FETCH_CHUNK) {
         let filter = Filter::new()
             .author(keys.public_key())
             .kind(Kind::Custom(KIND_APP_DATA))
             .identifiers(chunk.iter().cloned())
             .limit(chunk.len() * 5);
-        match reader.fetch(filter).await {
-            Ok(found) => events.extend(found),
-            Err(err) => {
+        match tokio::time::timeout_at(deadline, reader.fetch_with_eose(filter)).await {
+            Ok(Ok((found, eose))) => {
+                events.extend(found);
+                if !eose {
+                    tracing::warn!(relay_url = %reader.url(), "workout library lookup ended without EOSE");
+                    complete = false;
+                }
+            }
+            Ok(Err(err)) => {
                 tracing::warn!(relay_url = %reader.url(), ?err, "workout library targeted fetch failed");
+                complete = false;
+            }
+            Err(_) => {
+                tracing::warn!(relay_url = %reader.url(), "workout library lookup timed out");
+                return false;
             }
         }
     }
-    events
+    complete
 }
 
 /// The workout library by `#d`: the index, every head shard it lists, and their segment shards.
@@ -287,23 +307,31 @@ fn missing_workout_library_tags(
         .collect()
 }
 
+/// The workout library rows by `#d`, and whether every lookup finished before [deadline].
+/// Rows found before a timeout are returned too: a partial answer still beats the broad window.
 async fn fetch_workout_library_events(
     keys: &Keys,
     reader: &mut RelayReader,
     broad: &[Event],
-) -> Vec<Event> {
+    deadline: tokio::time::Instant,
+) -> (Vec<Event>, bool) {
     let mut requested = std::collections::HashSet::new();
     let mut found: Vec<Event> = Vec::new();
     for _ in 0..3 {
         let known: Vec<Event> = broad.iter().chain(found.iter()).cloned().collect();
         let tags = missing_workout_library_tags(keys, &known, &requested);
         if tags.is_empty() {
-            break;
+            return (found, true);
         }
         requested.extend(tags.iter().cloned());
-        found.extend(fetch_events_for_d_tags(keys, reader, &tags).await);
+        if !fetch_events_for_d_tags(keys, reader, &tags, deadline, &mut found).await {
+            return (found, false);
+        }
     }
-    found
+    // A third pass still naming new tags means the chain did not settle.
+    let known: Vec<Event> = broad.iter().chain(found.iter()).cloned().collect();
+    let settled = missing_workout_library_tags(keys, &known, &requested).is_empty();
+    (found, settled)
 }
 
 /// One open relay connection for several REQs in a row. Relays rate-limit new connections much
@@ -332,8 +360,13 @@ impl RelayReader {
     }
 
     async fn fetch(&mut self, filter: Filter) -> anyhow::Result<Vec<Event>> {
+        Ok(self.fetch_with_eose(filter).await?.0)
+    }
+
+    /// Events, and whether the relay sent EOSE (false: the list may be short).
+    async fn fetch_with_eose(&mut self, filter: Filter) -> anyhow::Result<(Vec<Event>, bool)> {
         match self {
-            Self::Raw(session, _) => session.fetch(filter).await,
+            Self::Raw(session, _) => session.fetch_with_eose(filter).await,
             Self::Sdk(client, url) => sdk_fetch(client, url, filter).await,
         }
     }
@@ -346,11 +379,16 @@ impl RelayReader {
     }
 }
 
-async fn sdk_fetch(client: &Client, relay_url: &str, filter: Filter) -> anyhow::Result<Vec<Event>> {
+async fn sdk_fetch(
+    client: &Client,
+    relay_url: &str,
+    filter: Filter,
+) -> anyhow::Result<(Vec<Event>, bool)> {
     let sub_output = client.subscribe_to([relay_url], filter, None).await?;
     let sub_id = sub_output.val;
     let mut notifications = client.notifications();
     let mut events = Vec::new();
+    let mut eose = false;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
 
     while tokio::time::Instant::now() < deadline {
@@ -367,6 +405,7 @@ async fn sdk_fetch(client: &Client, relay_url: &str, filter: Filter) -> anyhow::
             Ok(nostr_sdk::RelayPoolNotification::Message { message, .. }) => {
                 if let RelayMessage::EndOfStoredEvents(eose_id) = &message {
                     if eose_id.as_ref() == &sub_id {
+                        eose = true;
                         break;
                     }
                 }
@@ -378,7 +417,7 @@ async fn sdk_fetch(client: &Client, relay_url: &str, filter: Filter) -> anyhow::
     }
 
     client.unsubscribe(&sub_id).await;
-    Ok(events)
+    Ok((events, eose))
 }
 
 /// Lightweight reachability check: one websocket connect + REQ with `limit(1)`.
@@ -464,6 +503,8 @@ pub async fn fetch_raw_app_data_events_from_relays(
     let mut all_events = Vec::new();
     let mut errors = Vec::new();
     let mut possibly_truncated = false;
+    // True once any relay answered the whole workout-library lookup.
+    let mut workout_library_complete = false;
     for relay_url in relay_urls {
         let connect_url = resolve_relay_url(relay_url);
         if connect_url != *relay_url {
@@ -514,22 +555,22 @@ pub async fn fetch_raw_app_data_events_from_relays(
                     .collect();
                 all_events.extend(events);
                 // Capped so a slow relay cannot hold up the whole load (the page waits on it).
-                match tokio::time::timeout(
-                    Duration::from_secs(20),
-                    fetch_workout_library_events(keys, &mut reader, &library),
-                )
-                .await
-                {
-                    Ok(workout_events) => {
-                        tracing::debug!(
-                            %connect_url,
-                            count = workout_events.len(),
-                            "fetched erv/workouts/library by #d"
-                        );
-                        all_events.extend(workout_events);
-                    }
-                    Err(_) => tracing::warn!(%connect_url, "workout library lookup timed out"),
+                // Whatever arrived before the cap is kept, and the page is told the read is short.
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+                let (workout_events, complete) =
+                    fetch_workout_library_events(keys, &mut reader, &library, deadline).await;
+                tracing::debug!(
+                    %connect_url,
+                    count = workout_events.len(),
+                    complete,
+                    "fetched erv/workouts/library by #d"
+                );
+                if complete {
+                    workout_library_complete = true;
+                } else {
+                    tracing::warn!(%connect_url, "workout library lookup incomplete");
                 }
+                all_events.extend(workout_events);
             }
             Err(err) => {
                 tracing::warn!(configured = %relay_url, resolved = %connect_url, ?err, "relay fetch failed");
@@ -550,6 +591,7 @@ pub async fn fetch_raw_app_data_events_from_relays(
         relay_urls_queried: Vec::new(),
         training_weight_day_logs_on_relay: 0,
         training_cardio_day_logs_on_relay: 0,
+        workout_library_complete,
     };
     Ok((all_events, meta))
 }

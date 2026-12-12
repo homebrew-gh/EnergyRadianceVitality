@@ -51,6 +51,7 @@ import {
   nextWorkoutDeleteMarkers,
   parseWorkoutLibraryFromAppDataRecords,
   rebaseWorkoutSave,
+  workoutsAfterLoad,
   WorkoutLibraryPublishError,
   type Workout,
   type WorkoutDeleteMarkers,
@@ -67,6 +68,21 @@ export const ROUTINES_PUBLISHED_EVENT = "erv-routines-published";
 
 function workoutSnapshotById(workouts: Workout[]): Map<string, string> {
   return new Map(workouts.map((workout) => [workout.id, JSON.stringify(workout)]));
+}
+
+/** What to tell the person when the relay did not return the whole workout library. */
+function workoutLibraryLoadNotice(
+  parsed: ReturnType<typeof parseWorkoutLibraryFromAppDataRecords>,
+  afterLoad: ReturnType<typeof workoutsAfterLoad>,
+): string | null {
+  if (!parsed.hasIndex && afterLoad.keptPrevious) {
+    return "Your relay did not return the workout library this time, so this is the list from your last load. Nothing was deleted; reload in a minute.";
+  }
+  if (afterLoad.unread > 0) {
+    const n = afterLoad.unread;
+    return `${n} workout${n === 1 ? "" : "s"} in your library did not load from the relay this time (it was slow or busy). Nothing was deleted; reload in a minute.`;
+  }
+  return null;
 }
 
 export function notifyRoutinesPublished() {
@@ -87,6 +103,8 @@ type TrainingContextValue = {
   loading: boolean;
   saving: boolean;
   error: string | null;
+  /** Set when the last load could not read every workout in the library from the relay. */
+  workoutLibraryNotice: string | null;
   lastEventId: string | null;
   lastLoadedAt: number | null;
   reload: (force?: boolean) => Promise<void>;
@@ -127,6 +145,7 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [workoutLibraryNotice, setWorkoutLibraryNotice] = useState<string | null>(null);
   const [lastEventId, setLastEventId] = useState<string | null>(null);
   const [lastLoadedAt, setLastLoadedAt] = useState<number | null>(null);
 
@@ -170,8 +189,14 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       const nextCardioMaster = cardioRecord?.plaintext
         ? parseCardioMasterPayload(cardioRecord.plaintext)
         : { routines: [], customActivityTypes: [], quickLaunches: [] };
-      const { workouts: nextWorkouts, deletedWorkouts: nextDeletedWorkouts } =
-        parseWorkoutLibraryFromAppDataRecords(records);
+      const parsedLibrary = parseWorkoutLibraryFromAppDataRecords(records);
+      // A short read (slow or rate-limited relay) must not make workouts vanish from the list:
+      // ones the index still lists keep the copy this page already had.
+      const afterLoad = workoutsAfterLoad(parsedLibrary, relayWorkoutsRef.current);
+      const nextWorkouts = afterLoad.workouts;
+      const nextDeletedWorkouts = afterLoad.keptPrevious && !parsedLibrary.hasIndex
+        ? deletedWorkoutsRef.current
+        : parsedLibrary.deletedWorkouts;
       const nextProgramMaster = programMasterRecord?.plaintext
         ? parseProgramMasterPayload(programMasterRecord.plaintext)
         : emptyProgramMaster();
@@ -182,6 +207,7 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       setWorkouts(nextWorkouts);
       relayWorkoutsRef.current = workoutSnapshotById(nextWorkouts);
       deletedWorkoutsRef.current = nextDeletedWorkouts;
+      setWorkoutLibraryNotice(workoutLibraryLoadNotice(parsedLibrary, afterLoad));
       setProgramMaster(nextProgramMaster);
       setCardioMaster(nextCardioMaster);
       setCatalogs(nextCatalogs);
@@ -317,27 +343,41 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     try {
       // Re-read the library first so a tab left open cannot drop or hide a workout made
       // elsewhere since it loaded. If the read fails, publish from what this page has.
-      let toSave = nextWorkouts;
-      let published = relayWorkoutsRef.current;
-      let previousMarkers = deletedWorkoutsRef.current;
-      let listedIds: string[] = [];
+      // Publishing from a library this page could not re-read would replace the relay index
+      // with this tab's view of it, so a failed or index-less re-read publishes nothing.
+      const loaded = relayWorkoutsRef.current;
       const nextIds = new Set(nextWorkouts.map((workout) => workout.id));
-      const removedHere = [...relayWorkoutsRef.current.keys()].filter((id) => !nextIds.has(id));
+      const removedHere = [...loaded.keys()].filter((id) => !nextIds.has(id));
+      let remote: ReturnType<typeof parseWorkoutLibraryFromAppDataRecords>;
       try {
         const { records } = await getAppData({ force: true });
-        const remote = parseWorkoutLibraryFromAppDataRecords(records);
-        toSave = rebaseWorkoutSave(
-          relayWorkoutsRef.current,
-          nextWorkouts,
-          remote.workouts,
-          remote.deletedWorkouts,
-        );
-        published = workoutSnapshotById(remote.workouts);
-        previousMarkers = remote.deletedWorkouts;
-        listedIds = remote.listedIds;
+        remote = parseWorkoutLibraryFromAppDataRecords(records);
       } catch {
-        // Fall through with the loaded library.
+        throw new Error(
+          "Could not read your workout library from the relay, so nothing was published. Your changes are still here; try again in a minute.",
+        );
       }
+      if (!remote.hasIndex && loaded.size > 0) {
+        throw new Error(
+          "Your relay did not return the workout library index, so nothing was published. Your changes are still here; try again in a minute.",
+        );
+      }
+      const toSave = rebaseWorkoutSave(loaded, nextWorkouts, remote.workouts, remote.deletedWorkouts);
+      const published = workoutSnapshotById(remote.workouts);
+      const previousMarkers = remote.deletedWorkouts;
+      const listedIds = remote.listedIds;
+      // Listed on the relay but not read back this time: the relay still has them, so an
+      // untouched one is not resent. Resending every unread shard is a burst that trips relay
+      // rate limits and stalls the publishes queued behind it.
+      const unreadOnRelay = new Set(remote.missingListedIds);
+      const untouchedUnread = new Set(
+        toSave
+          .filter(
+            (workout) =>
+              unreadOnRelay.has(workout.id) && loaded.get(workout.id) === JSON.stringify(workout),
+          )
+          .map((workout) => workout.id),
+      );
       const sorted = [...toSave].sort((a, b) => a.name.localeCompare(b.name));
       const now = Math.floor(Date.now() / 1000);
       const stamped = sorted.map((workout) => ({
@@ -346,7 +386,11 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       }));
       const changedIds = new Set(
         stamped
-          .filter((workout) => published.get(workout.id) !== JSON.stringify(workout))
+          .filter(
+            (workout) =>
+              !untouchedUnread.has(workout.id) &&
+              published.get(workout.id) !== JSON.stringify(workout),
+          )
           .map((workout) => workout.id),
       );
       const deletedWorkouts = nextWorkoutDeleteMarkers(
@@ -372,6 +416,7 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       setWorkouts(stamped);
       relayWorkoutsRef.current = workoutSnapshotById(stamped);
       deletedWorkoutsRef.current = deletedWorkouts;
+      setWorkoutLibraryNotice(null);
       setLastEventId(lastEventIdLocal);
       notifyRoutinesPublished();
     } catch (e) {
@@ -433,6 +478,7 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       loading,
       saving,
       error,
+      workoutLibraryNotice,
       lastEventId,
       lastLoadedAt,
       reload,
@@ -455,6 +501,7 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       loading,
       saving,
       error,
+      workoutLibraryNotice,
       lastEventId,
       lastLoadedAt,
       reload,
