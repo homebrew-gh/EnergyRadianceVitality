@@ -483,6 +483,9 @@ function assembleWorkoutFromShardRecords(
     }
 
     const orderedIds = parsed.segmentIds?.length ? parsed.segmentIds : [...segmentById.keys()];
+    // Like Android: a head whose segments did not all come back is unread, not a shorter
+    // workout. Showing it truncated would let a publish overwrite the full copy.
+    if (orderedIds.some((id) => !segmentById.has(id))) return null;
     const segments = orderedIds
       .map((id) => segmentById.get(id))
       .filter((segment): segment is WorkoutSegment => segment != null);
@@ -518,20 +521,83 @@ function parseDeleteMarkersFromMaster(masterPlaintext: string | null | undefined
   }
 }
 
-/** Workouts plus the index's delete markers, which a later save must carry forward. */
-export function parseWorkoutLibraryFromAppDataRecords(records: AppDataRecordLike[]): {
+export type ParsedWorkoutLibrary = {
   workouts: Workout[];
   deletedWorkouts: WorkoutDeleteMarkers;
   /** Ids the index lists, including any whose shards were not in [records]. */
   listedIds: string[];
-} {
+  /** Whether [records] held the `erv/workouts/library` index at all. */
+  hasIndex: boolean;
+  /**
+   * Listed, not deleted, but no complete copy in [records]: the read came back short (slow or
+   * rate-limited relay). These workouts still exist; they just did not load this time.
+   */
+  missingListedIds: string[];
+};
+
+/** Workouts plus the index's delete markers, which a later save must carry forward. */
+export function parseWorkoutLibraryFromAppDataRecords(
+  records: AppDataRecordLike[],
+): ParsedWorkoutLibrary {
   const master = records.find((r) => r.d_tag === WORKOUTS_LIBRARY_D_TAG);
   const deletedWorkouts = parseDeleteMarkersFromMaster(master?.plaintext);
+  const workouts = withoutDeletedWorkouts(parseListedWorkouts(records), deletedWorkouts);
+  const listedIds = (master?.plaintext ? listedWorkoutIds(master.plaintext) : null) ?? [];
+  const present = new Set(workouts.map((workout) => workout.id));
   return {
-    workouts: withoutDeletedWorkouts(parseListedWorkouts(records), deletedWorkouts),
+    workouts,
     deletedWorkouts,
-    listedIds: (master?.plaintext ? listedWorkoutIds(master.plaintext) : null) ?? [],
+    listedIds,
+    hasIndex: Boolean(master?.plaintext),
+    missingListedIds: listedIds.filter((id) => !present.has(id) && deletedWorkouts[id] == null),
   };
+}
+
+/**
+ * The library to show after a load, given what the page showed before ([previousById], workout
+ * JSON by id). A workout the index still lists whose shards did not come back keeps its previous
+ * copy instead of vanishing from the list; with no index in the read at all, the previous library
+ * stands. [unread] counts listed workouts that could not be shown either way.
+ */
+export function workoutsAfterLoad(
+  parsed: ParsedWorkoutLibrary,
+  previousById: ReadonlyMap<string, string>,
+): { workouts: Workout[]; unread: number; keptPrevious: boolean } {
+  const previous = (id: string): Workout | null => {
+    const json = previousById.get(id);
+    if (!json) return null;
+    try {
+      return JSON.parse(json) as Workout;
+    } catch {
+      return null;
+    }
+  };
+  if (!parsed.hasIndex && previousById.size > 0) {
+    const kept = [...previousById.keys()]
+      .map(previous)
+      .filter((workout): workout is Workout => workout != null);
+    return { workouts: kept, unread: 0, keptPrevious: true };
+  }
+  if (parsed.missingListedIds.length === 0) {
+    return { workouts: parsed.workouts, unread: 0, keptPrevious: false };
+  }
+  const byId = new Map(parsed.workouts.map((workout) => [workout.id, workout]));
+  let unread = 0;
+  for (const id of parsed.missingListedIds) {
+    const copy = previous(id);
+    if (copy) byId.set(id, copy);
+    else unread += 1;
+  }
+  const ordered: Workout[] = [];
+  for (const id of parsed.listedIds) {
+    const workout = byId.get(id);
+    if (workout) {
+      ordered.push(workout);
+      byId.delete(id);
+    }
+  }
+  ordered.push(...byId.values());
+  return { workouts: ordered, unread, keptPrevious: unread < parsed.missingListedIds.length };
 }
 
 /**

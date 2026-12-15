@@ -48,7 +48,7 @@ function rowWorkout(row: WorkoutLibraryRow): Workout {
  */
 export function WorkoutsLibraryPage() {
   const navigate = useNavigate();
-  const { workouts, exercises, catalogs, cardioRoutines, loading, saving, error, saveWorkouts, reload } = useTraining();
+  const { workouts, exercises, catalogs, cardioRoutines, loading, saving, error, workoutLibraryNotice, saveWorkouts, reload } = useTraining();
   const { weightLogs, cardioLogs, lastLoadedAt } = useTrainingHistory();
   const { profile } = useTrainingProfile();
   const [weightLoadUnit] = useWeightLoadUnit();
@@ -162,6 +162,11 @@ export function WorkoutsLibraryPage() {
       ) : null}
 
       <RoutineFormAlerts error={error} formError={formError} success={success} />
+      {workoutLibraryNotice ? (
+        <p className="text-sm card p-3 border-l-4 border-amber-500" role="status">
+          {workoutLibraryNotice}
+        </p>
+      ) : null}
 
       <section className="card overflow-hidden">
         <div className="flex flex-wrap items-center gap-3 border-b border-[var(--erv-outline-variant)] px-4 py-3">

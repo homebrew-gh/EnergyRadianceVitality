@@ -25,6 +25,8 @@ export type AppDataFetchMeta = {
   relay_urls_queried: string[];
   training_weight_day_logs_on_relay: number;
   training_cardio_day_logs_on_relay: number;
+  /** False when the server's workout-library lookup did not finish (older servers omit it). */
+  workout_library_complete?: boolean;
 };
 
 export type AppDataListResponse = {
