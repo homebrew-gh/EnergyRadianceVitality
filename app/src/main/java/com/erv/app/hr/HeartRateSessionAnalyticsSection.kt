@@ -44,13 +44,13 @@ fun HeartRateSessionAnalyticsSection(
     val textSub = if (useLightOnDarkBackground) Color.White.copy(alpha = 0.72f)
     else MaterialTheme.colorScheme.onSurfaceVariant
 
-    val maxHr = remember(samples, zoneInputs) { resolvedMaxHrForZones(zoneInputs, samples) }
+    val maxHr = remember(zoneInputs) { resolvedMaxHrForZones(zoneInputs) }
     val zoneSec = remember(samples, zoneInputs, maxHr) {
         zoneDurationsSeconds(samples, zoneInputs)
     }
     val totalZone = zoneSec.sum().coerceAtLeast(1)
     val showZones = hasSeries && totalZone > 0
-    val hasConfiguredMax = zoneInputs.manualMaxBpm != null || zoneInputs.ageYears != null
+    val hasConfiguredMax = zoneInputs.hasConfiguredMax
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
@@ -81,7 +81,7 @@ fun HeartRateSessionAnalyticsSection(
                 if (hasConfiguredMax) {
                     "Zones use $methodLabel at $maxHr bpm max."
                 } else {
-                    "Zones use this workout’s peak (~$maxHr bpm) as max — set age or max HR in Settings → Cardio."
+                    "Zones assume a $maxHr bpm max. Set your age or max HR in Settings → Cardio or on the web Profile."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = textSub,

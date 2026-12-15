@@ -2052,7 +2052,7 @@ fun WorkoutLiveRunScreen(
                                                     versus = if (cycling) "last ride" else "last time",
                                                 )
                                                 zoneBarLeg != null && bpm != null -> {
-                                                    val maxHr = resolvedMaxHrForZones(heartRateZoneInputs, emptyList())
+                                                    val maxHr = resolvedMaxHrForZones(heartRateZoneInputs)
                                                     val zone = heartRateZoneIndex(
                                                         bpm,
                                                         maxHr,

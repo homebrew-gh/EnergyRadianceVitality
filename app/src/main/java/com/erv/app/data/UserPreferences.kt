@@ -7,6 +7,7 @@ import com.erv.app.standards.decodeCustomStandards
 import com.erv.app.standards.decodeStandardResults
 import com.erv.app.hr.HeartRateZoneInputs
 import com.erv.app.hr.HeartRateZoneMethod
+import com.erv.app.hr.withProfileFallback
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -983,7 +984,7 @@ class UserPreferences(private val context: Context) {
         }
     }
 
-    /** Null = unset (zones use each workout’s peak BPM as a proxy max). */
+    /** Null = unset (zones fall back to the web Profile, then age, then a 175 bpm default). */
     val heartRateMaxBpm: Flow<Int?> = context.dataStore.data.map { prefs ->
         prefs[Keys.HEART_RATE_MAX_BPM]?.trim()?.toIntOrNull()?.takeIf { it in 90..230 }
     }
@@ -1039,6 +1040,9 @@ class UserPreferences(private val context: Context) {
                 HeartRateZoneMethod.KARVONEN_HRR.name -> HeartRateZoneMethod.KARVONEN_HRR
                 else -> HeartRateZoneMethod.PERCENT_MAX_HR
             },
+        ).withProfileFallback(
+            profile = decodeTrainingProfile(prefs[Keys.TRAINING_PROFILE_JSON_V1]),
+            phoneMethodSet = !prefs[Keys.HEART_RATE_ZONE_METHOD].isNullOrBlank(),
         )
     }
 

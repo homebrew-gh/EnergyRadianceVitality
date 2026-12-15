@@ -51,7 +51,7 @@ fun HeartRateZoneSettingsSection(
     val previewMax = remember(maxDraft, ageDraft) {
         maxDraft.trim().toIntOrNull()?.takeIf { it in 90..230 }
             ?: ageDraft.trim().toIntOrNull()?.takeIf { it in 10..100 }?.let { estimateMaxHrFromAge(it) }
-            ?: 180
+            ?: DEFAULT_MAX_HR_FOR_ZONES
     }
     val previewResting = restingDraft.trim().toIntOrNull()?.takeIf { it in 35..100 }
 
