@@ -205,7 +205,28 @@ async function request<T>(
   return parsed as T;
 }
 
+/** The export zip. Errors come back as JSON, the file as bytes. */
+async function exportEverything(
+  browser: Record<string, string> | null,
+): Promise<{ fileName: string; buffer: ArrayBuffer }> {
+  const res = await fetch("/api/export", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ browser }),
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    if (res.status === 401 && unauthorizedHandler) unauthorizedHandler();
+    throw new ApiError(res.status, body?.error ?? `${res.status} ${res.statusText}`);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1];
+  return { fileName: name ?? "erv-relay-export.zip", buffer: await res.arrayBuffer() };
+}
+
 export const api = {
+  exportEverything,
   health: () => request<{ ok: boolean }>("/api/health"),
   authStatus: () => request<AuthStatus>("/api/auth/status"),
   authSetup: (body: SetupBody) =>

@@ -27,6 +27,7 @@ This folder is organized by purpose so release-critical docs are easy to find an
 ## Import and reference
 
 - [Data import/export overview](import/DATA_IMPORT_EXPORT.md)
+- ["Export everything" formats, phone and relay](EXPORT_FORMAT.md)
 - [Workout import schema](import/workouts_import_schema.md)
 - [Programs import AI guide](import/programs_import_ai_guide.md)
 - [Cardio import AI guide](import/cardio_training_import_ai_guide.md)

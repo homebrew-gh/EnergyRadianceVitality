@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::{
-    extract::{Query, State},
+    extract::{DefaultBodyLimit, Query, State},
     http::{header, HeaderValue, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -23,15 +23,18 @@ use crate::ai_relay::{ai_status, cancel_ai, complete_ai, stream_ai};
 use crate::ai_routes::{get_ai_models, get_ai_settings, put_ai_settings, test_ai_connection};
 use crate::blossom::{
     allowed_blossom_origins, blossom_origin_from_relay_url, check_blossom_status,
-    fetch_blossom_blob, resolve_blossom_blob_fetch_url,
+    fetch_blossom_blob, resolve_blossom_blob_fetch_url, BlobOrigin,
 };
 use crate::config::{
     detected_relay_label, detected_relay_url, detected_relays, normalize_relay_url,
-    relay_prefill_url, suggested_relay_url, Config, DetectedRelay, DETECTED_RELAY_LABEL,
+    relay_prefill_url, resolve_relay_url, suggested_relay_url, Config, DetectedRelay, DETECTED_RELAY_LABEL,
 };
 use crate::crypto::{open as crypto_open, seal};
 use crate::error::{AppError, AppResult};
 use crate::erv_tags::{is_erv_d_tag, is_erv_publishable_d_tag};
+use crate::export::{run_export, ExportMeta};
+use crate::export_media::BlobFetcher;
+use crate::export_relay::FetchTuning;
 use crate::nostr_support::{
     build_app_data_event, decrypt_from_self, encrypt_to_self, fetch_decrypted_app_data,
     nsec_belongs_to_npub, parse_nsec, KeyIdentity,
@@ -103,7 +106,11 @@ pub async fn build_router(cfg: Config) -> anyhow::Result<Router> {
         .route("/nostr/outbox/retry", post(outbox_retry))
         .route("/nostr/outbox/clear", post(outbox_clear))
         .route("/media/blossom-status", get(blossom_status))
-        .route("/media/blob", get(blossom_blob));
+        .route("/media/blob", get(blossom_blob))
+        .route(
+            "/export",
+            post(export_everything).layer(DefaultBodyLimit::max(MAX_EXPORT_BODY_BYTES)),
+        );
 
     let app = Router::new()
         .nest("/api", api)
@@ -697,6 +704,101 @@ async fn outbox_clear(State(s): State<AppState>) -> Json<OutboxStatusResponse> {
     Json(s.outbox.status().await.into())
 }
 
+/// The browser's own storage comes with the request; it is a few MB at most.
+const MAX_EXPORT_BODY_BYTES: usize = 32 * 1024 * 1024;
+
+/// Requiring a JSON body keeps plain cross-site forms out.
+#[derive(Deserialize)]
+struct ExportBody {
+    /// ERV's keys in this browser's storage, with their stored text.
+    #[serde(default)]
+    browser: Option<std::collections::BTreeMap<String, String>>,
+}
+
+/// "Export everything": every ERV event on every relay, the decrypted records,
+/// the media library's files and the browser's drafts, as one zip download
+/// (format: `docs/EXPORT_FORMAT.md`). Read-only against the relays and Blossom.
+/// The zip is built in memory and only returned here: nothing is written to the
+/// data dir, and only counts are logged.
+async fn export_everything(
+    State(s): State<AppState>,
+    jar: SignedCookieJar,
+    Json(body): Json<ExportBody>,
+) -> AppResult<Response> {
+    let (keys, identity) = require_keys(&s, &jar).await?;
+    let (relay_urls, not_allowed) = {
+        let p = s.persistent.lock().await;
+        let not_allowed: Vec<String> = p
+            .relay_urls()
+            .iter()
+            .filter(|url| !is_allowed_relay_url(url))
+            .cloned()
+            .collect();
+        (stored_or_detected_relay_urls(p.relay_urls()), not_allowed)
+    };
+    tracing::info!(relay_count = relay_urls.len(), "export started");
+    let exported_at_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| AppError::Internal(e.into()))?
+        .as_secs() as i64;
+    let outbox = s.outbox.status().await;
+    let meta = ExportMeta {
+        exported_at_unix,
+        server_version: env!("CARGO_PKG_VERSION").to_string(),
+        package_version: std::env::var("ERV_PACKAGE_VERSION")
+            .ok()
+            .filter(|v| !v.trim().is_empty()),
+        npub: identity.npub,
+        unsent_pending: outbox.pending,
+        unsent_failed: outbox.failed,
+        browser: body.browser,
+    };
+    let blobs = BlobFetcher::new(
+        relay_urls
+            .iter()
+            // On StartOS a relay's LAN address is dialled by its internal one.
+            .flat_map(|url| [url.clone(), resolve_relay_url(url)])
+            .filter_map(|url| {
+                Some(BlobOrigin {
+                    origin: blossom_origin_from_relay_url(&url)?,
+                    accept_invalid_tls: s.cfg.relay_connect_options(&url).insecure_tls,
+                })
+            })
+            .collect(),
+        {
+            let cfg = s.cfg.clone();
+            move |origin| {
+                let as_relay = origin.replacen("http", "ws", 1);
+                cfg.relay_connect_options(&as_relay).insecure_tls
+            }
+        },
+    );
+    let bundle = run_export(
+        &keys,
+        &relay_urls,
+        &not_allowed,
+        |url| FetchTuning::for_export(s.cfg.relay_connect_options(url).insecure_tls),
+        meta,
+        |url, sha256| {
+            let blobs = blobs.clone();
+            async move { blobs.fetch(url, sha256).await }
+        },
+    )
+    .await
+    .map_err(|e| AppError::BadRequest(format!("export failed: {e}")))?;
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/zip")
+        .header(
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{}\"", bundle.file_name),
+        )
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(axum::body::Body::from(bundle.zip))
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("export response: {e}")))
+}
+
 async fn require_unlocked(s: &AppState, jar: &SignedCookieJar) -> AppResult<()> {
     if session_unlocked(s, jar).await {
         return Ok(());
@@ -986,6 +1088,87 @@ mod tests {
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(body.to_string()))
             .unwrap()
+    }
+
+    fn files_under(dir: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+        let mut out: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .map(|path| (path.clone(), std::fs::read(&path).unwrap()))
+            .collect();
+        out.sort();
+        out
+    }
+
+    fn export_request(body: Value) -> Request<Body> {
+        Request::builder()
+            .method("POST")
+            .uri("/api/export")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn export_requires_an_unlocked_session() {
+        let (cfg, _guard) = test_config();
+        let app = build_router(cfg).await.unwrap();
+        let response = app.oneshot(export_request(json!({}))).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn export_downloads_a_zip_and_writes_nothing_to_the_data_dir() {
+        use crate::export_relay::tests::{app_event, FakeRelay, Stored};
+        let nsec = test_nsec();
+        let (keys, _) = parse_nsec(&nsec).unwrap();
+        let private = "VERY-PRIVATE-WORKOUT-NAME";
+        let ev = app_event(
+            &keys,
+            "erv/weight/2026-01-02",
+            &encrypt_to_self(&keys, &json!({"workouts": [{"id": "a", "name": private}]}).to_string()).unwrap(),
+            100,
+        );
+        let (relay_url, _) = FakeRelay {
+            events: vec![Stored::from_event(&ev)],
+            ..Default::default()
+        }
+        .spawn()
+        .await;
+
+        let (cfg, guard) = test_config();
+        let mut state = PersistentState::load(&cfg.state_path()).unwrap();
+        state.store_plain_nsec(nsec);
+        // The second address is one the relay URL policy refuses.
+        state.set_relay_urls(vec![relay_url, "ws://relay.example.com".into()]);
+        state.save(&cfg.state_path()).unwrap();
+        let app = build_router(cfg).await.unwrap();
+        let before = files_under(&guard.path);
+
+        // Larger than axum's default 2 MB body limit: drafts can be long.
+        let draft = "x".repeat(3 * 1024 * 1024);
+        let response = app
+            .oneshot(export_request(json!({"browser": {"erv-test": draft}})))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/zip");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let disposition = response.headers()[header::CONTENT_DISPOSITION].to_str().unwrap();
+        assert!(disposition.starts_with("attachment; filename=\"erv-relay-export-"), "{disposition}");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let entries = crate::zipstore::tests::read_zip(&body);
+        let entry = |name: &str| {
+            String::from_utf8(entries.iter().find(|(n, _)| n == name).unwrap().1.clone()).unwrap()
+        };
+        assert!(entry("records.json").contains(private), "the plaintext is in the download");
+        assert!(entry("browser.json").len() > 3 * 1024 * 1024);
+        let manifest: Value = serde_json::from_str(&entry("manifest.json")).unwrap();
+        assert_eq!(manifest["counts"]["by_type"]["weight/day"]["items"], 1);
+        assert_eq!(manifest["complete"], false, "a configured relay that was not read is reported");
+        assert_eq!(manifest["relays"][1]["url"], "ws://relay.example.com");
+
+        assert_eq!(before, files_under(&guard.path), "the export wrote nothing");
     }
 
     #[tokio::test]
