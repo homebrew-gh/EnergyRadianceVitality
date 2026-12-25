@@ -1,0 +1,42 @@
+[package]
+name = "erv"
+version = "0.1.0"
+edition = "2021"
+description = "ERV's server: workouts, plans, health logs and their full detail on homebrew-server (SCHEMA.md)."
+license = "MIT"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "erv"
+path = "src/main.rs"
+
+[features]
+# Slow drills (B §16 rule 17): `cargo test --features drills`.
+drills = ["homebrew-server/drills"]
+
+[dependencies]
+homebrew-server = { git = "https://github.com/homebrew-gh/homebrew-server.git", rev = "390c1283e63c44681c3c073f6817050a7c6e7491" }
+axum = { version = "0.7", features = ["json", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+# `raw_value`: a recording is thinned without rewriting its points (SCHEMA §2.4).
+serde_json = { version = "1.0", features = ["preserve_order", "float_roundtrip", "raw_value"] }
+time = "0.3"
+sha2 = "0.10"
+md-5 = "0.10"
+uuid = "1"
+flate2 = "1"
+
+[dev-dependencies]
+homebrew-server = { git = "https://github.com/homebrew-gh/homebrew-server.git", rev = "390c1283e63c44681c3c073f6817050a7c6e7491", features = ["testkit"] }
+
+# Tests hash, unpack and parse hours of recordings, so what does that is optimized in them too.
+# ERV's own code only a little: it stays quick to build, and overflow checks stay on.
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 2

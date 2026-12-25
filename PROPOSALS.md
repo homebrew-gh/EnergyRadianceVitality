@@ -5,8 +5,8 @@ with a suggested fix. Choices that touch only ERV are in
 [`SCHEMA.md`](SCHEMA.md), and questions for Sam in its §12. Numbered `E`, so they don't collide with
 CypherLog's `P`, FiatLife's `F` and NoMoXcel's `N`.
 
-Status: **all seven accepted by Sam (24 Dec 2026).** None is built yet. Each is made in its own repo first. Those
-repos are read-only from here.
+Status: **E1 to E7 accepted by Sam (24 Dec 2026).** E1, E2, E4 and E7 are built and merged in homebrew-server. E3, E5
+and E6 come with the milestone that needs them. **E8 and E9 are new and wait for Sam.** Each is made in its own repo first.
 
 | # | Proposal | Changes | Needed by |
 |---|---|---|---|
@@ -17,6 +17,8 @@ repos are read-only from here.
 | E5 | Stream an answer from an allowed address | homebrew-server | M4 |
 | E6 | CypherLog shows ERV's equipment | CypherLog, PLAN.md | M8 |
 | E7 | Let an app leave out parts of a record depending on who asks | homebrew-server | M1 |
+| E8 | Replace a damaged file when it is uploaded again | homebrew-server | M6 |
+| E9 | Build only the feed records that are sent | homebrew-server | M6 |
 
 ## E1. Types that are private by default, or always
 
@@ -115,6 +117,30 @@ members unless the owner included it. This has to hold in every answer, the chan
 the default, so other apps don't change.
 
 **Other option.** Let the web app hide them. The server would still send them.
+
+## E8. Replace a damaged file when it is uploaded again
+
+**Today.** An upload whose file already exists on disk is answered as stored without looking at the file. If the file is gone, it is
+written again. If it is there but damaged (a bad disk, a half copied restore), it stays damaged, whatever is uploaded.
+
+**Need.** `/sync/held` notices the damage and says "not held", so the phone keeps its own copy and nothing is lost. But sending it again
+doesn't mend the server's copy, and the web app can't open that route.
+
+**Proposal.** When the file exists, compare it with the upload, and put the upload in its place if they differ. The name is the hash of
+the content, so the upload is right by definition.
+
+**Other option.** Mend it by hand: `erv check` names the workout, the damaged file is deleted, and the phone sends it again.
+
+## E9. Build only the feed records that are sent
+
+**Today.** For a page of 200 changes, the crate reads and builds up to 201 records of **each** type, then sorts them and keeps 200.
+
+**Need.** ERV has 32 types, and its workouts carry previews. On ten made-up years a feed page takes about 130 ms, where a list of 200
+workouts takes about 50. It works, but a phone's first sync asks for every page.
+
+**Proposal.** Find the 200 changes first, from their numbers alone, and build only those. The answer is the same.
+
+**Other option.** Leave it: a first sync of ten years is about 25 pages.
 
 ---
 

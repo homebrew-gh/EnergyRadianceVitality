@@ -1,6 +1,7 @@
 # ERV server: specification and schema
 
-Status: **accepted by Sam (24 Dec 2026).** Nothing here is built. Sam's answers to the five questions are in
+Status: **accepted by Sam (24 Dec 2026).** The server core (§1 to §5) is built in `server/`; the importer, the
+`/ai` routes, the phone and the web app aren't. Sam's answers to the five questions are in
 [§12](#12-questions-for-sam). Milestone bars are in [`MILESTONES.md`](MILESTONES.md), the rules that
 must stay true in [`INVARIANTS.md`](INVARIANTS.md), and changes to anything shared in
 [`PROPOSALS.md`](PROPOSALS.md).
@@ -110,7 +111,8 @@ catalog id. That is its **app id**.
   reference to something deleted stays as it is and the client shows the name saved beside it, as
   today.
 - Records with a natural key use it: `day-2026-01-31` for a body day, `week-2026-01-26` for a weekly
-  review, `me` for the training profile. Two devices that each make the same day offline then meet at
+  review, `me` for the training profile. The server fills the key in when a record comes without one, and
+  refuses a wrong one, so a body day's `date` can't change (move the entry instead). Two devices that each make the same day offline then meet at
   one record, and §9.4 settles it.
 - An old id that is over 180 characters or has spaces is replaced by its SHA-256. Old entries saved
   with no id get the one today's app works out for them (`stableLegacy…SessionId`), and single supplement
@@ -126,7 +128,7 @@ nobody edits someone else's health data. Agents only draft (B §8).
 
 ### 1.5 What an edit may not do
 
-- `date` can change (a workout logged on the wrong day). The app id never can.
+- `date` can change (a workout logged on the wrong day), except a body day's (§1.3). The app id never can.
 - **An edit can't lose detail by leaving it out.** `files` in an edit only adds. Removing a GPS route,
   heart rate recording or photo takes an explicit `remove_files: [<file id>]`.
 - `unified_session` and `unified_routine` can only be deleted, never made or edited.
@@ -154,7 +156,10 @@ nobody edits someone else's health data. Agents only draft (B §8).
 ## 2. Tables
 
 32 record types. Each is `erv:<type>:<id>` with its plural as the route. Columns named `…_json` hold
-today's structure unchanged; anything the server doesn't know goes to `extensions_json`.
+today's structure unchanged; anything the server doesn't know goes to `extensions_json`. In the API their names
+drop the `_json`. A JSON field holds 64 KiB; workout segments, a program's week, a lift's entries, a run's
+workout snapshot and the old unified ones hold 1 MiB, and cardio segments, splits and a coach review 256 KiB
+([E2](PROPOSALS.md)).
 
 ### 2.1 Library: what a person trains with
 
@@ -246,7 +251,7 @@ CREATE TABLE stretch_routines (
 ```
 
 **Built-in catalogs** (exercises, stretches, cardio activities) stay in the apps. The server ships the
-same lists as JSON files generated from them, and a test fails when they differ. Only a person's own
+same lists as JSON files generated from them (`server/catalogs/`), and a test in the app fails when they differ. Only a person's own
 entries and changes to built-in ones are records.
 
 ### 2.2 Recorded workouts
@@ -259,7 +264,8 @@ CREATE TABLE workout_runs (
   date TEXT NOT NULL, workout_id TEXT NOT NULL, workout_name TEXT, display_ref TEXT NOT NULL,
   started_utc TEXT, finished_utc TEXT,
   workout_snapshot_json TEXT,                       -- the workout as it was then; new runs only
-  heart_rate_json TEXT                              -- summary only (§2.4)
+  heart_rate_json TEXT,                             -- summary only (§2.4)
+  share_detail INTEGER NOT NULL DEFAULT 0           -- §1.6; a run holds the whole workout's heart rate
 );
 
 -- erv:weight_workout:<id>, /weight-workouts
@@ -332,7 +338,8 @@ CREATE TABLE weight_workout_exercises (
 ) WITHOUT ROWID;
 ```
 
-It is rewritten in the same transaction as the workout, and `erv check` can rebuild it.
+It is rewritten in the same transaction as the workout. `erv check` compares it with the workouts, says how many
+rows were wrong and rebuilds it.
 
 ### 2.4 Detail: GPS routes and heart rate
 
@@ -356,12 +363,16 @@ the hash before gzip, so two copies can be compared however they were compressed
 - **Previews.** When a `gps` or `heart_rate` file is attached, the server stores a small version: at
   most 200 route points, or 200 heart rate points, in the file's row (`preview_json`, §2.6). It comes with
   the record, so history can draw a small map and graph without opening the file, also offline. A
-  preview is never used to work anything out.
+  preview is never used to work anything out. A route's is a list of `[lat, lon]` to five decimals (about a
+  metre), a heart rate's a list of `[epoch seconds, bpm]`.
+- A row that carries `samples`, or a create or edit with `gpsTrack` in it, is refused, so detail can't end up
+  in a list by mistake. An empty `samples` list, as the phone's models write, is fine.
 - A recording over 64 MiB of JSON is refused by the server and stays on the phone, which says so. At
   one point a second that is more than a week of recording.
 
-**Size, estimated:** about 60 KB for an hour of GPS and 15 KB for an hour of heart rate. 300 hours a
-year is about 25 MB. M1 measures it on made-up data.
+**Size, measured on made-up data** (`ten_year_history_is_fast`): an hour at one point a second is 41 KB of GPS and
+10.5 KB of heart rate. Ten years of 5,000 workouts, 1,500 of them with a one-hour route and 3,000 with an hour of heart
+rate, is 92 MB of files and a 39 MB database, about 13 MB a year. The first estimate was 25 MB a year.
 
 ### 2.5 Health logs, goals and profile
 
@@ -420,6 +431,7 @@ CREATE TABLE fasts (
   notes TEXT NOT NULL DEFAULT ''
 );
 -- erv:body_day:<id>, /body-days. One per person and day; photos in record_files.
+-- The date can't change, and there is one a day (a unique index), as there is one ACTIVE fast and one profile.
 CREATE TABLE body_days (
   -- RECORD COLUMNS
   date TEXT NOT NULL, weight_kg REAL, measurements_cm_json TEXT NOT NULL DEFAULT '{}',
@@ -484,8 +496,8 @@ CREATE TABLE record_files (
   record_id      TEXT NOT NULL,
   role           TEXT NOT NULL CHECK (role IN ('gps', 'heart_rate', 'photo')),
   app_id         TEXT,                -- a photo's id on the phone
-  sha256         TEXT NOT NULL CHECK (length(sha256) = 64),  -- of the stored bytes
-  content_sha256 TEXT NOT NULL CHECK (length(content_sha256) = 64),  -- before gzip; same as sha256 for photos
+  sha256         TEXT CHECK (length(sha256) = 64),  -- of the stored bytes; NULL only when missing
+  content_sha256 TEXT CHECK (length(content_sha256) = 64),  -- before gzip; same as sha256 for photos
   status         TEXT NOT NULL CHECK (status IN ('stored', 'missing')),
   bytes          INTEGER,
   item_count     INTEGER,             -- points or samples, counted by the server
@@ -496,13 +508,18 @@ CREATE TABLE record_files (
 );
 CREATE INDEX idx_record_files_record ON record_files (record_id);
 CREATE UNIQUE INDEX idx_record_files_once ON record_files (record_id, role, content_sha256);
+CREATE UNIQUE INDEX idx_record_files_app_id ON record_files (record_id, role, app_id) WHERE app_id IS NOT NULL;
 ```
 
 - The phone uploads the file first (`POST …/files`, B §11), then sends the record naming it. Both can be
   repeated safely. The server opens the file, checks `content_sha256`, counts the points itself and
   refuses a wrong one.
-- `missing`: a photo the phone lists but could not read when it was exported. The same bytes uploaded
-  later fill it in.
+- `missing`: a photo the phone lists but could not read when it was exported. Nobody has its bytes, so nobody has its
+  hash either: it is known by its `app_id`, which it must have. A photo sent later with the same `app_id` fills it in.
+- In a create or edit, an entry of `files` is `{role, sha256, content_sha256, app_id?, added_utc?, item_count?}`, or
+  `{role: "photo", app_id, status: "missing"}`. A client may send back the list it was given: what is already there is
+  left alone. A record holds at most 200 files. A file must be the caller's own upload.
+- Only the owner's signed-in phone (or the importer) adds or removes a photo.
 - Adding or removing a file is a write to its record (new version, new change number).
 
 ### 2.7 Links
@@ -533,6 +550,7 @@ Under `/api/v1`, listed with their credential in `docs/openapi.json`, with the c
 | Type | Filters |
 |---|---|
 | weight_workout | `exercise_id`, `run_id`, `routine_id` |
+| workout_run | `workout_id` |
 | cardio_session, stretch_session | `run_id`, `routine_id` |
 | heat_cold_session | `mode` |
 | program_mark | `program_id` |
@@ -548,11 +566,11 @@ never the full points.
 | Route | Needs | Does |
 |---|---|---|
 | `GET …/<plural>/{id}/files/{file id}` | `read`; photos as §1.6 | The stored bytes. How the phone gets old detail back |
-| `GET …/<plural>/{id}/series?role=&points=` | `read` | A `gps` or `heart_rate` recording as JSON, thinned to at most `points` (default 1,000, highest 5,000). For the web app's maps and graphs |
+| `GET …/<plural>/{id}/series?role=&points=` | `read` | `{role, item_count, items}`: a `gps` or `heart_rate` recording as JSON, thinned to at most `points` (default 1,000, highest 5,000). For the web app's maps and graphs |
 | `POST …/sync/match` | session | `{type, app_ids: […]}`, at most 500. For each: `here` (with id, version, and whether anyone edited it since the import), `deleted`, or `unknown`. Only the caller's own records (§9.6) |
 | `POST …/sync/held` | session | `{files: [{record_id, content_sha256}]}`, at most 100. The server **reads each file from disk**, checks its hash, and answers which it really holds (§9.5) |
 | `POST …/share` | session, owner | As FL §3.2: changes the visibility of many own records at once, all or none. Refuses never-shareable types |
-| `GET /link-targets?type=equipment&q=` | `peer` | The caller's equipment that is switched on for CypherLog, by name (§4.1) |
+| `GET /link-targets?type=equipment&q=` | `peer` | `{targets: [{ref, type, name}]}`: the caller's equipment that is switched on for CypherLog, by name (§4.1). The same shape CypherLog answers with |
 | `/ai/*` | session | Maple (§11.2) |
 | `POST …/import/uploads`, `PUT …/import/uploads/{id}/{phone\|relay}?offset=`, `POST …/import/uploads/{id}/run?dry_run=`, `DELETE …/import/uploads/{id}` | session, household `owner` | The importer (§8) |
 | `GET …/import/runs`, `GET …/import/runs/{id}`, `POST …/import/items/accept` | session | Past runs and reports, and accepting held back entries (§8.7) |
@@ -574,7 +592,8 @@ Hard deletes and the importer's deletion markers add rows. Restoring a record re
 
 ### 3.3 What leaves the API
 
-Full GPS routes, samples and photos leave only through the first two routes above. Errors and logs never hold a
+Full GPS routes, samples and photos leave only through the first two routes above, and those two answer an agent's
+MCP key with the same `404` as for nothing there. Errors and logs never hold a
 record's content, a place, a date of a workout or a count of anything.
 
 ---
@@ -592,6 +611,7 @@ PLAN's interop contract (v0), built by the crate. `url` is `<public URL>/<plural
 | workout, program, routines | name | — | — | — |
 | equipment | name | kind | — | — |
 
+An exercise, stretch or cardio activity's card is its name too. A run counts only the parts the caller can see.
 Every other type's card is only its kind ("Body log", "Fast") and its date. No card carries a weight, a
 measurement, a heart rate, a place, a note, a supplement name or a photo. Private records' cards are
 answered only to their owner.

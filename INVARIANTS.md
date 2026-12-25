@@ -1,8 +1,8 @@
 # Invariants
 
 The rules ERV's server and phone app must never break. [`SCHEMA.md`](SCHEMA.md) says what the system is;
-this file says what must stay true while it changes. Status: **accepted by Sam (24 Dec 2026).** Nothing is built,
-so every test name here is planned. Each test lands in the milestone named in
+this file says what must stay true while it changes. Status: **accepted by Sam (24 Dec 2026).** The tests
+of M1 exist, in `server/tests/`; every other test name here is planned. Each test lands in the milestone named in
 [`MILESTONES.md`](MILESTONES.md).
 
 **For anyone changing the code (people or agents):**
@@ -236,7 +236,7 @@ routes and types.
 - **The golden files.** One phone zip and one relay zip made by the **real** exporters from made-up data, checked in. They prove the builders and the exporters agree.
 - **The large pair.** Ten made-up years, built when the test runs, not checked in.
 - Coordinates are drawn on open ocean. Photos are generated images. Keys are made for the test. Names are plainly invented.
-- **Shared vectors** in `testdata/` hold catalog, legacy id and workout JSON cases that Kotlin, TypeScript and Rust all read.
+- **Shared vectors** in `shared/test-cases/` (and the built-in lists in `server/catalogs/`) hold catalog, legacy id and workout JSON cases that Kotlin, TypeScript and Rust all read.
 
 ## Where each part is tested
 
