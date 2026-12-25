@@ -15,6 +15,7 @@ pub mod cards;
 pub mod catalogs;
 pub mod check;
 pub mod files;
+pub mod import;
 pub mod mcp;
 pub mod routes;
 pub mod schema;
@@ -27,9 +28,10 @@ pub fn app() -> App {
     a.routes = Some(Arc::new(|t| {
         routes::register(t);
         files::register(t);
+        import::register(t);
     }));
     a.mcp_tools = mcp::tools();
-    a.file_refs = vec![("record_files", "sha256")];
+    a.file_refs = vec![("record_files", "sha256"), ("import_items", "kept_sha256")];
     a.checks = vec![Arc::new(check::detail), Arc::new(check::exercise_index)];
     a.card_url = Some(Arc::new(|_slug, rt, rec| format!("/{}/{}", rt.plural, rec.id)));
     a

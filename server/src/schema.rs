@@ -263,4 +263,40 @@ CREATE INDEX idx_record_files_sha ON record_files (sha256);
 ) WITHOUT ROWID;
 ",
     ),
+}, Migration {
+    id: "erv_0002",
+    sql: "CREATE TABLE import_runs (
+  id             TEXT PRIMARY KEY,
+  household_id   TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  user_id        TEXT NOT NULL REFERENCES users(id),
+  started_utc    TEXT NOT NULL,
+  finished_utc   TEXT NOT NULL,
+  dry_run        INTEGER NOT NULL,
+  status         TEXT NOT NULL CHECK (status IN ('ok', 'refused')),
+  phone_sha256   TEXT NOT NULL,
+  relay_sha256   TEXT,
+  phone_complete INTEGER NOT NULL,
+  relay_complete INTEGER,
+  report_json    TEXT NOT NULL
+);
+CREATE INDEX idx_import_runs_person ON import_runs (household_id, user_id, id);
+CREATE TABLE import_items (
+  household_id  TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  user_id       TEXT NOT NULL REFERENCES users(id),
+  source        TEXT NOT NULL CHECK (source IN ('phone', 'relay')),
+  record_type   TEXT NOT NULL,
+  app_id        TEXT NOT NULL,
+  place         TEXT NOT NULL,
+  entry_sha256  TEXT NOT NULL,
+  outcome       TEXT NOT NULL,
+  why           TEXT,
+  target_id     TEXT,
+  kept_json     TEXT,
+  kept_sha256   TEXT,
+  other_json    TEXT,
+  first_run_id  TEXT NOT NULL REFERENCES import_runs(id),
+  PRIMARY KEY (household_id, user_id, source, record_type, app_id)
+);
+CREATE INDEX idx_import_items_outcome ON import_items (household_id, user_id, outcome);
+",
 }];

@@ -121,8 +121,8 @@ fn spread(n: usize, most: usize) -> Vec<usize> {
 }
 
 /// What the row keeps of a recording.
-struct Facts {
-    count: i64,
+pub(crate) struct Facts {
+    pub(crate) count: i64,
     first: Option<String>,
     last: Option<String>,
     preview: Option<String>,
@@ -133,7 +133,7 @@ fn utc(epoch: i64) -> Option<String> {
 }
 
 /// Check every point and work out the row's facts. `None`: not a recording of this role.
-fn facts(role: &str, json: &[u8]) -> Option<Facts> {
+pub(crate) fn facts(role: &str, json: &[u8]) -> Option<Facts> {
     let raw = items(role, json)?;
     let mut times = Vec::with_capacity(raw.len());
     let mut small = Vec::with_capacity(raw.len());

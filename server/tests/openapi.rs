@@ -97,6 +97,14 @@ fn describe(m: &str, path: &str) -> String {
         ("POST", "/households/{slug}/sync/match", "Which of the caller's own app ids the server has, had deleted, or never saw (at most 500)"),
         ("POST", "/households/{slug}/sync/held", "Which of the caller's own recordings and photos are whole on the server's disk, read now (at most 100)"),
         ("GET", "/link-targets", "The caller's equipment shown in CypherLog (?type=equipment, ?q), for CypherLog's key only"),
+        ("POST", "/households/{slug}/import/files", "Start uploading an export"),
+        ("PUT", "/households/{slug}/import/files/{id}", "Send the bytes of an export from ?offset on (at most 16 MiB a request)"),
+        ("POST", "/households/{slug}/import/runs", "Import uploaded exports, or dry-run them; answers with the report"),
+        ("GET", "/households/{slug}/import/runs", "The caller's own imports"),
+        ("GET", "/households/{slug}/import/runs/{id}", "One of the caller's imports, with its report"),
+        ("GET", "/households/{slug}/import/items", "Entries of the caller's imports with one ?outcome, with the copies that weren't used"),
+        ("GET", "/households/{slug}/import/items/file", "Something unreadable that was too large for its row, by ?sha256"),
+        ("POST", "/households/{slug}/import/items/accept", "Bring in entries that an import held back"),
         ("POST", "/households/{slug}/share", "Share or unshare many of the caller's own records at once"),
     ];
     if path == "/mcp" {

@@ -177,6 +177,9 @@ async fn inv_cookie_writes_need_origin() {
     routes.push(("POST", format!("{API}/share"), json!({"visibility": "private", "types": ["workout"]})));
     routes.push(("POST", format!("{API}/sync/match"), json!({"type": "goal", "app_ids": []})));
     routes.push(("POST", format!("{API}/sync/held"), json!({"files": []})));
+    for p in ["import/files", "import/runs", "import/items/accept"] {
+        routes.push(("POST", format!("{API}/{p}"), json!({})));
+    }
     let mut n = 0;
     for (m, p, body) in &routes {
         let bytes = body.to_string();
@@ -191,9 +194,11 @@ async fn inv_cookie_writes_need_origin() {
     for (what, origin) in [("no Origin", None), ("a foreign Origin", Some("https://evil.example")), ("Origin null", Some("null"))] {
         let mut headers = vec![("cookie", ck.as_str()), ("content-type", "application/octet-stream")];
         headers.extend(origin.map(|o| ("origin", o)));
-        let r = ts.send_with("POST", &format!("{API}/files"), &headers, Some(b"bytes")).await;
-        assert_eq!(r.code(), 403, "[B11] a cookie upload with {what} answered {}", r.code());
-        n += 1;
+        for (m, p) in [("POST", "files"), ("PUT", "import/files/01890000-0000-7000-8000-000000000000?offset=0")] {
+            let r = ts.send_with(m, &format!("{API}/{p}"), &headers, Some(b"bytes")).await;
+            assert_eq!(r.code(), 403, "[B11] a cookie {m} {p} with {what} answered {}", r.code());
+            n += 1;
+        }
     }
     assert_eq!(ts.count("SELECT count(*) FROM files"), 0, "[B11] a refused upload stored a file");
     assert_eq!(totals(ts), before, "[B11] a refused cookie write changed a record");

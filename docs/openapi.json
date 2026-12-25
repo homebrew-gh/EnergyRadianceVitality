@@ -2379,6 +2379,156 @@
         ]
       }
     },
+    "/api/v1/households/{slug}/import/files": {
+      "post": {
+        "operationId": "post_households_slug_import_files",
+        "summary": "Start uploading an export",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/import/files/{id}": {
+      "put": {
+        "operationId": "put_households_slug_import_files_id",
+        "summary": "Send the bytes of an export from ?offset on (at most 16 MiB a request)",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/import/items": {
+      "get": {
+        "operationId": "get_households_slug_import_items",
+        "summary": "Entries of the caller's imports with one ?outcome, with the copies that weren't used",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/import/items/accept": {
+      "post": {
+        "operationId": "post_households_slug_import_items_accept",
+        "summary": "Bring in entries that an import held back",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/import/items/file": {
+      "get": {
+        "operationId": "get_households_slug_import_items_file",
+        "summary": "Something unreadable that was too large for its row, by ?sha256",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/import/runs": {
+      "get": {
+        "operationId": "get_households_slug_import_runs",
+        "summary": "The caller's own imports",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_import_runs",
+        "summary": "Import uploaded exports, or dry-run them; answers with the report",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/import/runs/{id}": {
+      "get": {
+        "operationId": "get_households_slug_import_runs_id",
+        "summary": "One of the caller's imports, with its report",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/households/{slug}/invitations": {
       "get": {
         "operationId": "get_households_slug_invitations",

@@ -37,6 +37,10 @@ impl Http {
         self.send("POST", path, Some(bearer), Some(("application/octet-stream", bytes))).await
     }
 
+    pub async fn put(&self, path: &str, bearer: &str, bytes: &[u8]) -> Result<(u16, Value), String> {
+        self.send("PUT", path, Some(bearer), Some(("application/octet-stream", bytes))).await
+    }
+
     async fn send(&self, method: &str, path: &str, bearer: Option<&str>, body: Option<(&str, &[u8])>) -> Result<(u16, Value), String> {
         let mut s = tokio::time::timeout(Duration::from_secs(5), tokio::net::TcpStream::connect(("127.0.0.1", self.port))).await.map_err(|_| "timeout")?.map_err(|e| e.to_string())?;
         let len = body.map(|b| b.1.len()).unwrap_or(0);

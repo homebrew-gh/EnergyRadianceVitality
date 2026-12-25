@@ -30,8 +30,12 @@ sha2 = "0.10"
 md-5 = "0.10"
 uuid = "1"
 flate2 = "1"
+tracing = "0.1"
+# Checks the signatures in a relay export (SCHEMA §8.1); nothing is ever sent.
+nostr = { version = "0.44", default-features = false, features = ["std"] }
 
 [dev-dependencies]
+tempfile = "3"
 homebrew-server = { git = "https://github.com/homebrew-gh/homebrew-server.git", rev = "390c1283e63c44681c3c073f6817050a7c6e7491", features = ["testkit"] }
 
 # Tests hash, unpack and parse hours of recordings, so what does that is optimized in them too.

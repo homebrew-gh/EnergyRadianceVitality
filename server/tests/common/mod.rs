@@ -2,7 +2,10 @@
 //! Everything here is invented: coordinates are on open ocean.
 #![allow(dead_code)]
 
+pub mod exports;
+pub mod importing;
 pub mod process;
+pub mod zips;
 
 use std::collections::HashMap;
 use std::io::Write;

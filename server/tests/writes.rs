@@ -210,10 +210,11 @@ async fn inv_failure_injection_covers_every_write_path() {
             ("POST", None, []) if parts[0] == "files" => has(Op::Upload),
             _ => false,
         };
+        // The importer has its own, for the run and for accepting: import_safety, inv_failed_import_leaves_nothing.
         // Not records: a draft until it is approved, and the household itself. `/sync` only reads.
         if hit {
             covered += 1;
-        } else if t.is_some() || !["drafts", "members", "invitations", "preferences", "sync"].contains(&parts[0]) {
+        } else if t.is_some() || !["drafts", "members", "invitations", "preferences", "sync", "import"].contains(&parts[0]) {
             missing.push(format!("{} {}", e.method, e.path));
         }
     }

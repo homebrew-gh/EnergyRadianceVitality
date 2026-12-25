@@ -1366,4 +1366,73 @@ mod tests {
         .unwrap();
         assert!(err.to_string().contains("no relay could be read"));
     }
+
+    /// `server/tests/golden/relay.zip`, for the ERV server's import tests: what the phone would have
+    /// published (`relay_payloads.json`, made by the app's `ServerGoldenExportTest`) and things made
+    /// on the web, through this exporter. All made up, with a key made for this file. Rewrite it with
+    /// `ERV_WRITE_SHARED=1 cargo test golden_relay_export`.
+    #[test]
+    fn golden_relay_export() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../server/tests/golden");
+        let keys = Keys::parse(&"01".repeat(32)).unwrap();
+        let payloads: BTreeMap<String, String> =
+            serde_json::from_slice(&std::fs::read(format!("{dir}/relay_payloads.json")).unwrap())
+                .unwrap();
+        let at = 1_714_600_000;
+        let mut events: Vec<Event> = payloads
+            .iter()
+            .map(|(d, text)| enc(&keys, d, text, at))
+            .collect();
+        let (_, item) = encrypted(b"synthetic picture", "cardio_route");
+        for (d, text) in [
+            // Made on the web, and never seen by the phone.
+            ("erv/weight/2024-06-02", r#"{"date":"2024-06-02","workouts":[{"id":"web-lift","source":"MANUAL","entries":[],"webOnly":{"x":1.50}}]}"#.to_string()),
+            ("erv/weight/2024-06-03/session/erased-lift", r#"{"date":"2024-06-03","workouts":[{"id":"erased-lift","source":"MANUAL"}]}"#.into()),
+            ("erv/training-profile", r#"{"profileVersion":2,"primaryGoal":"endurance","lastModifiedEpochSeconds":1714600000}"#.into()),
+            ("erv/standards/results", r#"{"results":[{"id":"result-1","standardId":"custom-moon","eventId":"e1","value":90,"date":"2024-05-01","lastModifiedEpochSeconds":1714000000},{"id":"result-gone","standardId":"custom-moon","eventId":"e1","value":1,"date":"2024-05-01","lastModifiedEpochSeconds":1714000000}],"lastModifiedEpochSeconds":1714000000}"#.into()),
+            ("erv/equipment", r#"{"gymMembership":false,"equipment":[{"id":"rings","name":"Rings","modalities":["WEIGHT_TRAINING"]}]}"#.into()),
+            ("erv/brand-new", r#"{"n":1.50}"#.into()),
+            ("erv/settings", r#"{"dataRelays":["wss://relay.example"]}"#.into()),
+            ("erv/media/library", json!({"items": [item]}).to_string()),
+        ] {
+            events.push(enc(&keys, d, &text, at));
+        }
+        // Older than the library's list, which doesn't name it.
+        events.push(enc(&keys, "erv/workouts/library/workout/forgotten", r#"{"workout":{"id":"forgotten","name":"Forgotten","segments":[]}}"#, at - 9000));
+        events.push(deletion(&keys, a_tag(&keys, "erv/weight/2024-06-03/session/erased-lift"), at + 5));
+        events.push(app_event(&keys, "erv/cardio/2024-06-04/session/emptied", "", at));
+
+        let c = collect(&keys.public_key().to_hex(), vec![relay("wss://r", &events)]);
+        let a = assemble(&keys, &c, "2024-05-13T01:46:40Z").unwrap();
+        let mut media = MediaFiles { listed: 1, ..Default::default() };
+        media.files.insert(item["sha256"].as_str().unwrap().into(), b"synthetic picture".to_vec());
+        media.by_source.insert("cardio_route".into(), 1);
+        let mut meta = meta();
+        meta.exported_at_unix = 1_715_564_800;
+        meta.browser = Some(BTreeMap::from([
+            ("erv-workout-drafts:npub1test".into(), json!({
+                "orbit-day": {"id": "orbit-day", "name": "Orbit Day, Longer", "segments": [], "savedAtMs": 1_714_600_000_000i64},
+                "draft-1": {"id": "draft-1", "name": "Never Published", "segments": [{"id": "s"}], "savedAtMs": 1_714_600_000_000i64},
+            }).to_string()),
+            ("erv.sidebarCollapsed".into(), "1".into()),
+        ]));
+        let b = bundle(&meta, &c, &a, &media).unwrap();
+        assert_eq!(b.manifest["complete"], true, "{}", b.manifest["problems"]);
+        let path = format!("{dir}/relay.zip");
+        if std::env::var("ERV_WRITE_SHARED").is_ok() {
+            std::fs::write(&path, &b.zip).unwrap();
+        }
+        // Encryption and signatures differ each time; what the records say doesn't.
+        let said = |zip: &[u8]| -> (BTreeMap<String, Value>, Value) {
+            let parts: BTreeMap<String, Vec<u8>> = read_zip(zip).into_iter().collect();
+            let doc: Value = serde_json::from_slice(&parts["records.json"]).unwrap();
+            let m: Value = serde_json::from_slice(&parts["manifest.json"]).unwrap();
+            let records = doc["types"].as_object().unwrap().values().flat_map(|l| l.as_array().unwrap());
+            // The picture's own key and address are new each time.
+            let data = |r: &Value| if r["d_tag"] == "erv/media/library" { Value::Null } else { r["data"].clone() };
+            (records.map(|r| (r["d_tag"].as_str().unwrap().into(), data(r))).collect(), m["counts"].clone())
+        };
+        let golden = std::fs::read(&path).expect("run with ERV_WRITE_SHARED=1 to make it");
+        assert_eq!(said(&b.zip), said(&golden), "relay.zip is out of date");
+    }
 }

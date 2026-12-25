@@ -59,6 +59,12 @@ its workouts are the ones just imported.
 the form BACKEND §4 gives for offline records: `client:<app id>`. The event id and a hash of the entry stay in `import_items`, as N7 has
 it. BACKEND §15 gets one sentence.
 
+**Text for BACKEND §15, after step 3** (that repo is read-only from here, so Sam or a session there adds it):
+
+> An app whose records were made with their own ids on a device that goes on syncing imports them as
+> `client:<app id>` (§4) instead of `nostr:<event id>`, so the device finds them again and makes no second copy. The
+> event id, or a hash of the entry, stays in the app's import bookkeeping.
+
 **Other option.** Keep `nostr:…` and add a table that maps the two. That is one more thing that can be wrong exactly where a mistake
 makes doubles.
 

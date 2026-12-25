@@ -1,7 +1,7 @@
 # ERV server: specification and schema
 
-Status: **accepted by Sam (24 Dec 2026).** The server core (§1 to §5) is built in `server/`; the importer, the
-`/ai` routes, the phone and the web app aren't. Sam's answers to the five questions are in
+Status: **accepted by Sam (24 Dec 2026).** The server core (§1 to §5) and the importer (§8) are built in `server/`;
+the `/ai` routes, the phone and the web app aren't. Sam's answers to the five questions are in
 [§12](#12-questions-for-sam). Milestone bars are in [`MILESTONES.md`](MILESTONES.md), the rules that
 must stay true in [`INVARIANTS.md`](INVARIANTS.md), and changes to anything shared in
 [`PROPOSALS.md`](PROPOSALS.md).
@@ -669,9 +669,19 @@ None at first (B §10). Reminders ring on the phone, with no server.
 
 Both files of EF: the phone export and the relay export. **The phone export is required; the relay export
 is optional and can be added in a later run.** They are uploaded in parts of at most 16 MiB into the data
-folder's `staging/`, and removed when the run ends or after a day. (FiatLife and NoMoXcel hold their zip
+folder's `staging/`, and removed when the real run ends, or after a day. A dry run or a refusal keeps them, so the
+same upload can be used again. (FiatLife and NoMoXcel hold their zip
 in memory. ERV's holds photos and years of detail.) From the command line:
-`erv import --data <dir> --household <slug> --user <username> --phone <zip> [--relay <zip>] [--dry-run]`.
+`erv import --data <dir> --household <slug> --user <username> --phone <zip> [--relay <zip>] [--dry-run=yes] [--json]`,
+which prints the report to read, or as JSON.
+
+| Route (a signed-in person, for themself only) | Does |
+|---|---|
+| `POST …/import/files`, `PUT …/import/files/{id}?offset=` | Upload a file in parts. Sending a part again is harmless; a gap is refused |
+| `POST …/import/runs {phone, relay?, dry_run?, accept_incomplete?}` | Run it and answer with the report. If the browser stops waiting, the run goes on and its report is in the list |
+| `GET …/import/runs`, `GET …/import/runs/{id}` | Earlier runs and their reports |
+| `GET …/import/items?outcome=`, `GET …/import/items/file?sha256=` | The entries behind the report, both copies side by side, and what was too large for a row |
+| `POST …/import/items/accept {record_type, app_id?}` | Bring in one held back entry, or every leftover of a type |
 
 It refuses, writing nothing, when:
 - a file has no `manifest.json` (cut off), breaks EF's layout, or an entry's size or SHA-256 differs from
@@ -693,6 +703,14 @@ It makes no outbound request.
 - Rows are private, `created_by = 'importer:erv'`, `version = 1`. `created_utc` and `updated_utc` come from
   the entry's own times.
 - One run at a time per person.
+- Recordings and photos are flushed to disk before the transaction, eight at a time, so nothing else waits for them.
+  Their names are in a journal in the run's own folder first. After every run, and before a restarted server
+  answers anyone, files in a journal that have no row are removed.
+- An entry the server's own rules refuse (a day that isn't one, a name that is too long) is held back with its
+  content and the reason, and the rest goes in.
+- Preferences fill in only what isn't set yet, the phone's before the relays'.
+- *Measured (made-up data):* 2.05 GB of phone export with 5,000 workouts, 1,500 one-hour routes, 3,000 heart rate
+  recordings and 300 photos, plus its relay export, took 53 seconds and at most 133 MB of memory.
 
 ### 8.3 When the two exports disagree
 
@@ -710,13 +728,17 @@ Entries are matched by type and app id.
 
 **A reduced relay copy never replaces the phone's.** The relay's day logs have no GPS and no heart rate
 samples. To compare fairly the importer reduces the phone's copy the same way first, so only a real
-difference is reported. The copy that wasn't written is kept in `import_items.other_json`, and the report
+difference is reported. A copy that differs only in when it was last saved isn't one. The copy that wasn't written is kept in `import_items.other_json`, and the report
 lists the fields that differ.
 
 **Deletions stay deleted.** Markers are the phone's (`deletedWorkouts`, `deletedSessionIds` in fasting and
-sauna), the relay's emptied records, and signed deletion events. An entry is deleted when a marker is
+sauna, `deletedResults` and `deletedStandards` for standards). An entry is deleted when a marker is
 newer than its last change. Then it isn't written, its app id goes to `deleted_app_ids`, and a later run
-or phone connection can't bring it back.
+or phone connection can't bring it back. If a later export shows that it was edited after its marker, it is written then.
+
+The relay's emptied records and signed deletion events count too, but **only against copies that are only on the
+relays**. They never remove an entry the phone still has. The phone is the main copy: keeping one too many costs Sam a
+tap, and removing one too many could lose it.
 
 ### 8.4 What becomes what
 
@@ -781,12 +803,15 @@ CREATE TABLE import_items (
   household_id  TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
   user_id       TEXT NOT NULL REFERENCES users(id),
   source        TEXT NOT NULL CHECK (source IN ('phone', 'relay')),
-  record_type   TEXT NOT NULL,
-  app_id        TEXT NOT NULL,       -- '<id>~2' for a repeated id
+  record_type   TEXT NOT NULL,       -- '' for what is no entry of a list; 'workout_draft' for a browser draft
+  app_id        TEXT NOT NULL,       -- '<id>~2' for a repeated id; the place when record_type is ''
+  place         TEXT NOT NULL,       -- the list and position the report names it by
   entry_sha256  TEXT NOT NULL,       -- detail replaced by its content_sha256, key order ignored
   outcome       TEXT NOT NULL,
+  why           TEXT,                -- the fields that differ, or why it was held back
   target_id     TEXT,
-  kept_json     TEXT,                -- an entry that became no row
+  kept_json     TEXT,                -- an entry that became no row, up to 1 MiB
+  kept_sha256   TEXT,                -- a larger one, as a file
   other_json    TEXT,                -- the copy that wasn't used (§8.3), without detail
   first_run_id  TEXT NOT NULL REFERENCES import_runs(id),
   PRIMARY KEY (household_id, user_id, source, record_type, app_id)
@@ -797,8 +822,9 @@ CREATE TABLE import_items (
   number. This holds after Sam edited or deleted imported records in between.
 - **A newer export:** new entries import. Changed ones are `changed_since_import` and listed; they never
   overwrite, because the phone itself will send them (§9.6).
-- **Held back entries** keep their content in `kept_json`, so Sam can accept them later, one by one or by
-  type, without the files: `POST …/import/items/accept`. An accepted entry becomes `written`.
+- **Held back entries** keep their content in `kept_json`, so Sam can accept them later, one by one, or all
+  leftovers of a type, without the files: `POST …/import/items/accept`. An accepted entry becomes `written`.
+- The same picture added twice to one day is stored once, and its second id is kept in `extensions_json`.
 - Held back *files* (a photo in no log, a route picture) are only listed. They stay on the phone, on
   Blossom and in the export.
 

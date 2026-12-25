@@ -150,6 +150,7 @@ heart rate sample, and the phone has nothing left to send.
 ### H3. Deletions stay deleted
 - An entry with a deletion marker newer than its last change is never written, by any order of files, later run, phone connection or lost answer.
 - An entry edited after its marker is kept, as the apps do.
+- An emptied or signed-deleted relay record speaks only for relay copies, never against an entry the phone still has.
 - Everything that is only on the relays with no marker is written and listed. If Sam then deletes it, no later run or phone brings it back.
 - A leftover copy the apps already hide is held back and listed, and written only when Sam accepts it.
 - Tests: `deleted_never_returns`, `edited_after_delete_is_kept`, `relay_only_is_written_and_listed`, `leftover_is_held_back`.
@@ -158,7 +159,7 @@ heart rate sample, and the phone has nothing left to send.
 - The same files again change no row, version, change number, file or preference, also after records were edited or deleted in between.
 - A newer export adds only what is new and overwrites nothing.
 - After the import, connecting the phone that made the export creates no record.
-- Tests: `import_twice_changes_nothing`, `newer_export_overwrites_nothing`, `phone_finds_its_imported_records`.
+- Tests: `import_twice_changes_nothing`, `every_entry_has_an_outcome`, `newer_export_overwrites_nothing`, `phone_finds_its_imported_records`.
 
 ### H5. Nothing in the exports is lost
 - Every entry in both files ends in one outcome, and every outcome but `written` says why.
@@ -183,7 +184,7 @@ heart rate sample, and the phone has nothing left to send.
   plants marked values in every field of every type and searches everything the server wrote outside its data folder.
 - Import uploads are removed after the run, after a refusal and after a crash.
 - What goes to Maple is exactly what the preview showed, and never holds coordinates, photos or body log notes.
-- Tests: `planted_values_never_leak`, `import_staging_is_cleaned`, `coach_context_is_what_was_shown`.
+- Tests: `planted_values_never_leak`, `import_says_nothing_of_the_content`, `import_staging_is_cleaned`, `coach_context_is_what_was_shown`.
 
 ### H9. Long histories stay fast
 - Lists, the feed and the nightly copy never open a detail file.
@@ -210,12 +211,12 @@ routes and types.
 
 | Rule | What ERV's test adds | Planned tests | Milestone |
 |---|---|---|---|
-| B1 Hidden is the same as missing | Every route and tool, for each of the 32 types, answers byte-identically for a missing id, another household's, another member's private, a deleted one, and one a token can't see. Also `/files`, `/series`; `/sync/match` and `/sync/held` answer `unknown` and "not held" for another person's | `inv_hidden_equals_missing`, `inv_match_is_no_oracle` | M1 |
+| B1 Hidden is the same as missing | Every route and tool, for each of the 32 types, answers byte-identically for a missing id, another household's, another member's private, a deleted one, and one a token can't see. Also `/files`, `/series`; `/sync/match` and `/sync/held` answer `unknown` and "not held" for another person's | `inv_hidden_equals_missing`, `inv_match_is_no_oracle`, `others_imports_look_missing` | M1, M2 |
 | B2 Derived data follows its source | Previews, the exercise index, cards, search and backlinks never count or name a hidden record | `inv_derived_follows_source` | M1 |
-| B3 Import ids never cross owners | Two members with equal app ids (both have `me`, both have the same body day) each get their own and learn nothing | `inv_external_id_no_cross_owner` | M1, M2 |
-| B4 Unknown fields survive | On create, edit, import, draft, export, and through the phone's database and back | `inv_unknown_fields_survive` | M1, M2, M5 |
-| B5 Validate before writing | Every create, edit, file attach, share, approval and import writes all or nothing, with a failure injected after every statement | `inv_failed_write_leaves_nothing` | M1, M2 |
-| B6 Tokens can't become people | No token reaches account, token, admin, share, `/sync`, `/ai` or import routes; agents only draft | `inv_tokens_cant_become_people` | M1 |
+| B3 Import ids never cross owners | Two members with equal app ids (both have `me`, both have the same body day) each get their own and learn nothing | `inv_external_id_no_cross_owner`, `two_members_import_the_same_ids` | M1, M2 |
+| B4 Unknown fields survive | On create, edit, import, draft, export, and through the phone's database and back | `inv_unknown_fields_survive`, `every_type_comes_back_as_it_was` | M1, M2, M5 |
+| B5 Validate before writing | Every create, edit, file attach, share, approval and import writes all or nothing, with a failure injected after every statement | `inv_failed_write_leaves_nothing`, `inv_failed_import_leaves_nothing` | M1, M2 |
+| B6 Tokens can't become people | No token reaches account, token, admin, share, `/sync`, `/ai` or import routes; agents only draft | `inv_tokens_cant_become_people`, `no_token_can_import` | M1 |
 | B7 Every route is classified | The sweep fails on an unclassified route; `openapi.json` matches | `inv_every_route_classified`, `openapi_matches_routes` | M1 |
 | B8, B9, B10, B15 | Crate tests | crate | — |
 | B11 Cookie writes need Origin and JSON | Every ERV write route, and the binary uploads (Origin still required) | `inv_cookie_writes_need_origin` | M1, M2 |
