@@ -1,6 +1,6 @@
 # ERV server: specification and schema
 
-Status: **in review (24 Dec 2026).** Nothing here is built. Sam's answers to the five questions are in
+Status: **accepted by Sam (24 Dec 2026).** Nothing here is built. Sam's answers to the five questions are in
 [§12](#12-questions-for-sam). Milestone bars are in [`MILESTONES.md`](MILESTONES.md), the rules that
 must stay true in [`INVARIANTS.md`](INVARIANTS.md), and changes to anything shared in
 [`PROPOSALS.md`](PROPOSALS.md).

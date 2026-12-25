@@ -1,7 +1,7 @@
 # Invariants
 
 The rules ERV's server and phone app must never break. [`SCHEMA.md`](SCHEMA.md) says what the system is;
-this file says what must stay true while it changes. Status: **in review (24 Dec 2026).** Nothing is built,
+this file says what must stay true while it changes. Status: **accepted by Sam (24 Dec 2026).** Nothing is built,
 so every test name here is planned. Each test lands in the milestone named in
 [`MILESTONES.md`](MILESTONES.md).
 

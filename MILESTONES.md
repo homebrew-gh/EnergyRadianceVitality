@@ -11,8 +11,8 @@ have nothing to do with the AI coach's own M0–M5 in `docs/architecture/`.
 | # | Milestone | Where | State |
 |---|---|---|---|
 | — | Two full exports | `app/`, `apps/web` | Confirmed by Sam, 24 Dec 2026 |
-| M0 | Spec | this repo | **In review** |
-| M1 | Server core on the shared crate | `server/`, plus crate changes | Not started |
+| M0 | Spec | this repo | **Complete** (closed by Sam, 24 Dec 2026) |
+| M1 | Server core on the shared crate | `server/`, plus crate changes | In progress |
 | M2 | Importer, on synthetic exports | `server/` | Not started |
 | M3 | Sam's real import | Sam's machine, then the box | Not started |
 | M4 | Web app on the server | `apps/web/web`, `server/` | Not started |
