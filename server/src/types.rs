@@ -724,6 +724,9 @@ impl RecordHooks for Hooks {
             }
             out.insert("extensions".into(), json!({}));
         }
+        if (RECORDED.contains(&self.t) || self.t == "unified_session") && files::is_mcp(caller) && !crate::agents::sees_heart_rate(tx, caller)? {
+            crate::agents::hide_heart_rate(out);
+        }
         Ok(())
     }
 

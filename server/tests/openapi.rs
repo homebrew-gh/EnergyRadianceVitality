@@ -105,6 +105,18 @@ fn describe(m: &str, path: &str) -> String {
         ("GET", "/households/{slug}/import/items", "Entries of the caller's imports with one ?outcome, with the copies that weren't used"),
         ("GET", "/households/{slug}/import/items/file", "Something unreadable that was too large for its row, by ?sha256"),
         ("POST", "/households/{slug}/import/items/accept", "Bring in entries that an import held back"),
+        ("GET", "/agents", "The caller's agent keys, and whether each may see heart rate"),
+        ("PATCH", "/agents/{id}", "Give one of the caller's agent keys heart rate, or take it away"),
+        ("PUT", "/coach", "Choose who coaches the caller: the server's AI service, their own agent, or nobody"),
+        ("GET", "/coach-guide", "How an agent writes a coach review: what to read, its shape, and how to save it"),
+        ("GET", "/ai/settings", "The coach's settings; the key is never in them, and only an admin sees the address"),
+        ("PUT", "/ai/settings", "Set the AI service, its key and models (admin); an empty api_key keeps the stored one"),
+        ("POST", "/ai/test", "Try an AI service's address and key (admin)"),
+        ("GET", "/ai/models", "The models of the AI service"),
+        ("POST", "/ai/complete", "Ask the coach and wait for the whole answer"),
+        ("POST", "/ai/stream", "Ask the coach; the answer comes as server-sent events: delta, then done or error"),
+        ("POST", "/ai/cancel", "Stop the caller's own request to the coach"),
+        ("GET", "/ai/status", "Whether the caller is waiting for the coach"),
         ("POST", "/households/{slug}/share", "Share or unshare many of the caller's own records at once"),
     ];
     if path == "/mcp" {

@@ -299,4 +299,15 @@ CREATE TABLE import_items (
 );
 CREATE INDEX idx_import_items_outcome ON import_items (household_id, user_id, outcome);
 ",
+}, Migration {
+    id: "erv_0003",
+    sql: "CREATE TABLE agent_access (
+  token_id   TEXT PRIMARY KEY REFERENCES auth_tokens(id) ON DELETE CASCADE,
+  heart_rate INTEGER NOT NULL CHECK (heart_rate IN (0, 1))
+);
+CREATE TABLE coach_choices (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  coach   TEXT NOT NULL CHECK (coach IN ('MAPLE', 'AGENT', 'OFF'))
+);
+",
 }];

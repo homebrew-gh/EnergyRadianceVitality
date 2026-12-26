@@ -571,9 +571,13 @@ never the full points.
 | `POST …/sync/held` | session | `{files: [{record_id, content_sha256}]}`, at most 100. The server **reads each file from disk**, checks its hash, and answers which it really holds (§9.5) |
 | `POST …/share` | session, owner | As FL §3.2: changes the visibility of many own records at once, all or none. Refuses never-shareable types |
 | `GET /link-targets?type=equipment&q=` | `peer` | `{targets: [{ref, type, name}]}`: the caller's equipment that is switched on for CypherLog, by name (§4.1). The same shape CypherLog answers with |
-| `/ai/*` | session | Maple (§11.2) |
-| `POST …/import/uploads`, `PUT …/import/uploads/{id}/{phone\|relay}?offset=`, `POST …/import/uploads/{id}/run?dry_run=`, `DELETE …/import/uploads/{id}` | session, household `owner` | The importer (§8) |
-| `GET …/import/runs`, `GET …/import/runs/{id}`, `POST …/import/items/accept` | session | Past runs and reports, and accepting held back entries (§8.7) |
+| `GET /ai/settings`, `GET /ai/models`, `GET /ai/status`, `POST /ai/complete`, `POST /ai/stream`, `POST /ai/cancel` | session | Maple (§11.2). One request at a time for each person. The settings never hold the key, and only an admin sees the address |
+| `PUT /ai/settings`, `POST /ai/test` | session, admin | The service's address, key and models |
+| `GET /agents`, `PATCH /agents/{id}` | session | The caller's own agent keys, and whether each may see heart rate (§5) |
+| `PUT /coach` | session | `{coach: MAPLE, AGENT or OFF}`: who coaches the caller (§11.2) |
+| `GET /coach-guide` | `read` | How an agent writes a review. The same for everyone |
+| `POST …/import/files`, then each part and a delete at `…/import/files/{id}`, and `POST …/import/runs` | session, household `owner` | The importer (§8). `docs/openapi.json` has each request |
+| `GET …/import/runs`, `GET …/import/runs/{id}`, `GET …/import/items`, `POST …/import/items/accept` | session | Past runs and reports, and accepting held back entries (§8.7) |
 
 **Deleted app ids.** The crate forgets a hard-deleted record's external id, and a create that repeats a
 soft-deleted one makes a new record. For `match` to say `deleted`, ERV keeps:
@@ -593,7 +597,7 @@ Hard deletes and the importer's deletion markers add rows. Restoring a record re
 ### 3.3 What leaves the API
 
 Full GPS routes, samples and photos leave only through the first two routes above, and those two answer an agent's
-MCP key with the same `404` as for nothing there. Errors and logs never hold a
+MCP key with the same `404` as for nothing there. The one exception is a heart rate recording, for a key that was given heart rate (§5). Errors and logs never hold a
 record's content, a place, a date of a workout or a count of anything.
 
 ---
@@ -647,10 +651,28 @@ The six common tools come from the crate. ERV adds:
 |---|---|---|
 | `list_records` `{household, type, filters?, limit?, cursor?}` | `GET …/<plural>` | `read` |
 | `exercise_history` `{household, exercise_id, from?, to?}` | `GET …/weight-workouts?exercise_id=` | `read` |
+| `coach_guide` `{}` | `GET /coach-guide` | `read` |
+| `heart_rate` `{household, type, id, points?}` | `GET …/<plural>/{id}/series?role=heart_rate` | `read`, and heart rate allowed |
 
-Agents draft every type except the two unified ones, and Sam approves. No tool returns GPS points, heart
-rate samples, a route preview or a photo, and none reaches the importer, sharing, `/sync` or `/ai`. A
+Agents draft every type except the two unified ones, and Sam approves. No tool returns GPS points, a
+route preview or a photo, and none reaches the importer, sharing, `/sync` or `/ai`. A
 key sees private records only if Sam ticks that when making it, so by default an agent sees nothing here.
+
+**Heart rate is a setting on each key, off until Sam turns it on** (`agent_access`, `GET /agents`, `PATCH /agents/{id}`, signed-in
+people only, and only for their own keys). Off, a logged session reaches the agent without its averages, zones, per-exercise
+figures or recordings. On, it has all of them. A heart rate target in a workout's plan, and the maximum and resting heart rate
+in the training profile, are settings Sam typed, not measurements, and come with the record either way. The setting goes when the key does.
+
+```sql
+CREATE TABLE agent_access (
+  token_id   TEXT PRIMARY KEY REFERENCES auth_tokens(id) ON DELETE CASCADE,
+  heart_rate INTEGER NOT NULL CHECK (heart_rate IN (0, 1))
+);
+CREATE TABLE coach_choices (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  coach   TEXT NOT NULL CHECK (coach IN ('MAPLE', 'AGENT', 'OFF'))
+);
+```
 
 ## 6. Jobs
 
@@ -1017,14 +1039,37 @@ An update can't be undone on Android without uninstalling. So the fallback is st
 - A workout in progress on the phone uses the copy it started with. A change in the builder can't alter it.
 - The web app shows history, maps, graphs and progress from the server's full data, which it never had before. Body weight and
   measurements show; photos don't (§1.6).
+- **Maps have no background.** A route is drawn as a line with its distance and start. Map pictures would come from an outside
+  service, which would learn where the person was. A recording of more than 5,000 points is thinned to 5,000, and the figure
+  says so.
+- **Only the signed-in person's own records are shown**, except in the approval list. What others share is on the server but
+  has no page yet.
+- **A draft remembers which version it began from**, in its note. That is how the builder knows of a clash, also in another
+  browser, and also when the workout was deleted meanwhile.
+- **Light, dark or as the device** is chosen in each browser, and starts light.
+- **Two builds from one source** until M7's switch-over: `VITE_BACKEND=server` makes the app for this server, and without it
+  the relay app is built as before.
 
-### 11.2 AI coach (Maple)
+### 11.2 AI coach
+
+**Each person chooses who coaches them** in Settings (`PUT /coach`): Maple, which is the default, an agent of their own, or
+nobody. With anything but Maple the server refuses to send that person's data to it, and the app writes no weekly update.
+
+An agent of their own runs elsewhere and uses `/mcp` with a key (§5). It reads `coach_guide` for a review's shape and drafts a
+`coach_review`, which counts once its person approves it. The Approvals page shows the review as it will look, and says so when
+it isn't in a shape the app can show. Reviews from either coach are listed in the same place, with the name the writer gave in `model`.
+
+The rest of this section is about Maple.
 
 - **Stays as built** (M0–M3 of the AI plan): the browser builds the training context, shows exactly what will be sent, and the
-  server passes it to Maple Proxy. `ai_provider`, `ai_prompts`, `ai_queue` and `ai_relay` move to the new server.
+  server adds its instructions and passes it to Maple Proxy.
+- **One service for the server, set by an admin.** Once it is on, everyone who can sign in may ask the coach, about their own
+  records only, and the admin's Maple account pays. For anyone but an admin the weekly review stays off until they turn it on.
+- **The server checks too.** It refuses a context with a field it doesn't know, or with a place, a photo, a key or a relay
+  address at any depth.
 - **What changes:** the provider's key goes to the crate's encrypted server credentials. The address must be in
-  `ERV_OUTBOUND_ALLOW`, which the package sets for `maple-proxy.startos`. Streaming an answer needs a small addition to the
-  crate's outbound client ([E5](PROPOSALS.md)).
+  `ERV_OUTBOUND_ALLOW`, which the package sets for `maple-proxy.startos`. Answers are streamed with the
+  crate's outbound client ([E5](PROPOSALS.md)). Closing the page or cancelling hangs up on the service.
 - **Reviews are records.** A finished review is saved as a `coach_review` and reaches the phone with the next sync, readable
   offline. The separate "send to phone" step goes.
 - **The weekly review** still runs when the web app is open, because the context is built in the browser.

@@ -1,3 +1,4 @@
+import { words } from "../lib/backend";
 import { useMemo } from "react";
 import { SectionHeader } from "./FieldLabel";
 import type {
@@ -77,7 +78,7 @@ export function WorkoutPreviewCard({
             {name.trim() || "Untitled Session"}
           </h4>
           <p className="text-sm text-muted">
-            Read-through with an estimated time budget before you publish.
+            {words("Read-through with an estimated time budget before you publish.", "Read-through with an estimated time budget.")}
           </p>
           {hasDraft ? (
             <p

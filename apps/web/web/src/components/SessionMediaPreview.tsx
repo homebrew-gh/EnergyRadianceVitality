@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { RecordingFigure } from "../server/RecordingFigure";
 import {
   fetchAndDecryptMediaItem,
   mediaSourceLabel,
@@ -73,9 +74,9 @@ export function SessionMediaGallery({
   }
   return (
     <div className="grid gap-3 sm:grid-cols-2">
-      {items.map((item) => (
-        <SessionMediaPreview key={item.id} item={item} />
-      ))}
+      {items.map((item) =>
+        item.recording ? <RecordingFigure key={item.id} recording={item.recording} /> : <SessionMediaPreview key={item.id} item={item} />,
+      )}
     </div>
   );
 }

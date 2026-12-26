@@ -1,3 +1,4 @@
+import { words } from "../lib/backend";
 import { useState } from "react";
 import { FieldLabel, SectionHeader } from "../components/FieldLabel";
 import { useUnsavedChangesWarning } from "../hooks/useUnsavedChangesWarning";
@@ -79,7 +80,7 @@ export function ProfileTab() {
     setSuccess(null);
     try {
       await publish();
-      setSuccess("Training profile pushed to your relay.");
+      setSuccess(words("Training profile pushed to your relay.", "Training profile saved."));
     } catch {
       /* provider surfaces error */
     }
@@ -110,13 +111,13 @@ export function ProfileTab() {
               disabled={publishing || !dirty}
               onClick={() => void onPublish()}
             >
-              {publishing ? "Publishing…" : "Publish profile"}
+              {publishing ? words("Publishing…", "Saving…") : words("Publish profile", "Save profile")}
             </button>
           </>
         }
       >
         {dirty ? (
-          <p className="text-sm text-amber-700 dark:text-amber-300">Unpublished changes</p>
+          <p className="text-sm text-amber-700 dark:text-amber-300">{words("Unpublished changes", "Unsaved changes")}</p>
         ) : null}
         {error ? <p className="text-sm text-red-600">{error}</p> : null}
         {success ? <p className="text-sm text-green-700">{success}</p> : null}

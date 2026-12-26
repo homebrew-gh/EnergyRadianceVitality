@@ -8,7 +8,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ApiError, api } from "./api";
+import { ApiError, api, type AppDataRecord } from "./api";
+import { SERVER, words } from "./backend";
+import { useSeen } from "./seen";
 import {
   APP_DATA_TTL_MS,
   appDataCacheAgeMs,
@@ -53,6 +55,7 @@ import {
   rebaseWorkoutSave,
   workoutsAfterLoad,
   WorkoutLibraryPublishError,
+  WORKOUTS_LIBRARY_D_TAG,
   type Workout,
   type WorkoutDeleteMarkers,
 } from "./workoutTraining";
@@ -85,6 +88,9 @@ function workoutLibraryLoadNotice(
   return null;
 }
 
+const versionsIn = (records: AppDataRecord[]): Record<string, number> =>
+  JSON.parse(records.find((r) => r.d_tag === WORKOUTS_LIBRARY_D_TAG)?.plaintext ?? "{}").versions ?? {};
+
 export function notifyRoutinesPublished() {
   invalidateAppDataCache();
   window.dispatchEvent(new CustomEvent(ROUTINES_PUBLISHED_EVENT));
@@ -95,6 +101,8 @@ type TrainingContextValue = {
   stretchRoutines: StretchRoutine[];
   cardioRoutines: CardioRoutine[];
   workouts: Workout[];
+  /** On ERV's own server: each workout's version, so a draft knows whether it was changed since. */
+  workoutVersions: Record<string, number>;
   programMaster: ProgramMasterPayload;
   exercises: WeightExercise[];
   catalogs: ErvCatalogs;
@@ -126,10 +134,12 @@ type TrainingContextValue = {
 const TrainingContext = createContext<TrainingContextValue | null>(null);
 
 export function TrainingProvider({ children }: { children: ReactNode }) {
+  const seen = useSeen();
   const [routines, setRoutines] = useState<WeightRoutine[]>([]);
   const [stretchRoutines, setStretchRoutines] = useState<StretchRoutine[]>([]);
   const [cardioRoutines, setCardioRoutines] = useState<CardioRoutine[]>([]);
   const [workouts, setWorkouts] = useState<Workout[]>([]);
+  const [workoutVersions, setWorkoutVersions] = useState<Record<string, number>>({});
   /** Workout JSON by id as last loaded from or published to the relay; saves only resend shards that differ. */
   const relayWorkoutsRef = useRef<Map<string, string>>(new Map());
   /** Delete markers from the relay index; carried forward and extended on every save. */
@@ -160,6 +170,7 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     }
     try {
       const { records } = await getAppData({ force });
+      seen.loaded(records, WEIGHT_ROUTINES_D_TAG, STRETCHING_ROUTINES_D_TAG, CARDIO_ROUTINES_D_TAG, PROGRAMS_MASTER_D_TAG, WORKOUTS_LIBRARY_D_TAG);
       const routinesRecord = records.find(
         (r) => r.d_tag === WEIGHT_ROUTINES_D_TAG,
       );
@@ -205,6 +216,7 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       setStretchRoutines(nextStretch);
       setCardioRoutines(nextCardioMaster.routines);
       setWorkouts(nextWorkouts);
+      if (SERVER) setWorkoutVersions(versionsIn(records));
       relayWorkoutsRef.current = workoutSnapshotById(nextWorkouts);
       deletedWorkoutsRef.current = nextDeletedWorkouts;
       setWorkoutLibraryNotice(workoutLibraryLoadNotice(parsedLibrary, afterLoad));
@@ -239,16 +251,13 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     setError(null);
     try {
       const sorted = [...nextRoutines].sort((a, b) => a.name.localeCompare(b.name));
-      const result = await api.publishAppData({
-        d_tag: WEIGHT_ROUTINES_D_TAG,
-        plaintext: routinesPayload(sorted),
-      });
+      const result = await seen.publish(WEIGHT_ROUTINES_D_TAG, routinesPayload(sorted));
       setRoutines(sorted);
       setLastEventId(result.event_id);
       notifyRoutinesPublished();
     } catch (e) {
       const msg =
-        e instanceof ApiError ? e.message : "Could not publish weight routines.";
+        e instanceof ApiError ? e.message : words("Could not publish weight routines.", "Could not save. Try again.");
       setError(msg);
       throw e;
     } finally {
@@ -286,16 +295,13 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
         const sorted = [...nextRoutines].sort((a, b) =>
           a.name.localeCompare(b.name),
         );
-        const result = await api.publishAppData({
-          d_tag: STRETCHING_ROUTINES_D_TAG,
-          plaintext: stretchRoutinesPayload(sorted),
-        });
+        const result = await seen.publish(STRETCHING_ROUTINES_D_TAG, stretchRoutinesPayload(sorted));
         setStretchRoutines(sorted);
         setLastEventId(result.event_id);
         notifyRoutinesPublished();
       } catch (e) {
         const msg =
-          e instanceof ApiError ? e.message : "Could not publish stretch routines.";
+          e instanceof ApiError ? e.message : words("Could not publish stretch routines.", "Could not save. Try again.");
         setError(msg);
         throw e;
       } finally {
@@ -317,17 +323,14 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
           ...cardioMaster,
           routines: sorted,
         };
-        const result = await api.publishAppData({
-          d_tag: CARDIO_ROUTINES_D_TAG,
-          plaintext: cardioMasterPayload(payload),
-        });
+        const result = await seen.publish(CARDIO_ROUTINES_D_TAG, cardioMasterPayload(payload));
         setCardioRoutines(sorted);
         setCardioMaster(payload);
         setLastEventId(result.event_id);
         notifyRoutinesPublished();
       } catch (e) {
         const msg =
-          e instanceof ApiError ? e.message : "Could not publish cardio routines.";
+          e instanceof ApiError ? e.message : words("Could not publish cardio routines.", "Could not save. Try again.");
         setError(msg);
         throw e;
       } finally {
@@ -341,6 +344,17 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
     setSaving(true);
     setError(null);
     try {
+      if (SERVER) {
+        // Each workout is a record of its own there, so only the changed ones are sent.
+        const sorted = [...nextWorkouts].sort((a, b) => a.name.localeCompare(b.name));
+        const result = await seen.publish(WORKOUTS_LIBRARY_D_TAG, JSON.stringify({ workouts: sorted }));
+        setWorkouts(sorted);
+        setLastEventId(result.event_id);
+        notifyRoutinesPublished();
+        // For the new versions, which the next draft starts from.
+        await reload(true);
+        return;
+      }
       // Re-read the library first so a tab left open cannot drop or hide a workout made
       // elsewhere since it loaded. If the read fails, publish from what this page has.
       // Publishing from a library this page could not re-read would replace the relay index
@@ -426,13 +440,13 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
           ? e.message
           : e instanceof ApiError
             ? e.message
-            : "Could not publish workout library.";
+            : words("Could not publish workout library.", "Could not save. Try again.");
       setError(msg);
       throw e;
     } finally {
       setSaving(false);
     }
-  }, []);
+  }, [reload]);
 
   const saveProgramMaster = useCallback(async (nextProgramMaster: ProgramMasterPayload) => {
     setSaving(true);
@@ -447,16 +461,13 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
           lastModifiedEpochSeconds: program.lastModifiedEpochSeconds || now,
         })),
       };
-      const result = await api.publishAppData({
-        d_tag: PROGRAMS_MASTER_D_TAG,
-        plaintext: programMasterPayload(stamped),
-      });
+      const result = await seen.publish(PROGRAMS_MASTER_D_TAG, programMasterPayload(stamped));
       setProgramMaster(stamped);
       setLastEventId(result.event_id);
       notifyRoutinesPublished();
     } catch (e) {
       const msg =
-        e instanceof ApiError ? e.message : "Could not publish weekly planner.";
+        e instanceof ApiError ? e.message : words("Could not publish weekly planner.", "Could not save. Try again.");
       setError(msg);
       throw e;
     } finally {
@@ -470,6 +481,7 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       stretchRoutines,
       cardioRoutines,
       workouts,
+      workoutVersions,
       programMaster,
       exercises,
       catalogs,
@@ -495,6 +507,7 @@ export function TrainingProvider({ children }: { children: ReactNode }) {
       stretchRoutines,
       cardioRoutines,
       workouts,
+      workoutVersions,
       programMaster,
       exercises,
       catalogs,

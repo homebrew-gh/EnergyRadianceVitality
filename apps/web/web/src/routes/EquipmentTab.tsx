@@ -1,3 +1,4 @@
+import { words } from "../lib/backend";
 import { useState } from "react";
 import { SectionHeader } from "../components/FieldLabel";
 import {
@@ -55,7 +56,7 @@ export function EquipmentTab() {
     setSuccess(null);
     try {
       await publish();
-      setSuccess("Equipment profile pushed to your relay.");
+      setSuccess(words("Equipment profile pushed to your relay.", "Equipment saved."));
     } catch {
       /* error surfaced via provider */
     }
@@ -77,7 +78,7 @@ export function EquipmentTab() {
     <div className="space-y-6">
       <PageHeader
         title="Equipment"
-        description="Tell ERV what you have at home or in your gym. Edit your inventory here, then push one update so your phone stays in sync."
+        description={words("Tell ERV what you have at home or in your gym. Edit your inventory here, then push one update so your phone stays in sync.", "Tell ERV what you have at home or in your gym. Edit your inventory here and save it once.")}
         actions={
           <>
             <span className="text-xs text-muted">Weight display</span>
@@ -106,8 +107,7 @@ export function EquipmentTab() {
         >
           <p className="text-sm font-medium text-heading">Unsaved changes</p>
           <p className="text-sm text-muted">
-            Your edits are only on this page until you push them to your relay. Leave without
-            pushing and your progress will be lost.
+            {words("Your edits are only on this page until you push them to your relay. Leave without pushing and your progress will be lost.", "Your edits are only on this page until you save them.")}
           </p>
           <div className="flex flex-wrap gap-2">
             <button
@@ -116,7 +116,7 @@ export function EquipmentTab() {
               onClick={() => void onPublish()}
               disabled={publishing}
             >
-              {publishing ? "Pushing…" : "Push update to relay"}
+              {publishing ? words("Pushing…", "Saving…") : words("Push update to relay", "Save changes")}
             </button>
             <button
               type="button"
@@ -140,7 +140,7 @@ export function EquipmentTab() {
               onClick={() => void onPublish()}
               disabled={publishing}
             >
-              {publishing ? "Retrying…" : "Retry push"}
+              {publishing ? "Retrying…" : words("Retry push", "Try again")}
             </button>
           ) : null}
         </div>
@@ -229,7 +229,7 @@ export function EquipmentTab() {
           <h3 className="text-lg font-semibold text-heading">Your inventory</h3>
           {!dirty ? (
             <button type="button" className="btn-ghost text-sm" onClick={() => void reload(true)}>
-              Reload from relay
+              {words("Reload from relay", "Reload")}
             </button>
           ) : null}
         </div>
@@ -301,10 +301,9 @@ export function EquipmentTab() {
       </section>
 
       <section className="card p-4 space-y-3">
-        <SectionHeader>Sync to relay</SectionHeader>
+        <SectionHeader>{words("Sync to relay", "Save your equipment")}</SectionHeader>
         <p className="text-sm text-muted">
-          Push your gym membership, exercise packs, and inventory as one encrypted update. Your
-          phone merges it on its next sync.
+          {words("Push your gym membership, exercise packs, and inventory as one encrypted update. Your phone merges it on its next sync.", "Saves your gym membership, exercise packs and inventory. Your phone gets them on its next sync.")}
         </p>
         <div className="flex flex-wrap gap-2">
           <button
@@ -313,7 +312,7 @@ export function EquipmentTab() {
             onClick={() => void onPublish()}
             disabled={publishing || !dirty}
           >
-            {publishing ? "Pushing…" : dirty ? "Push update to relay" : "No changes to push"}
+            {publishing ? words("Pushing…", "Saving…") : dirty ? words("Push update to relay", "Save changes") : words("No changes to push", "No changes to save")}
           </button>
         </div>
       </section>

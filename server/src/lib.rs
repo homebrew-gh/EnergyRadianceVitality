@@ -11,6 +11,8 @@ use std::sync::Arc;
 
 use homebrew_server::App;
 
+mod agents;
+mod ai;
 pub mod cards;
 pub mod catalogs;
 pub mod check;
@@ -29,6 +31,8 @@ pub fn app() -> App {
         routes::register(t);
         files::register(t);
         import::register(t);
+        ai::register(t);
+        agents::register(t);
     }));
     a.mcp_tools = mcp::tools();
     a.file_refs = vec![("record_files", "sha256"), ("import_items", "kept_sha256")];

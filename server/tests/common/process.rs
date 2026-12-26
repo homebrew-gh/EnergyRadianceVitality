@@ -106,6 +106,7 @@ pub async fn serve_logging(data: &str, log: &str, out: std::fs::File) -> (Proc, 
         let child = Command::new(BIN)
             .args(["serve", "--data", data, "--listen", &format!("127.0.0.1:{port}"), "--public-url", &format!("http://127.0.0.1:{port}")])
             .env("RUST_LOG", log)
+            .env("ERV_OUTBOUND_ALLOW", "127.0.0.1")
             .stdout(out.try_clone().unwrap())
             .stderr(out.try_clone().unwrap())
             .spawn()

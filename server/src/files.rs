@@ -57,12 +57,15 @@ pub fn may_see_detail(caller: &Caller, rec: &Record) -> bool {
     rec.owner_user_id == caller.user_id || rec.fields.get("share_detail").and_then(Value::as_bool) == Some(true)
 }
 
-/// Whether `caller`, who can see `rec`, may open its files of this role.
-fn may_open(caller: &Caller, rec: &Record, role: &str) -> bool {
-    match role {
+/// Whether `caller`, who can see `rec`, may open its files of this role. An agent opens no route or
+/// photo, and heart rate only when its person said so.
+fn may_open(tx: &Transaction<'_>, caller: &Caller, rec: &Record, role: &str) -> rusqlite::Result<bool> {
+    Ok(match role {
         "photo" => rec.owner_user_id == caller.user_id && is_phone(caller),
-        _ => may_see_detail(caller, rec) && !is_mcp(caller),
-    }
+        _ if !may_see_detail(caller, rec) => false,
+        "heart_rate" if is_mcp(caller) => crate::agents::sees_heart_rate(tx, caller)?,
+        _ => !is_mcp(caller),
+    })
 }
 
 // ---- Reading a recording ----
@@ -397,7 +400,10 @@ async fn open(s: &State, caller: Caller, slug: String, id: String, name: &'stati
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        row.filter(|(role, ..)| may_open(&caller, &rec, role)).ok_or(ApiError::NotFound)
+        match row {
+            Some(r) if may_open(tx, &caller, &rec, &r.0)? => Ok(r),
+            _ => Err(ApiError::NotFound),
+        }
     })
     .await
 }

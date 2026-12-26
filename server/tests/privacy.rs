@@ -129,6 +129,7 @@ const EXCLUDED: &[(&str, &str)] = &[
     ("/api/v1/households/{slug}/import/files/{id}", "the caller's own uploads: import_safety, others_imports_look_missing"),
     ("/api/v1/households/{slug}/import/runs/{id}", "the caller's own imports: import_safety, others_imports_look_missing"),
     ("/api/v1/auth/tokens/{id}", "the caller's own tokens"),
+    ("/api/v1/agents/{id}", "the caller's own agents: agents, an_agent_cannot_give_itself_heart_rate"),
     ("/api/v1/me/devices/{id}", "the caller's own trusted devices"),
     ("/api/v1/me/nostr-keys/{pubkey}", "the caller's own keys"),
     ("/api/v1/me/notifications/channels/{id}", "the caller's own channels"),

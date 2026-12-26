@@ -1,3 +1,4 @@
+import { words } from "../lib/backend";
 import { NavLink, Outlet } from "react-router-dom";
 import { PageHeader } from "../components/PageHeader";
 
@@ -10,7 +11,7 @@ export function RoutinesLayout() {
     <div className="space-y-4">
       <PageHeader
         title="Routines"
-        description="Build weight, stretch and cardio routines. Publish them and they reach your phone on its next sync."
+        description={words("Build weight, stretch and cardio routines. Publish them and they reach your phone on its next sync.", "Build weight, stretch and cardio routines. Saved ones reach your phone on its next sync.")}
       />
       <nav className="flex flex-wrap gap-2">
         <NavLink to="/app/routines/weight" className={subNavClass}>

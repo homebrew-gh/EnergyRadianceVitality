@@ -1,4 +1,7 @@
 import { ApiError } from "./api";
+import { SERVER } from "./backend";
+
+const AI = SERVER ? "/api/v1/ai" : "/api/ai";
 
 export type AiTask =
   | "analysis"
@@ -32,15 +35,15 @@ export type AiRelayStatus = {
 };
 
 export async function completeAi(body: AiCompletionRequest): Promise<AiCompletion> {
-  return requestJson<AiCompletion>("/api/ai/complete", body);
+  return requestJson<AiCompletion>(`${AI}/complete`, body);
 }
 
 export async function cancelAi(): Promise<{ cancelled: boolean }> {
-  return requestJson("/api/ai/cancel", {});
+  return requestJson(`${AI}/cancel`, {});
 }
 
 export async function aiRelayStatus(): Promise<AiRelayStatus> {
-  const res = await fetch("/api/ai/status", {
+  const res = await fetch(`${AI}/status`, {
     credentials: "same-origin",
     headers: { Accept: "application/json" },
   });
@@ -51,7 +54,7 @@ export async function streamAi(
   body: AiCompletionRequest,
   onEvent: (event: { event: string; data: string }) => void,
 ): Promise<void> {
-  const res = await fetch("/api/ai/stream", {
+  const res = await fetch(`${AI}/stream`, {
     method: "POST",
     credentials: "same-origin",
     headers: {

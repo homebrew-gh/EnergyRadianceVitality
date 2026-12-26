@@ -1,3 +1,4 @@
+import { words } from "../lib/backend";
 import type { ReactNode } from "react";
 
 type SavedRoutinesPanelProps<T> = {
@@ -23,8 +24,8 @@ type SavedRoutinesPanelProps<T> = {
 };
 
 export function SavedRoutinesPanel<T>({
-  title = "On relay now",
-  description = "Reuse, progress, or edit a session already published to the relay.",
+  title = words("On relay now", "Saved routines"),
+  description = words("Reuse, progress, or edit a session already published to the relay.", "Reuse, progress, or edit a session you saved."),
   loading,
   routines,
   editingId,
@@ -63,7 +64,7 @@ export function SavedRoutinesPanel<T>({
         <p className="text-muted text-sm">Loading…</p>
       ) : routines.length === 0 ? (
         <p className="rounded-card border border-dashed border-[var(--erv-outline-variant)] p-4 text-sm text-muted">
-          No routines yet. Compose a session below and publish it to start your library.
+          {words("No routines yet. Compose a session below and publish it to start your library.", "No routines yet. Compose a session below and save it to start your library.")}
         </p>
       ) : (
         <ul className="space-y-2">

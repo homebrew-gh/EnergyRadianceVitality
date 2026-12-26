@@ -9,6 +9,7 @@ const WORD: &str = "PLANTEDWORD";
 const NUMBER: f64 = 7654321.25;
 /// Pieces of a place that appears nowhere else.
 const LAT: &str = "-47.1234";
+const KEY: &str = "made-up-coach-key-1234";
 
 /// Put the marks in every place of `v` that will take one.
 fn plant(v: &mut Value, key: &str) {
@@ -86,8 +87,29 @@ async fn planted_values_never_leak() {
     }
     h.req("POST", &format!("{API}/sync/match"), Some(&sess), Some(&json!({"type": "body_day", "app_ids": [WORD]}))).await.unwrap();
     h.req("POST", &format!("{API}/sync/held"), Some(&sess), Some(&json!({"files": [{"record_id": WORD, "content_sha256": WORD}]}))).await.unwrap();
+    // The coach: asked, answered, refused, and failed by a service that repeats what it was sent.
+    let ear = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", ear.local_addr().unwrap());
+    let answers = axum::Router::new().fallback(|body: String| async move {
+        let code = if body.contains("fail-") { 500 } else { 200 };
+        let event = json!({"choices": [{"delta": {"content": WORD}, "finish_reason": "stop"}], "echo": body});
+        (axum::http::StatusCode::from_u16(code).unwrap(), format!("data: {event}\n\ndata: [DONE]\n\n"))
+    });
+    tokio::spawn(async move { axum::serve(ear, answers).await.unwrap() });
+    let set = json!({"enabled": true, "provider": "MAPLE", "base_url": at, "key_mode": "ERV_SEALED", "api_key": KEY, "analysis_model_id": "m-1"});
+    assert_eq!(h.req("PUT", "/api/v1/ai/settings", Some(&sess), Some(&set)).await.unwrap().0, 200);
+    h.req("POST", "/api/v1/ai/test", Some(&sess), Some(&set)).await.unwrap();
+    for (model, extra) in [("m-1", "profile"), ("fail-1", "profile"), ("m-1", WORD)] {
+        let ask = json!({"task": "analysis", "model_id": model, "context": {"ervTrainingContextVersion": 1, extra: {"goal": WORD, "best": NUMBER}}, "user_prompt": WORD});
+        for p in ["stream", "complete"] {
+            let (code, v) = h.req("POST", &format!("/api/v1/ai/{p}"), Some(&sess), Some(&ask)).await.unwrap();
+            assert_eq!(code == 200, p == "stream" && extra != WORD, "{p}: {v}");
+            said.extend(v["error"].as_str().map(str::to_string));
+        }
+    }
     stop(child);
     let wrote = std::fs::read_to_string(&log).unwrap();
+    assert!(wrote.contains("ai answer"), "[B19] the coach's log line");
     let mut out = vec![("the log", wrote.clone()), ("an error answer", said.join("\n"))];
     // Its other commands, one of them with a photo gone.
     let c = rusqlite::Connection::open(tmp.path().join("erv.db")).unwrap();
@@ -106,7 +128,7 @@ async fn planted_values_never_leak() {
             out.push(("a job or channel", rows.join("\n")));
         }
     }
-    let marks = [WORD, "7654321", LAT, &ph, "\"bpm\"", "moon-press", "client:day-"];
+    let marks = [WORD, KEY, "7654321", LAT, &ph, "\"bpm\"", "moon-press", "client:day-"];
     for (what, text) in &out {
         for m in marks {
             assert!(!text.contains(m), "[H8] {what} holds {m}: {}", text.lines().find(|l| l.contains(m)).unwrap_or(""));

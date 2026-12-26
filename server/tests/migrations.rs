@@ -38,6 +38,7 @@ async fn inv_migrations_rerunnable() {
             let makes = match *crash_at {
                 "erv_0001" => "'exercises', 'cardio_sessions', 'coach_reviews', 'record_files', 'weight_workout_exercises', 'deleted_app_ids'",
                 "erv_0002" => "'import_runs', 'import_items'",
+                "erv_0003" => "'agent_access', 'coach_choices'",
                 other => panic!("[B16] say which tables {other} makes"),
             };
             let has: i64 = c.query_row(&format!("SELECT count(*) FROM sqlite_master WHERE name IN ({makes})"), [], |r| r.get(0)).unwrap();

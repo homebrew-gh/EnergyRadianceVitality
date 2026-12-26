@@ -1,3 +1,4 @@
+import { words } from "../lib/backend";
 import { SectionHeader } from "../components/FieldLabel";
 import { exerciseLabel } from "../lib/weightTraining";
 import { formatWeightKg } from "../lib/trainingHistory";
@@ -20,10 +21,10 @@ function stalenessHint(dataLoadedAtMs: number | null, computedAtEpochSeconds: nu
   const loadedSec = Math.floor(dataLoadedAtMs / 1000);
   const ageHours = (Date.now() / 1000 - loadedSec) / 3600;
   if (ageHours >= 24) {
-    return "Relay data is over 24 hours old — reload to refresh your baseline.";
+    return words("Relay data is over 24 hours old — reload to refresh your baseline.", "This was loaded over 24 hours ago. Reload to refresh your baseline.");
   }
   if (loadedSec < computedAtEpochSeconds - 60) {
-    return "Baseline was recomputed after your last relay fetch.";
+    return words("Baseline was recomputed after your last relay fetch.", "Baseline was recomputed after your last reload.");
   }
   return null;
 }

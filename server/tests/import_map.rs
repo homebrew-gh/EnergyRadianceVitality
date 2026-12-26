@@ -6,43 +6,28 @@ use common::*;
 use erv::import::map::{rebuild, row};
 use serde_json::Map;
 
-/// A full entry of every type as the phone writes it, with a key no app version knows.
+/// A full entry of every type as the phone writes it, and the body it becomes. The web app's test
+/// reads the same file (`entries.test.ts`).
+fn cases() -> Vec<Value> {
+    let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../shared/test-cases/entries.json");
+    serde_json::from_str::<Value>(&std::fs::read_to_string(p).unwrap()).unwrap()["cases"].as_array().unwrap().clone()
+}
+
 fn entries() -> Vec<(&'static str, Value)> {
-    let run = json!({"builtin": "RUN", "customTypeId": null, "customName": null, "displayLabel": "Run"});
-    vec![
-        ("exercise", json!({"id": "x-1", "name": "Moon Press", "muscleGroup": "chest", "pushOrPull": "push", "equipment": "barbell", "exercisePackId": "p", "hiitCapable": true, "timePerSetCapable": true, "repPerSetCapable": false})),
-        ("stretch", json!({"id": "x-1", "name": "Comet Reach", "category": "hips", "requiresBothSides": true, "targetBodyParts": ["hips"], "procedure": "Reach.", "muscleGroups": ["glutes"], "defaultHoldSeconds": 40})),
-        ("cardio_activity", json!({"id": "x-1", "name": "Dune Hopping", "optionalMet": 6.1})),
-        ("workout", json!({"id": "x-1", "name": "Orbit", "description": "d", "sourceLabel": "s", "tags": ["a"], "segments": [{"id": "s"}], "createdAtEpochSeconds": 5})),
-        ("program", json!({"id": "x-1", "name": "Lunar", "description": "d", "sourceLabel": "s", "weeklySchedule": [{"dayOfWeek": 1, "blocks": []}]})),
-        ("program_mark", json!({"id": "x-1", "date": "2024-05-01", "programId": "p", "blockId": "b", "item": "0", "done": true})),
-        ("weight_routine", json!({"id": "x-1", "name": "Push", "exerciseIds": ["a"], "notes": "n"})),
-        ("cardio_routine", json!({"id": "x-1", "name": "Easy", "steps": [{"id": "1"}], "activity": run, "modality": "INDOOR_TREADMILL", "treadmill": {"speed": 6.2, "speedUnit": "MPH"}, "targetDurationMinutes": 30, "repeatDays": ["MONDAY"], "notes": "n"})),
-        ("cardio_quick_launch", json!({"id": "x-1", "name": "Quick", "activity": run, "modality": "OUTDOOR", "treadmill": {"speed": 1.0}, "timerMode": "COUNT_DOWN", "countDownMinutes": 20, "outdoorPaceSpeed": 5.5, "outdoorPaceSpeedUnit": "KMH", "defaultRuckLoadKg": 9.07})),
-        ("stretch_routine", json!({"id": "x-1", "name": "Evening", "stretchIds": ["a"], "holdSecondsPerStretch": 20, "holdSecondsByStretchId": {"a": 60}, "gapSeconds": 5, "settleAndRest": true})),
-        ("weight_workout", json!({"id": "x-1", "date": "2024-05-01", "source": "LIVE", "startedAtEpochSeconds": T0, "finishedAtEpochSeconds": T0 + 9, "durationSeconds": 9, "routineId": "r", "routineName": "Push", "entries": [{"exerciseId": "a", "sets": [{"reps": 5, "weightKg": 61.23496995}]}], "estimatedKcal": 101.5, "heartRate": {"avgBpm": 120}, "heartRateExerciseSegments": [{"exerciseId": "a"}]})),
-        ("cardio_session", json!({"id": "x-1", "date": "2024-05-01", "activity": run, "modality": "OUTDOOR", "treadmill": {"speed": 1.0}, "durationMinutes": 60, "distanceMeters": 9876.54321, "estimatedKcal": 700.25, "routineId": "r", "routineName": "Easy", "source": "IMPORTED", "startEpochSeconds": T0, "endEpochSeconds": T0 + 3600, "loggedAtEpochSeconds": T0 + 3601, "heartRate": {"avgBpm": 140}, "segments": [{"id": "s"}], "splits": [{"orderIndex": 0}], "routeImageUrl": "https://example.test/r", "ruckLoadKg": 9.07, "elevationGainMeters": 12.5, "elevationLossMeters": 11.25, "erg": {"source": "concept2_pm"}})),
-        ("stretch_session", json!({"id": "x-1", "date": "2024-05-01", "routineId": "r", "routineName": "Evening", "stretchIds": ["a"], "totalMinutes": 12, "loggedAtEpochSeconds": T0})),
-        ("workout_run", json!({"id": "x-1", "date": "2024-05-01", "workoutId": "w", "workoutName": "Orbit", "displayRef": "W-1", "startedAtEpochSeconds": T0, "finishedAtEpochSeconds": T0 + 9, "heartRate": {"avgBpm": 120}})),
-        ("unified_session", json!({"id": "x-1", "date": "2024-05-01", "displayRef": "U-1", "routineId": "r", "routineName": "Mix", "startedAtEpochSeconds": T0, "finishedAtEpochSeconds": T0 + 9, "blocks": [{"blockId": "b"}], "heartRate": {"avgBpm": 99}})),
-        ("unified_routine", json!({"id": "x-1", "name": "Mix", "notes": "n", "blocks": []})),
-        ("heat_cold_session", json!({"id": "x-1", "date": "2024-05-01", "mode": "SAUNA", "durationSeconds": 900, "tempValue": 175.5, "tempUnit": "FAHRENHEIT", "loggedAtEpochSeconds": T0, "contrastId": "c"})),
-        ("light_device", json!({"id": "x-1", "name": "Panel", "brand": "Acme", "deviceType": "BLUE_UV", "wavelengths": "660", "powerOutput": "100 W", "recommendedDurationMinutes": 10, "notes": "n"})),
-        ("light_routine", json!({"id": "x-1", "name": "Morning", "timeOfDay": "NIGHT", "durationMinutes": 10, "deviceId": "d", "repeatDays": ["FRIDAY"], "notes": "n"})),
-        ("light_session", json!({"id": "x-1", "date": "2024-05-01", "minutes": 10, "deviceId": "d", "deviceName": "Panel", "routineId": "r", "routineName": "Morning", "loggedAtEpochSeconds": T0})),
-        ("supplement", json!({"id": "x-1", "name": "Stardust", "brand": "Acme", "dosagePlan": {"amount": 5.5}, "notes": "n", "productId": "1", "info": {"source": "dsld"}})),
-        ("supplement_routine", json!({"id": "x-1", "name": "Breakfast", "timeOfDay": "NIGHT", "steps": [{"supplementId": "s"}], "notes": "n"})),
-        ("supplement_log", json!({"id": "x-1", "date": "2024-05-01", "kind": "routine", "routineId": "r", "routineName": "Breakfast", "takenAtEpochSeconds": T0, "stepIntakes": [{"supplementId": "s"}]})),
-        ("fast", json!({"id": "x-1", "targetDays": 1, "startedAtEpochSeconds": T0, "targetEndEpochSeconds": T0 + 9, "status": "COMPLETED", "endedAtEpochSeconds": T0 + 9, "mood": "GOOD", "weight": "180", "notes": "n", "kind": "INTERMITTENT", "protocolLabel": "16:8", "fastingHours": 16, "eatingHours": 8, "targetHours": 2})),
-        ("body_day", json!({"id": "x-1", "date": "2024-05-01", "weightKg": 80.739448, "measurementsCm": {"WAIST": 81.28}, "note": "n"})),
-        ("reminder", json!({"id": "x-1", "routineId": "r", "routineName": "Push", "enabled": true, "hour": 7, "minute": 30, "frequency": "WEEKLY", "repeatDays": ["MONDAY"]})),
-        ("goal", json!({"id": "x-1", "title": "Lift", "metricType": "strength_workouts", "target": 3, "cardioFilter": "cycling", "selected": false})),
-        ("equipment", json!({"id": "x-1", "name": "Bar", "modalities": ["CARDIO"], "catalogKind": "BARBELL", "barbell": {"barType": "OLYMPIC_MENS"}})),
-        ("training_profile", json!({"id": "x-1", "profileVersion": 2, "primaryGoal": "strength"})),
-        ("standard", json!({"id": "x-1", "name": "Moon", "description": "d", "source": {"label": "l", "url": "u"}, "events": [{"id": "e"}]})),
-        ("standard_result", json!({"id": "x-1", "date": "2024-05-01", "standardId": "s", "eventId": "e", "value": 100.25, "note": "n"})),
-        ("coach_review", json!({"id": "x-1", "kind": "weekly", "weekStart": "2024-04-29", "generatedAtEpochSeconds": T0, "periodLabel": "Week", "periodStart": "2024-04-29", "periodEnd": "2024-05-05", "weightUnit": "lb", "model": "m", "promptVersion": "1", "review": {"headline": "h"}, "liftTargets": [{"name": "n"}]})),
-    ]
+    let name = |c: &Value| TYPES.iter().find(|t| c["type"] == t.0).expect("a known type").0;
+    cases().iter().filter(|c| c["sample"] != true).map(|c| (name(c), c["entry"].clone())).collect()
+}
+
+/// The TypeScript table is held to these bodies too (H10).
+#[test]
+fn bodies_match_the_shared_file() {
+    let app = erv::app();
+    let all = cases();
+    for c in &all {
+        let rt = app.record(c["type"].as_str().unwrap()).unwrap();
+        assert_eq!(Value::Object(row(rt, c["entry"].as_object().unwrap())), c["body"], "{}", c["type"]);
+    }
+    assert!(all.len() >= 34, "[B19] only {}", all.len());
 }
 
 /// The record's own fields, and everything it keeps beside them, as the server splits a body.

@@ -184,7 +184,12 @@ heart rate sample, and the phone has nothing left to send.
   plants marked values in every field of every type and searches everything the server wrote outside its data folder.
 - Import uploads are removed after the run, after a refusal and after a crash.
 - What goes to Maple is exactly what the preview showed, and never holds coordinates, photos or body log notes.
-- Tests: `planted_values_never_leak`, `import_says_nothing_of_the_content`, `import_staging_is_cleaned`, `coach_context_is_what_was_shown`.
+- Tests: `planted_values_never_leak`, `import_says_nothing_of_the_content`, `import_staging_is_cleaned`, `coach_context_is_what_was_shown`,
+  `what_may_not_be_sent_is_not`.
+- A person's own agent sees heart rate only while they allow it for that key, and never a route or a photo. Someone who chose another coach
+  sends Maple nothing.
+- Tests: `agent_heart_rate_is_off_until_its_person_says_so`, `heart_rate_off_covers_every_session_type`, `an_agent_cannot_give_itself_heart_rate`,
+  `another_coach_means_nothing_is_sent`.
 
 ### H9. Long histories stay fast
 - Lists, the feed and the nightly copy never open a detail file.
@@ -216,7 +221,7 @@ routes and types.
 | B3 Import ids never cross owners | Two members with equal app ids (both have `me`, both have the same body day) each get their own and learn nothing | `inv_external_id_no_cross_owner`, `two_members_import_the_same_ids` | M1, M2 |
 | B4 Unknown fields survive | On create, edit, import, draft, export, and through the phone's database and back | `inv_unknown_fields_survive`, `every_type_comes_back_as_it_was` | M1, M2, M5 |
 | B5 Validate before writing | Every create, edit, file attach, share, approval and import writes all or nothing, with a failure injected after every statement | `inv_failed_write_leaves_nothing`, `inv_failed_import_leaves_nothing` | M1, M2 |
-| B6 Tokens can't become people | No token reaches account, token, admin, share, `/sync`, `/ai` or import routes; agents only draft | `inv_tokens_cant_become_people`, `no_token_can_import` | M1 |
+| B6 Tokens can't become people | No token reaches account, token, agent setting, coach choice, admin, share, `/sync`, `/ai` or import routes; agents only draft | `inv_tokens_cant_become_people`, `no_token_can_import`, `an_agent_cannot_give_itself_heart_rate` | M1 |
 | B7 Every route is classified | The sweep fails on an unclassified route; `openapi.json` matches | `inv_every_route_classified`, `openapi_matches_routes` | M1 |
 | B8, B9, B10, B15 | Crate tests | crate | — |
 | B11 Cookie writes need Origin and JSON | Every ERV write route, and the binary uploads (Origin still required) | `inv_cookie_writes_need_origin` | M1, M2 |

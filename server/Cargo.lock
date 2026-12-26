@@ -486,6 +486,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "flate2",
+ "futures-util",
  "homebrew-server",
  "md-5",
  "nostr",
@@ -496,6 +497,7 @@ dependencies = [
  "tempfile",
  "time",
  "tokio",
+ "tower 0.5.3",
  "tracing",
  "uuid",
 ]
@@ -748,7 +750,7 @@ dependencies = [
 [[package]]
 name = "homebrew-server"
 version = "0.1.0"
-source = "git+https://github.com/homebrew-gh/homebrew-server.git?rev=390c1283e63c44681c3c073f6817050a7c6e7491#390c1283e63c44681c3c073f6817050a7c6e7491"
+source = "git+https://github.com/homebrew-gh/homebrew-server.git?rev=932cee071fcfee5ffb6d57331d89ebc0d3efecbe#932cee071fcfee5ffb6d57331d89ebc0d3efecbe"
 dependencies = [
  "aes-gcm",
  "anyhow",

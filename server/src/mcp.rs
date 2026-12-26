@@ -1,5 +1,5 @@
 //! ERV's MCP tools (SCHEMA §5), each a thin call to its route with the agent's own token. None
-//! returns GPS points, heart rate samples, a route preview or a photo.
+//! returns GPS points, a route preview or a photo, and heart rate only when the person allowed it.
 
 use std::sync::Arc;
 
@@ -43,6 +43,9 @@ pub const LIST_FILTERS: &[(&str, &str, &[&str])] = &[
     ("standard_result", "standard-results", &["from", "to", "standard_id"]),
     ("coach_review", "coach-reviews", &["kind"]),
 ];
+
+/// The types that can hold a heart rate recording.
+const HEART: &[&str] = &["cardio_session", "weight_workout", "workout_run", "unified_session"];
 
 fn s(d: &str) -> Value {
     json!({"type": "string", "description": d})
@@ -109,6 +112,32 @@ pub fn tools() -> Vec<McpTool> {
                 }
                 paging(a, &mut q)?;
                 Ok((Method::GET, path(a, "weight-workouts", &q)?, None))
+            }),
+        },
+        McpTool {
+            name: "coach_guide",
+            description: "Read this before writing a coach review: what to look at, the exact shape a review has, and how to save it.",
+            input_schema: json!({"type": "object", "properties": {}}),
+            route: Arc::new(|_| Ok((Method::GET, "/api/v1/coach-guide".into(), None))),
+        },
+        McpTool {
+            name: "heart_rate",
+            description: "One session's heart rate recording, as {bpm, epochSeconds} readings spread evenly over it. Only when the person allowed this agent to see heart rate.",
+            input_schema: json!({"type": "object", "properties": {
+                "household": s("household slug"),
+                "type": {"type": "string", "enum": HEART},
+                "id": s("the session's id"),
+                "points": {"type": "integer", "description": "at most this many readings, 2 to 5000; 1000 if left out"},
+            }, "required": ["household", "type", "id"]}),
+            route: Arc::new(|a| {
+                let t = arg(a, "type")?;
+                let (_, plural, _) = LIST_FILTERS.iter().find(|(n, _, _)| *n == t && HEART.contains(n)).ok_or("unknown type")?;
+                let mut q = vec!["role=heart_rate".to_string()];
+                match a.get("points") {
+                    None | Some(Value::Null) => {}
+                    Some(v) => q.push(format!("points={}", v.as_i64().ok_or("points must be a whole number")?)),
+                }
+                Ok((Method::GET, path(a, &format!("{plural}/{}/series", enc(arg(a, "id")?)), &q)?, None))
             }),
         },
     ]

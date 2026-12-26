@@ -161,7 +161,7 @@ async fn mcp_tools_read_and_show_no_detail() {
     let tok = ts.mint(&w.owner, "mcp", &["read", "draft"], &["*"], &["private", "household"]).1;
     let list = ts.post("/mcp", Cred::Bearer(&tok), &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).await;
     let names: Vec<&str> = list.json["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["search", "get", "get_card", "list_links", "recent_changes", "create_draft", "list_records", "exercise_history"]);
+    assert_eq!(names, ["search", "get", "get_card", "list_links", "recent_changes", "create_draft", "list_records", "exercise_history", "coach_guide", "heart_rate"]);
     let made = make_all(ts, &w.owner, "home", false, 1).await;
     for (t, i) in &made {
         let (err, text) = mcp(ts, &tok, "list_records", json!({"household": "home", "type": t, "filters": {"owner": "me"}, "limit": 5})).await;

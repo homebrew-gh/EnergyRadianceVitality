@@ -1,3 +1,7 @@
+import { ApiError } from "./apiError";
+
+export { ApiError };
+
 export type DetectedRelayOption = {
   label: string;
   internal: string;
@@ -103,7 +107,13 @@ export type AiSettings = {
   always_show_context_preview: boolean;
   timeout_seconds: number;
   detected_endpoints: DetectedAiEndpoint[];
+  /** On ERV's own server only an admin sets the coach up. */
+  can_edit?: boolean;
+  /** Who this person chose, on ERV's own server. */
+  coach?: CoachChoice;
 };
+
+export type CoachChoice = "MAPLE" | "AGENT" | "OFF";
 
 export type AiSettingsUpdate = {
   enabled: boolean;
@@ -154,14 +164,6 @@ export type WipeBody = {
   passphrase?: string;
   confirmation: string;
 };
-
-export class ApiError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
 
 let unauthorizedHandler: (() => void) | null = null;
 
@@ -254,10 +256,11 @@ export const api = {
     request<AiTestResult>("/api/ai/test", { method: "POST", json: body }),
   aiModels: () => request<AiModelsResult>("/api/ai/models"),
   listAppData: () => request<AppDataListResponse>("/api/nostr/app-data"),
-  publishAppData: (body: { d_tag: string; plaintext: string }) =>
+  /** `seen` is the reading the page started from. Only ERV's own server uses it. */
+  publishAppData: ({ d_tag, plaintext }: { d_tag: string; plaintext: string; seen?: string }) =>
     request<{ event_id: string }>("/api/nostr/app-data", {
       method: "POST",
-      json: body,
+      json: { d_tag, plaintext },
     }),
   relayConnection: () =>
     request<{ connected: boolean; message?: string | null }>(

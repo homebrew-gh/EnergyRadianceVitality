@@ -25,6 +25,7 @@ import {
 } from "../lib/standardsFormat";
 import { useTrainingProfile } from "../lib/trainingProfileData";
 import { api, ApiError, type AppDataRecord } from "../lib/api";
+import { words } from "../lib/backend";
 import {
   addStandardResult,
   parseStandardResults,
@@ -420,12 +421,13 @@ export function StandardsSection({
       : relayResults;
   const [savingResult, setSavingResult] = useState(false);
 
+  const seenOf = (d_tag: string) => relayRecords.find((r) => r.d_tag === d_tag)?.event_id;
   const publishResults = async (next: StandardResultsPayload): Promise<boolean> => {
     setSavingResult(true);
     setSaveError(null);
     try {
       const now = next.lastModifiedEpochSeconds;
-      await api.publishAppData({ d_tag: STANDARD_RESULTS_D_TAG, plaintext: serializeStandardResults(next, now) });
+      await api.publishAppData({ d_tag: STANDARD_RESULTS_D_TAG, plaintext: serializeStandardResults(next, now), seen: seenOf(STANDARD_RESULTS_D_TAG) });
       setLocalResults(next);
       return true;
     } catch (e) {
@@ -494,7 +496,7 @@ export function StandardsSection({
         mainStandardId: nextMain && nextFollowed.includes(nextMain) ? nextMain : (nextFollowed[0] ?? null),
       });
     } catch {
-      setSaveError("Could not save. Check the relay connection and try again.");
+      setSaveError(words("Could not save. Check the relay connection and try again.", "Could not save. Try again."));
     }
   };
 
@@ -508,7 +510,7 @@ export function StandardsSection({
     setSaveError(null);
     try {
       const now = next.lastModifiedEpochSeconds;
-      await api.publishAppData({ d_tag: CUSTOM_STANDARDS_D_TAG, plaintext: serializeCustomStandards(next, now) });
+      await api.publishAppData({ d_tag: CUSTOM_STANDARDS_D_TAG, plaintext: serializeCustomStandards(next, now), seen: seenOf(CUSTOM_STANDARDS_D_TAG) });
       setLocalCustom(next);
       return true;
     } catch (e) {

@@ -18,9 +18,9 @@ path = "src/main.rs"
 drills = ["homebrew-server/drills"]
 
 [dependencies]
-homebrew-server = { git = "https://github.com/homebrew-gh/homebrew-server.git", rev = "390c1283e63c44681c3c073f6817050a7c6e7491" }
+homebrew-server = { git = "https://github.com/homebrew-gh/homebrew-server.git", rev = "932cee071fcfee5ffb6d57331d89ebc0d3efecbe" }
 axum = { version = "0.7", features = ["json", "macros"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
 # `raw_value`: a recording is thinned without rewriting its points (SCHEMA §2.4).
@@ -29,6 +29,7 @@ time = "0.3"
 sha2 = "0.10"
 md-5 = "0.10"
 uuid = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 flate2 = "1"
 tracing = "0.1"
 # Checks the signatures in a relay export (SCHEMA §8.1); nothing is ever sent.
@@ -36,7 +37,8 @@ nostr = { version = "0.44", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tempfile = "3"
-homebrew-server = { git = "https://github.com/homebrew-gh/homebrew-server.git", rev = "390c1283e63c44681c3c073f6817050a7c6e7491", features = ["testkit"] }
+tower = { version = "0.5", features = ["util"] }
+homebrew-server = { git = "https://github.com/homebrew-gh/homebrew-server.git", rev = "932cee071fcfee5ffb6d57331d89ebc0d3efecbe", features = ["testkit"] }
 
 # Tests hash, unpack and parse hours of recordings, so what does that is optimized in them too.
 # ERV's own code only a little: it stays quick to build, and overflow checks stay on.

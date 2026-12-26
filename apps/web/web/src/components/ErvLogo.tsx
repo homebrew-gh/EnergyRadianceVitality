@@ -1,3 +1,4 @@
+import { words } from "../lib/backend";
 import { useId } from "react";
 
 type ErvLogoProps = {
@@ -114,7 +115,7 @@ export function ErvLogo({
         <div>
           {showWordmark ? <p className={wordClass}>ERV</p> : null}
           {showTagline ? (
-            <p className={tagClass}>Relay-synced training library editor</p>
+            <p className={tagClass}>{words("Relay-synced training library editor", "Your training, on your own server")}</p>
           ) : null}
         </div>
       ) : null}

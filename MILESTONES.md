@@ -14,8 +14,8 @@ have nothing to do with the AI coach's own M0–M5 in `docs/architecture/`.
 | M0 | Spec | this repo | **Complete** (closed by Sam, 24 Dec 2026) |
 | M1 | Server core on the shared crate | `server/`, plus crate changes | **Complete** (closed by Sam, 24 Dec 2026) |
 | M2 | Importer, on synthetic exports | `server/` | **Complete** (closed by Sam, 26 Dec 2026) |
-| M3 | Sam's real import | Sam's machine, then the box | Not started |
-| M4 | Web app on the server | `apps/web/web`, `server/` | Not started |
+| M3 | Sam's real import | Sam's machine, then the box | Practice run passed 26 Dec 2026; the real run comes with M7's package |
+| M4 | Web app on the server | `apps/web/web`, `server/` | Built, waiting for Sam |
 | M5 | The phone's new database, with no server | `app/` | Not started |
 | M6 | The phone and the server | `app/` | Not started |
 | M7 | Start9 package and switch-over | `packages/start9` | Not started |
@@ -95,6 +95,7 @@ Sam runs it. The files stay on Sam's machines. What Claude needs from it, Sam re
   follow Sam to another browser. Drafts from the relay export are there.
 - Maps and heart rate graphs show full recordings. Body photos appear nowhere (H7).
 - E5 is in the crate. Maple works through the new server with the key encrypted, a review is saved as a record, and the preview equals what is sent.
+- Each person can choose Maple, an agent of their own, or no coach. Agent keys are made and removed in Settings, and heart rate is a setting on each, off at first.
 - The approval list shows agents' drafts.
 - The shared visual design, light and dark, and title-case labels are kept.
 - Relay code is switched off, and removed when Sam says.

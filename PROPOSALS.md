@@ -5,8 +5,8 @@ with a suggested fix. Choices that touch only ERV are in
 [`SCHEMA.md`](SCHEMA.md), and questions for Sam in its §12. Numbered `E`, so they don't collide with
 CypherLog's `P`, FiatLife's `F` and NoMoXcel's `N`.
 
-Status: **E1 to E7 accepted by Sam (24 Dec 2026).** E1, E2, E4 and E7 are built and merged in homebrew-server. E3, E5
-and E6 come with the milestone that needs them. **E8 and E9 are new and wait for Sam.** Each is made in its own repo first.
+Status: **E1 to E7 accepted by Sam (24 Dec 2026).** E1, E2, E4 and E7 are built and merged in homebrew-server. E5 is
+built there with M4. E3 and E6 come with the milestone that needs them. **E8 and E9 are new and wait for Sam.** Each is made in its own repo first.
 
 | # | Proposal | Changes | Needed by |
 |---|---|---|---|
@@ -87,6 +87,10 @@ crate's rule against other ways out (B §16 rule 14) wouldn't allow.
 
 **Proposal.** `post_json_admin_stream`: the same address check, redirect rule and size cap, with the answer handed on in pieces, a limit on
 silence between pieces, and stopping when the browser goes away.
+
+**As built.** `post_json_admin_stream`, with limits on silence, total time and size. Dropping it hangs up. Two small additions came with it:
+`get_json_admin_open`, for a model list at an address that needs no key, and `set_server_credential`, so an app can store a server's key
+encrypted from its own settings page. Nothing changes for an app that uses none of them.
 
 **Other option.** Wait for the whole answer. Simpler, but a minute or more with nothing on screen.
 

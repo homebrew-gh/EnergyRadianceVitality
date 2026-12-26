@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { SERVER, words } from "../lib/backend";
 import { SessionMediaGallery } from "../components/SessionMediaPreview";
 import { TrainingBaselinePanel } from "../components/TrainingBaselinePanel";
 import { PageHeader } from "../components/PageHeader";
@@ -391,7 +392,7 @@ function ComposedRecentWorkoutCard({
           <SessionMediaGallery
             items={overallMedia}
             emptyMessage={
-              overallHr
+              overallHr && !SERVER
                 ? "Heart rate graph appears here after Android backs it up to Blossom."
                 : undefined
             }
@@ -499,7 +500,7 @@ function RecentStrengthDetails({
         <SessionMediaGallery
           items={mediaItems}
           emptyMessage={
-            session.heartRate
+            session.heartRate && !SERVER
               ? "Heart rate graph appears here after Android backs it up to Blossom."
               : undefined
           }
@@ -558,7 +559,7 @@ function RecentCardioDetails({
         <SessionMediaGallery
           items={mediaItems}
           emptyMessage={
-            session.routeImageUrl
+            SERVER || session.routeImageUrl
               ? undefined
               : "Route and heart rate images appear here after Android backs them up to Blossom."
           }
@@ -566,7 +567,7 @@ function RecentCardioDetails({
       ) : mediaItems.length > 0 ? (
         <SessionMediaGallery items={mediaItems} />
       ) : null}
-      {!compactMedia && session.routeImageUrl && mediaItems.length === 0 ? (
+      {!SERVER && !compactMedia && session.routeImageUrl && mediaItems.length === 0 ? (
         <a
           href={session.routeImageUrl}
           target="_blank"
@@ -917,7 +918,7 @@ export function ProgressTab() {
     PERIOD_OPTIONS.find((opt) => opt.value === periodWeeks)?.label ?? "Selected period";
 
   if (loading) {
-    return <p className="text-sm text-muted">Loading training history from relay…</p>;
+    return <p className="text-sm text-muted">{words("Loading training history from relay…", "Loading your training history…")}</p>;
   }
 
   const emptyPeriod =
@@ -941,7 +942,7 @@ export function ProgressTab() {
               void reload(true);
               void reloadSessionMedia(true);
             }}>
-              Reload From Relay
+              {words("Reload From Relay", "Reload")}
             </button>
           </>
         }
@@ -1045,7 +1046,7 @@ export function ProgressTab() {
           ) : null}
           {hiddenByPeriod > 0 && periodWeeks != null ? (
             <p className="rounded-card bg-[var(--erv-surface)]/70 p-3 text-sm text-muted">
-              {hiddenByPeriod} day log{hiddenByPeriod === 1 ? "" : "s"} on the relay fall outside the
+              {hiddenByPeriod} day log{hiddenByPeriod === 1 ? "" : "s"}{words(" on the relay", "")} fall outside the
               selected {periodWeeks}-week period. Switch to <strong className="font-medium">All time</strong>{" "}
               if a workout is missing here.
             </p>
@@ -1094,8 +1095,7 @@ export function ProgressTab() {
         <section className="card p-6 space-y-2">
           <p className="font-medium text-heading">No sessions in this period</p>
           <p className="text-sm text-muted">
-            Log a weight or cardio session on your phone, let it sync, then reload this page.
-            Settings → Advanced shows what the relay returned for each day.
+            {words("Log a weight or cardio session on your phone, let it sync, then reload this page. Settings → Advanced shows what the relay returned for each day.", "Log a weight or cardio session on your phone, let it sync, then reload this page.")}
           </p>
         </section>
       ) : !emptyPeriod ? (
