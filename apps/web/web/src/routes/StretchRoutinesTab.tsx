@@ -1,3 +1,4 @@
+import { words } from "../lib/backend";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import clsx from "clsx";
@@ -127,7 +128,7 @@ export function StretchRoutinesTab() {
   };
 
   const onDelete = async (routine: StretchRoutine) => {
-    if (!window.confirm(`Delete "${routine.name}"? This publishes an updated list to the relay.`)) return;
+    if (!window.confirm(`Delete "${routine.name}"? ${words("This publishes an updated list to the relay.", "It is removed from your phone on its next sync.")}`)) return;
     setFormError(null);
     setSuccess(null);
     try {
@@ -152,7 +153,7 @@ export function StretchRoutinesTab() {
     <div className="space-y-4">
       {catalog.length === 0 ? (
         <p className="card p-3 text-sm text-muted">
-          No stretch catalog on relay yet. Sync ERV on your phone or{" "}
+          {words("No stretch catalog on relay yet. Sync ERV on your phone or", "No stretches yet. Add some, or")}{" "}
           <Link to="/app/exercises" className="text-heading underline">
             edit the catalog
           </Link>
@@ -448,14 +449,14 @@ function StretchRoutineEditor({
       await onPublish(routine);
       setDraft(routine);
       setBaseline(fingerprint(routine, catalog));
-      setMessage({ tone: "ok", text: "Published. Sync ERV on your phone to see it under Stretching → Routines." });
+      setMessage({ tone: "ok", text: words("Published. Sync ERV on your phone to see it under Stretching → Routines.", "Saved.") });
     } catch (err) {
-      setMessage({ tone: "error", text: err instanceof Error ? err.message : "Publish failed." });
+      setMessage({ tone: "error", text: err instanceof Error ? err.message : words("Publish failed.", "Saving failed.") });
     }
   };
 
   const leave = () => {
-    if (dirty && !window.confirm("Leave without publishing? Your changes here will be lost.")) return;
+    if (dirty && !window.confirm(words("Leave without publishing? Your changes here will be lost.", "Leave without saving? Your changes here will be lost."))) return;
     onBack();
   };
 
@@ -464,13 +465,13 @@ function StretchRoutineEditor({
     state === "published"
       ? "bg-[var(--erv-primary-container)] text-heading"
       : "border border-[var(--erv-error)] text-[var(--erv-error)]";
-  const stateLabel = state === "published" ? "Published" : state === "draft" ? "Draft" : "Unpublished Changes";
+  const stateLabel = state === "published" ? words("Published", "Saved") : state === "draft" ? "Draft" : words("Unpublished Changes", "Unsaved Changes");
   const stateDetail =
     state === "published"
-      ? "On your phone after a sync"
+      ? words("On your phone after a sync", "On the server")
       : state === "draft"
-        ? "Not on your phone yet"
-        : "Your phone has the older version";
+        ? words("Not on your phone yet", "Not saved yet")
+        : words("Your phone has the older version", "The saved version is older");
 
   return (
     <div className={clsx("space-y-5", libraryOpen ? "xl:pr-[24rem]" : "")}>
@@ -488,7 +489,7 @@ function StretchRoutineEditor({
             onChange={(e) => update({ name: e.target.value })}
           />
           <button type="button" className="btn-primary text-sm" onClick={() => void publish()} disabled={saving}>
-            {saving ? "Publishing…" : isPublished ? "Publish Changes" : "Publish"}
+            {saving ? words("Publishing…", "Saving…") : isPublished ? words("Publish Changes", "Save Changes") : words("Publish", "Save")}
           </button>
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">

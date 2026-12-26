@@ -1,0 +1,247 @@
+{
+  "about": "Ids the app works out for sessions stored without one, made by ServerSharedFilesTest. The server must work out the same (server/tests/shared.rs).",
+  "cases": [
+    {
+      "type": "heat_cold_session",
+      "session": {
+        "id": "",
+        "durationSeconds": 600,
+        "tempValue": null,
+        "tempUnit": null,
+        "loggedAtEpochSeconds": 1714564800,
+        "lastModifiedEpochSeconds": 0,
+        "contrastId": null
+      },
+      "id": "8f4fd4e0-c8fc-3a1c-bbfb-fc90602b4f98"
+    },
+    {
+      "type": "heat_cold_session",
+      "session": {
+        "id": "",
+        "durationSeconds": 601,
+        "tempValue": 0.0,
+        "tempUnit": "CELSIUS",
+        "loggedAtEpochSeconds": 1714564801,
+        "lastModifiedEpochSeconds": 0,
+        "contrastId": null
+      },
+      "id": "2ce39b56-83a8-3500-8473-bb37b727de49"
+    },
+    {
+      "type": "heat_cold_session",
+      "session": {
+        "id": "",
+        "durationSeconds": 602,
+        "tempValue": 175.0,
+        "tempUnit": "FAHRENHEIT",
+        "loggedAtEpochSeconds": 1714564802,
+        "lastModifiedEpochSeconds": 0,
+        "contrastId": null
+      },
+      "id": "96121f0a-fdb5-344a-8187-715917faa964"
+    },
+    {
+      "type": "heat_cold_session",
+      "session": {
+        "id": "",
+        "durationSeconds": 603,
+        "tempValue": 40.55,
+        "tempUnit": "CELSIUS",
+        "loggedAtEpochSeconds": 1714564803,
+        "lastModifiedEpochSeconds": 0,
+        "contrastId": null
+      },
+      "id": "c831d519-d4a8-30e6-8f8c-ef6dffa470cb"
+    },
+    {
+      "type": "heat_cold_session",
+      "session": {
+        "id": "",
+        "durationSeconds": 604,
+        "tempValue": 104.5,
+        "tempUnit": "FAHRENHEIT",
+        "loggedAtEpochSeconds": 1714564804,
+        "lastModifiedEpochSeconds": 0,
+        "contrastId": null
+      },
+      "id": "4e35215d-898c-3a38-87ec-ad9ed831299b"
+    },
+    {
+      "type": "heat_cold_session",
+      "session": {
+        "id": "",
+        "durationSeconds": 605,
+        "tempValue": 0.30000000000000004,
+        "tempUnit": "CELSIUS",
+        "loggedAtEpochSeconds": 1714564805,
+        "lastModifiedEpochSeconds": 0,
+        "contrastId": null
+      },
+      "id": "39c49b3c-e2f4-3c76-88ab-3ae3de7736f5"
+    },
+    {
+      "type": "heat_cold_session",
+      "session": {
+        "id": "",
+        "durationSeconds": 606,
+        "tempValue": 0.001,
+        "tempUnit": "FAHRENHEIT",
+        "loggedAtEpochSeconds": 1714564806,
+        "lastModifiedEpochSeconds": 0,
+        "contrastId": null
+      },
+      "id": "38e85f27-9760-343c-b9c2-4e60766b9219"
+    },
+    {
+      "type": "heat_cold_session",
+      "session": {
+        "id": "",
+        "durationSeconds": 607,
+        "tempValue": 1.2E-4,
+        "tempUnit": "CELSIUS",
+        "loggedAtEpochSeconds": 1714564807,
+        "lastModifiedEpochSeconds": 0,
+        "contrastId": null
+      },
+      "id": "40c8fdea-a754-359c-b1eb-fdf61a748553"
+    },
+    {
+      "type": "heat_cold_session",
+      "session": {
+        "id": "",
+        "durationSeconds": 608,
+        "tempValue": 9999999.0,
+        "tempUnit": "FAHRENHEIT",
+        "loggedAtEpochSeconds": 1714564808,
+        "lastModifiedEpochSeconds": 0,
+        "contrastId": null
+      },
+      "id": "1ded71f0-ec3e-3227-b073-748ac2da06fc"
+    },
+    {
+      "type": "heat_cold_session",
+      "session": {
+        "id": "",
+        "durationSeconds": 609,
+        "tempValue": 1.0E7,
+        "tempUnit": "CELSIUS",
+        "loggedAtEpochSeconds": 1714564809,
+        "lastModifiedEpochSeconds": 0,
+        "contrastId": null
+      },
+      "id": "2ed7a3fa-1a9a-32db-8cca-f0720693003e"
+    },
+    {
+      "type": "heat_cold_session",
+      "session": {
+        "id": "",
+        "durationSeconds": 610,
+        "tempValue": 1.23456789E7,
+        "tempUnit": "FAHRENHEIT",
+        "loggedAtEpochSeconds": 1714564810,
+        "lastModifiedEpochSeconds": 0,
+        "contrastId": null
+      },
+      "id": "e4ffeed8-1e67-347e-b188-c6178e0f3bd5"
+    },
+    {
+      "type": "heat_cold_session",
+      "session": {
+        "id": "",
+        "durationSeconds": 611,
+        "tempValue": -5.25,
+        "tempUnit": "CELSIUS",
+        "loggedAtEpochSeconds": 1714564811,
+        "lastModifiedEpochSeconds": 0,
+        "contrastId": null
+      },
+      "id": "371c1f4b-2dc2-356d-b723-7a54387dbdd2"
+    },
+    {
+      "type": "light_session",
+      "session": {
+        "minutes": 10,
+        "deviceId": null,
+        "deviceName": null,
+        "routineId": null,
+        "routineName": null,
+        "loggedAtEpochSeconds": 1714564800,
+        "id": ""
+      },
+      "id": "e88e8497-7ca1-3adb-9439-879f537d3d82"
+    },
+    {
+      "type": "light_session",
+      "session": {
+        "minutes": 12,
+        "deviceId": "d-1",
+        "deviceName": "Röd Panel ☀",
+        "routineId": "r-1",
+        "routineName": "Morning",
+        "loggedAtEpochSeconds": 1714564800,
+        "id": ""
+      },
+      "id": "a5201b69-a861-3849-85b8-7a89c43c82ff"
+    },
+    {
+      "type": "light_session",
+      "session": {
+        "minutes": 12,
+        "deviceId": null,
+        "deviceName": "Panel",
+        "routineId": null,
+        "routineName": null,
+        "loggedAtEpochSeconds": 0,
+        "id": ""
+      },
+      "id": "99b707eb-7a3b-3077-8681-29b1f86c719b"
+    },
+    {
+      "type": "stretch_session",
+      "session": {
+        "routineId": null,
+        "routineName": null,
+        "stretchIds": [],
+        "totalMinutes": 0,
+        "loggedAtEpochSeconds": 1714564800,
+        "id": "",
+        "unifiedLink": null,
+        "workoutLink": null
+      },
+      "id": "2dc81d91-59fe-379b-985e-5911172a54ff"
+    },
+    {
+      "type": "stretch_session",
+      "session": {
+        "routineId": "r-1",
+        "routineName": "Evening",
+        "stretchIds": [
+          "a",
+          "b"
+        ],
+        "totalMinutes": 9,
+        "loggedAtEpochSeconds": 1714564800,
+        "id": "",
+        "unifiedLink": null,
+        "workoutLink": null
+      },
+      "id": "758c52e9-fb6c-3adc-85d7-82dd34b0d071"
+    },
+    {
+      "type": "stretch_session",
+      "session": {
+        "routineId": null,
+        "routineName": null,
+        "stretchIds": [
+          "a"
+        ],
+        "totalMinutes": 1,
+        "loggedAtEpochSeconds": 1714564800,
+        "id": "",
+        "unifiedLink": null,
+        "workoutLink": null
+      },
+      "id": "3b79a470-f1d0-3a0b-a063-58aaea1fee3c"
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+import { words } from "../lib/backend";
 import { useEffect, useState } from "react";
 import { FieldLabel, SectionHeader } from "./FieldLabel";
 import { SecretInput } from "./SecretInput";
@@ -15,7 +16,7 @@ import {
 const CONTEXT_LEVELS: { id: AiContextLevel; label: string; detail: string }[] = [
   { id: "MINIMAL", label: "Minimal", detail: "Profile, snapshot totals, and ids." },
   { id: "STANDARD", label: "Standard", detail: "Adds guardrails and recent session summaries." },
-  { id: "FULL", label: "Full", detail: "Adds recent per-exercise history. Raw day logs stay on the relay." },
+  { id: "FULL", label: "Full", detail: words("Adds recent per-exercise history. Raw day logs stay on the relay.", "Adds recent per-exercise history. Raw logs, routes, places and photos are never sent.") },
 ];
 
 type FormState = {
@@ -80,6 +81,7 @@ export function AiSettingsPanel() {
   const [testMessage, setTestMessage] = useState("");
   const [reply, setReply] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [readOnly, setReadOnly] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -87,6 +89,7 @@ export function AiSettingsPanel() {
       .getAiSettings()
       .then((settings) => {
         if (cancelled) return;
+        setReadOnly(settings.can_edit === false);
         setForm(formFromSettings(settings));
         setDetected(settings.detected_endpoints);
         setMaskedKey(settings.api_key_masked);
@@ -238,7 +241,15 @@ export function AiSettingsPanel() {
         </p>
       ) : null}
 
-      {form ? (
+      {form && readOnly ? (
+        <p className="text-sm">
+          {form.enabled
+            ? "The coach is on. An admin of this server set it up, and pays for its answers. Nothing of yours is sent until you ask it."
+            : "The coach is off. An admin of this server can turn it on."}
+        </p>
+      ) : null}
+
+      {form && !readOnly ? (
         <div className="space-y-4">
           <label className="flex items-start gap-3">
             <input
@@ -457,7 +468,7 @@ export function AiSettingsPanel() {
           </button>
 
           <div className="space-y-2 border-t border-[var(--erv-outline-variant)] pt-4">
-            <SectionHeader>Relay check</SectionHeader>
+            <SectionHeader>{words("Relay check", "Try it")}</SectionHeader>
             <p className="text-sm text-muted">
               Sends one short message through this server to Maple and shows the reply as text.
               Enable the coach and save before sending.

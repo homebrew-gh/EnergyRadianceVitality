@@ -14,6 +14,10 @@ mod blossom;
 mod config;
 mod crypto;
 mod error;
+mod export;
+mod export_lists;
+mod export_media;
+mod export_relay;
 mod erv_tags;
 mod nostr_support;
 mod outbox;
@@ -22,6 +26,7 @@ mod relay_raw;
 mod routes;
 mod session;
 mod state;
+mod zipstore;
 
 use std::net::SocketAddr;
 

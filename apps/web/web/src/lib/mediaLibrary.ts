@@ -1,3 +1,4 @@
+import type { Recording } from "./server/app";
 export const MEDIA_LIBRARY_D_TAG = "erv/media/library";
 
 export type MediaBlobEncryption = {
@@ -20,6 +21,8 @@ export type MediaLibraryItem = {
   encryptedContentType?: string;
   encryption: MediaBlobEncryption;
   uploadedAtEpochSeconds?: number;
+  /** On ERV's own server: the recording to draw, instead of a picture of it. */
+  recording?: Recording;
 };
 
 export type MediaLibraryManifest = {

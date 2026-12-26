@@ -230,3 +230,21 @@ html.dark {
     animation: erv-pulse-border 2s ease-in-out infinite;
   }
 }
+
+/* Dark: a button dark enough for white text, and the fixed colours that were picked for white cards. */
+html.dark .btn-primary {
+  background: linear-gradient(135deg, #a8321f 0%, #c04f1f 100%);
+  color: #ffffff;
+}
+html.dark :is(.text-red-600, .text-red-700) {
+  color: var(--erv-error);
+}
+html.dark :is(.text-green-700, .text-emerald-700) {
+  color: var(--erv-success);
+}
+html.dark :is(.text-amber-600, .text-amber-700, .text-amber-800, .text-amber-900) {
+  color: var(--erv-secondary);
+}
+html.dark :is(.bg-amber-50, .bg-red-50) {
+  background-color: var(--erv-surface-variant);
+}

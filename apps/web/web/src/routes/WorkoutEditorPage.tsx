@@ -23,7 +23,10 @@ import { SegmentCard, type RowDragData, type SegmentEndDropData } from "../compo
 import { lastLiftByExercise } from "../lib/lastLift";
 import { applyWeight } from "../lib/liftRowFields";
 import { itemLibraryKey, moveItem, moveItemBetween, segmentAcceptsItem, swapExercise } from "../lib/segmentRows";
-import { useWorkoutDrafts } from "../hooks/useWorkoutDrafts";
+import { WorkoutClash } from "../components/workoutEditor/WorkoutClash";
+import { SERVER, words } from "../lib/backend";
+import { ClashError } from "../lib/server/store";
+import { useFreshWorkouts, useWorkoutDrafts } from "../hooks/useWorkoutDrafts";
 import { useEquipment } from "../lib/equipmentData";
 import { phoneCompatibilityWarnings } from "../lib/phoneCompatibility";
 import { emptySegmentForKind, instantiateSegmentTemplate, WORKOUT_SEGMENT_TEMPLATES } from "../lib/segmentTemplates";
@@ -73,8 +76,10 @@ import {
 import { cardioActivityLabel, stretchLabel } from "../lib/catalog";
 
 const EMPTY_FINGERPRINT = workoutDraftFingerprint("", []);
-const UNPUBLISHED_MESSAGE =
-  "This workout has changes that are not published yet. They stay in this browser, but your phone won't see them until you publish.";
+const UNPUBLISHED_MESSAGE = words(
+  "This workout has changes that are not published yet. They stay in this browser, but your phone won't see them until you publish.",
+  "This workout has changes that are not saved yet. They are kept as a draft, but your phone won't see them until you save.",
+);
 
 /** Segment kinds offered in the outline, lifting first. */
 const ADD_SEGMENT_CHOICES: { kind: WorkoutSegmentKind; label: string }[] = [
@@ -208,11 +213,12 @@ export function NewWorkoutRedirect() {
  */
 export function WorkoutEditorPage() {
   const { workoutId = "" } = useParams();
-  const { workouts, exercises, catalogs, cardioRoutines, loading, saving, error, saveWorkouts } = useTraining();
+  const { workouts, workoutVersions, exercises, catalogs, cardioRoutines, loading, saving, error, saveWorkouts, reload } = useTraining();
   const { equipment, enabledWeightExercisePackIds } = useEquipment();
   const { weightLogs, cardioLogs, lastLoadedAt } = useTrainingHistory();
   const [weightLoadUnit] = useWeightLoadUnit();
-  const { drafts, updateDrafts } = useWorkoutDrafts();
+  const { drafts, updateDrafts, loads, unsent } = useWorkoutDrafts();
+  useFreshWorkouts(reload);
   const navigate = useNavigate();
 
   const snapshot = useMemo(
@@ -226,6 +232,8 @@ export function WorkoutEditorPage() {
   const { name, segments } = editor.draft;
   const [baseline, setBaseline] = useState(EMPTY_FINGERPRINT);
   const [loadedId, setLoadedId] = useState<string | null>(null);
+  /** The version of the workout that `baseline` is, on ERV's own server. */
+  const [baseVersion, setBaseVersion] = useState<number | null>(null);
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
   /** A new workout opens the library beside the name, with the cursor left in the name. */
@@ -259,15 +267,16 @@ export function WorkoutEditorPage() {
         ? workoutDraftFingerprint(published.name, withStableIds(structuredClone(published.segments), workoutId))
         : EMPTY_FINGERPRINT,
     );
+    setBaseVersion((draft ? draft.baseVersion : workoutVersions[workoutId]) ?? null);
     setLoadedId(workoutId);
-    setMessage(draft && published ? { tone: "ok", text: "Opened your unpublished changes from this browser." } : null);
+    setMessage(draft && published ? { tone: "ok", text: words("Opened your unpublished changes from this browser.", "Opened your draft of this workout.") } : null);
     if (!source) {
       // Most workouts start from scratch: name first, with the library ready.
       setLibrarySearchFocus(false);
       setLibraryOpen(true);
       window.setTimeout(() => nameRef.current?.focus(), 0);
     }
-  }, [workoutId, loadedId, drafts, published, loading]);
+  }, [workoutId, loadedId, drafts, published, workoutVersions, loading]);
 
   const loaded = loadedId === workoutId;
   const dirty = loaded && workoutDraftFingerprint(name, segments) !== baseline;
@@ -275,13 +284,14 @@ export function WorkoutEditorPage() {
   // Closing the tab gets one, as a reminder that the phone does not have them yet.
   useEffect(() => {
     if (!dirty) return;
+    if (SERVER && !unsent) return; // The server has the draft.
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = UNPUBLISHED_MESSAGE;
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [dirty]);
+  }, [dirty, unsent]);
 
   // Keep unpublished changes in this browser; drop the draft once it matches what is published.
   useEffect(() => {
@@ -293,9 +303,43 @@ export function WorkoutEditorPage() {
         delete next[workoutId];
         return next;
       }
-      return { ...prev, [workoutId]: { id: workoutId, name, segments, savedAtMs: Date.now() } };
+      return { ...prev, [workoutId]: { id: workoutId, name, segments, savedAtMs: Date.now(), baseVersion } };
     });
-  }, [loaded, dirty, workoutId, name, segments, updateDrafts]);
+  }, [loaded, dirty, workoutId, name, segments, baseVersion, updateDrafts]);
+
+  /** Show `source`, as saved in `version`, with nothing changed yet. */
+  const showSaved = useCallback(
+    (source: { name: string; segments: WorkoutSegment[] } | undefined, version: number | null) => {
+      const next = withStableIds(structuredClone(source?.segments ?? []), workoutId);
+      dispatch({ type: "load", name: source?.name ?? "", segments: next });
+      setBaseline(workoutDraftFingerprint(source?.name ?? "", next));
+      setBaseVersion(version);
+    },
+    [workoutId],
+  );
+
+  const version = workoutVersions[workoutId] ?? null;
+  // On ERV's own server: the workout was saved somewhere else. An untouched page follows it.
+  useEffect(() => {
+    if (!SERVER || !loaded || !published || version === baseVersion) return;
+    const now = workoutDraftFingerprint(published.name, withStableIds(structuredClone(published.segments), workoutId));
+    if (now === workoutDraftFingerprint(name, segments)) {
+      setBaseline(now);
+      setBaseVersion(version);
+    } else if (!dirty) showSaved(published, version);
+  }, [loaded, published, version, baseVersion, dirty, name, segments, workoutId, showSaved]);
+  // And this draft was carried on in another browser.
+  useEffect(() => {
+    const draft = drafts[workoutId];
+    if (!SERVER || !loaded || !draft) return;
+    if (workoutDraftFingerprint(draft.name, draft.segments) === workoutDraftFingerprint(name, segments)) return;
+    dispatch({ type: "load", name: draft.name, segments: withStableIds(structuredClone(draft.segments), workoutId) });
+    setBaseVersion(draft.baseVersion ?? null);
+    // Only when the server's list was read again; the page's own typing is newer than its draft.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loads]);
+  /** Both this draft and the saved workout changed, or the workout was deleted. */
+  const clash = SERVER && loaded && !loading && !saving && dirty && version !== baseVersion;
 
   const publishState: WorkoutPublishState = !published ? "draft" : dirty ? "unpublished_changes" : "published";
   const preview = useMemo(
@@ -545,17 +589,43 @@ export function WorkoutEditorPage() {
     const workout = workoutToPublish(editor.draft, workoutId, published, Math.floor(Date.now() / 1000));
     try {
       await saveWorkouts(upsertWorkout(workouts, workout));
+      // The saved version becomes known with the reload; until then nothing here clashes with it.
+      setBaseVersion(null);
       dispatch({ type: "load", name: workout.name, segments: workout.segments });
       setBaseline(workoutDraftFingerprint(workout.name, workout.segments));
       setMessage({
         tone: "ok",
         text: published
-          ? "Published your changes. Your phone gets them on its next sync."
-          : "Published. Your phone gets this workout on its next sync.",
+          ? words("Published your changes. Your phone gets them on its next sync.", "Saved your changes.")
+          : words("Published. Your phone gets this workout on its next sync.", "Saved."),
       });
     } catch (err) {
-      setMessage({ tone: "error", text: err instanceof Error ? err.message : "Publishing failed." });
+      if (err instanceof ClashError) {
+        // Read both, and let the person choose below.
+        await reload(true);
+        return;
+      }
+      setMessage({ tone: "error", text: err instanceof Error ? err.message : words("Publishing failed.", "Saving failed.") });
     }
+  };
+
+  const useTheirs = () => {
+    showSaved(published, version);
+    setMessage({ tone: "ok", text: "Showing the saved version. Your changes were dropped." });
+    if (published) return;
+    updateDrafts((prev) => {
+      const { [workoutId]: _, ...rest } = prev;
+      return rest;
+    });
+    navigate("/app/workouts");
+  };
+  /** Mine goes on as a draft of a new workout, and this one shows what was saved. */
+  const keepBoth = () => {
+    const id = crypto.randomUUID();
+    const mine = { id, name: `${name.trim() || "Untitled workout"} (my version)`, segments, savedAtMs: Date.now() };
+    updateDrafts(({ [workoutId]: _, ...rest }) => ({ ...rest, [id]: mine }));
+    showSaved(published, version);
+    navigate(`/app/workouts/${id}/edit`);
   };
 
   // Fill weights from training history, as one undo step.
@@ -576,8 +646,8 @@ export function WorkoutEditorPage() {
   };
 
   const discard = () => {
-    const what = published ? "Go back to the published version?" : "Delete this workout? It was never published.";
-    if (!window.confirm(`${what} Your unpublished changes are thrown away.`)) return;
+    const what = published ? words("Go back to the published version?", "Go back to the saved version?") : words("Delete this workout? It was never published.", "Delete this workout? It was never saved.");
+    if (!window.confirm(`${what} Your ${words("unpublished", "unsaved")} changes are thrown away.`)) return;
     dispatch({
       type: "load",
       name: published?.name ?? "",
@@ -594,7 +664,7 @@ export function WorkoutEditorPage() {
       navigate("/app/workouts");
       return;
     }
-    setMessage({ tone: "ok", text: "Back to the published version." });
+    setMessage({ tone: "ok", text: words("Back to the published version.", "Back to the saved version.") });
   };
 
   const stateChip =
@@ -603,10 +673,14 @@ export function WorkoutEditorPage() {
       : "border border-[var(--erv-error)] text-[var(--erv-error)]";
   const stateDetail =
     publishState === "published"
-      ? `Published ${formatPublishedAt(published?.lastModifiedEpochSeconds)}`
+      ? `${words("Published", "Saved")} ${formatPublishedAt(published?.lastModifiedEpochSeconds)}`
       : publishState === "unpublished_changes"
-        ? "Your phone still has the older version"
-        : "Not on your phone yet";
+        ? unsent
+          ? "Kept in this browser until the server can be reached"
+          : words("Your phone still has the older version", "Kept as a draft until you save")
+        : unsent
+          ? "Kept in this browser until the server can be reached"
+          : words("Not on your phone yet", "Kept as a draft until you save");
 
   return (
     <div className={clsx("space-y-5", libraryOpen ? "xl:pr-[24rem]" : "")}>
@@ -623,8 +697,8 @@ export function WorkoutEditorPage() {
             aria-label="Workout name"
             onChange={(e) => dispatch({ type: "rename", name: e.target.value, atMs: Date.now() })}
           />
-          <button type="button" className="btn-primary text-sm" onClick={() => void publish()} disabled={saving || !loaded}>
-            {saving ? "Publishing…" : published ? "Publish Changes" : "Publish"}
+          <button type="button" className="btn-primary text-sm" onClick={() => void publish()} disabled={saving || !loaded || clash}>
+            {saving ? words("Publishing…", "Saving…") : published ? words("Publish Changes", "Save Changes") : words("Publish", "Save")}
           </button>
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
@@ -683,8 +757,23 @@ export function WorkoutEditorPage() {
             {message.text}
           </p>
         ) : null}
-        {error ? <p className="mt-2 text-sm text-[var(--erv-error)]">{error}</p> : null}
+        {error && !clash ? <p className="mt-2 text-sm text-[var(--erv-error)]">{error}</p> : null}
       </div>
+
+      {clash ? (
+        <WorkoutClash
+          mine={{ name, segments }}
+          theirs={published ?? null}
+          exercises={exercises}
+          stretchCatalog={catalogs.stretch}
+          cardioCatalog={catalogs.cardio}
+          cardioRoutines={cardioRoutines}
+          weightLoadUnit={weightLoadUnit}
+          onKeepMine={() => void publish()}
+          onUseTheirs={useTheirs}
+          onKeepBoth={keepBoth}
+        />
+      ) : null}
 
       {!loaded ? (
         <p className="text-sm text-muted">Loading workout…</p>

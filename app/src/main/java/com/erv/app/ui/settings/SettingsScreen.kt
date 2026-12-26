@@ -1343,7 +1343,7 @@ private fun SettingsHomeScreen(
             )
             SettingsHubRow(
                 title = "Data Interchange + Backup",
-                subtitle = "Interchange files plus ERV-owned backup JSON and restore",
+                subtitle = "Export everything, interchange files, and ERV backup and restore",
                 icon = Icons.Default.Upload,
                 onClick = { onOpenSection(SettingsRoutes.dataImportExportRoute()) }
             )

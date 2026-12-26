@@ -1,0 +1,6872 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "erv API",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/v1/admin/credentials": {
+      "get": {
+        "operationId": "get_admin_credentials",
+        "summary": "Server credentials (admin)",
+        "x-access": "admin"
+      },
+      "post": {
+        "operationId": "post_admin_credentials",
+        "summary": "Add a server credential (admin)",
+        "x-access": "admin"
+      }
+    },
+    "/api/v1/admin/credentials/{id}": {
+      "delete": {
+        "operationId": "delete_admin_credentials_id",
+        "summary": "Remove a server credential (admin)",
+        "x-access": "admin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "put_admin_credentials_id",
+        "summary": "Replace a server credential (admin)",
+        "x-access": "admin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/agents": {
+      "get": {
+        "operationId": "get_agents",
+        "summary": "The caller's agent keys, and whether each may see heart rate",
+        "x-access": "session"
+      }
+    },
+    "/api/v1/agents/{id}": {
+      "patch": {
+        "operationId": "patch_agents_id",
+        "summary": "Give one of the caller's agent keys heart rate, or take it away",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/ai/cancel": {
+      "post": {
+        "operationId": "post_ai_cancel",
+        "summary": "Stop the caller's own request to the coach",
+        "x-access": "session"
+      }
+    },
+    "/api/v1/ai/complete": {
+      "post": {
+        "operationId": "post_ai_complete",
+        "summary": "Ask the coach and wait for the whole answer",
+        "x-access": "session"
+      }
+    },
+    "/api/v1/ai/models": {
+      "get": {
+        "operationId": "get_ai_models",
+        "summary": "The models of the AI service",
+        "x-access": "session"
+      }
+    },
+    "/api/v1/ai/settings": {
+      "get": {
+        "operationId": "get_ai_settings",
+        "summary": "The coach's settings; the key is never in them, and only an admin sees the address",
+        "x-access": "session"
+      },
+      "put": {
+        "operationId": "put_ai_settings",
+        "summary": "Set the AI service, its key and models (admin); an empty api_key keeps the stored one",
+        "x-access": "admin"
+      }
+    },
+    "/api/v1/ai/status": {
+      "get": {
+        "operationId": "get_ai_status",
+        "summary": "Whether the caller is waiting for the coach",
+        "x-access": "session"
+      }
+    },
+    "/api/v1/ai/stream": {
+      "post": {
+        "operationId": "post_ai_stream",
+        "summary": "Ask the coach; the answer comes as server-sent events: delta, then done or error",
+        "x-access": "session"
+      }
+    },
+    "/api/v1/ai/test": {
+      "post": {
+        "operationId": "post_ai_test",
+        "summary": "Try an AI service's address and key (admin)",
+        "x-access": "admin"
+      }
+    },
+    "/api/v1/auth/device/approve": {
+      "post": {
+        "operationId": "post_auth_device_approve",
+        "summary": "Approve a device pairing (signed in)",
+        "x-access": "session"
+      }
+    },
+    "/api/v1/auth/device/authorize": {
+      "post": {
+        "operationId": "post_auth_device_authorize",
+        "summary": "Start pairing a device",
+        "x-access": "public"
+      }
+    },
+    "/api/v1/auth/device/token": {
+      "post": {
+        "operationId": "post_auth_device_token",
+        "summary": "A paired device collects its token",
+        "x-access": "public"
+      }
+    },
+    "/api/v1/auth/email-verify/confirm": {
+      "post": {
+        "operationId": "post_auth_email_verify_confirm",
+        "summary": "Confirm an email address",
+        "x-access": "public, sets cookies"
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "operationId": "post_auth_login",
+        "summary": "Sign in with a password",
+        "x-access": "public, sets cookies"
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "operationId": "post_auth_logout",
+        "summary": "Sign out",
+        "x-access": "public, sets cookies"
+      }
+    },
+    "/api/v1/auth/nostr/challenge": {
+      "post": {
+        "operationId": "post_auth_nostr_challenge",
+        "summary": "A sign-in challenge for a Nostr key",
+        "x-access": "public"
+      }
+    },
+    "/api/v1/auth/nostr/verify": {
+      "post": {
+        "operationId": "post_auth_nostr_verify",
+        "summary": "Sign in with a signed Nostr challenge",
+        "x-access": "public, sets cookies"
+      }
+    },
+    "/api/v1/auth/password-reset": {
+      "post": {
+        "operationId": "post_auth_password_reset",
+        "summary": "Ask for a password reset email (always the same answer)",
+        "x-access": "public"
+      }
+    },
+    "/api/v1/auth/password-reset/confirm": {
+      "post": {
+        "operationId": "post_auth_password_reset_confirm",
+        "summary": "Set a new password from a reset link",
+        "x-access": "public, sets cookies"
+      }
+    },
+    "/api/v1/auth/tokens": {
+      "get": {
+        "operationId": "get_auth_tokens",
+        "summary": "The caller's API, MCP and peer tokens",
+        "x-access": "session"
+      },
+      "post": {
+        "operationId": "post_auth_tokens",
+        "summary": "Mint a token",
+        "x-access": "session"
+      }
+    },
+    "/api/v1/auth/tokens/{id}": {
+      "delete": {
+        "operationId": "delete_auth_tokens_id",
+        "summary": "Revoke a token",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_auth_tokens_id",
+        "summary": "Rename or narrow a token",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/backlinks": {
+      "post": {
+        "operationId": "post_backlinks",
+        "summary": "Another suite app says one of its records links here",
+        "x-access": "token:backlink"
+      }
+    },
+    "/api/v1/cards": {
+      "post": {
+        "operationId": "post_cards",
+        "summary": "Cards for many refs; hidden ones are left out",
+        "x-access": "token:read"
+      }
+    },
+    "/api/v1/cards/{ref}": {
+      "get": {
+        "operationId": "get_cards_ref",
+        "summary": "A record's card",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/coach": {
+      "put": {
+        "operationId": "put_coach",
+        "summary": "Choose who coaches the caller: the server's AI service, their own agent, or nobody",
+        "x-access": "session"
+      }
+    },
+    "/api/v1/coach-guide": {
+      "get": {
+        "operationId": "get_coach_guide",
+        "summary": "How an agent writes a coach review: what to read, its shape, and how to save it",
+        "x-access": "token:read"
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "operationId": "get_health",
+        "summary": "Liveness",
+        "x-access": "public"
+      }
+    },
+    "/api/v1/households": {
+      "get": {
+        "operationId": "get_households",
+        "summary": "The caller's households",
+        "x-access": "token:read"
+      },
+      "post": {
+        "operationId": "post_households",
+        "summary": "Create a household",
+        "x-access": "session"
+      }
+    },
+    "/api/v1/households/{slug}/body-days": {
+      "get": {
+        "operationId": "get_households_slug_body_days",
+        "summary": "List body days, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_body_days",
+        "summary": "Create a body day (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/body-days/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_body_days_id",
+        "summary": "Delete a body day: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_body_days_id",
+        "summary": "Read a body day",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_body_days_id",
+        "summary": "Edit a body day; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/body-days/{id}/files/{file_id}": {
+      "get": {
+        "operationId": "get_households_slug_body_days_id_files_file_id",
+        "summary": "One of a body day's files, to those who may open it",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/body-days/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_body_days_id_links",
+        "summary": "Remove a link from a body day",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_body_days_id_links",
+        "summary": "Link a body day to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/body-days/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_body_days_id_restore",
+        "summary": "Restore a soft-deleted body day",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/cardio-activities": {
+      "get": {
+        "operationId": "get_households_slug_cardio_activities",
+        "summary": "List cardio activities, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_cardio_activities",
+        "summary": "Create a cardio activity (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/cardio-activities/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_cardio_activities_id",
+        "summary": "Delete a cardio activity: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_cardio_activities_id",
+        "summary": "Read a cardio activity",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_cardio_activities_id",
+        "summary": "Edit a cardio activity; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/cardio-activities/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_cardio_activities_id_links",
+        "summary": "Remove a link from a cardio activity",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_cardio_activities_id_links",
+        "summary": "Link a cardio activity to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/cardio-activities/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_cardio_activities_id_restore",
+        "summary": "Restore a soft-deleted cardio activity",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/cardio-quick-launches": {
+      "get": {
+        "operationId": "get_households_slug_cardio_quick_launches",
+        "summary": "List cardio quick launches, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_cardio_quick_launches",
+        "summary": "Create a cardio quick launch (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/cardio-quick-launches/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_cardio_quick_launches_id",
+        "summary": "Delete a cardio quick launch: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_cardio_quick_launches_id",
+        "summary": "Read a cardio quick launch",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_cardio_quick_launches_id",
+        "summary": "Edit a cardio quick launch; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/cardio-quick-launches/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_cardio_quick_launches_id_links",
+        "summary": "Remove a link from a cardio quick launch",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_cardio_quick_launches_id_links",
+        "summary": "Link a cardio quick launch to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/cardio-quick-launches/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_cardio_quick_launches_id_restore",
+        "summary": "Restore a soft-deleted cardio quick launch",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/cardio-routines": {
+      "get": {
+        "operationId": "get_households_slug_cardio_routines",
+        "summary": "List cardio routines, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_cardio_routines",
+        "summary": "Create a cardio routine (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/cardio-routines/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_cardio_routines_id",
+        "summary": "Delete a cardio routine: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_cardio_routines_id",
+        "summary": "Read a cardio routine",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_cardio_routines_id",
+        "summary": "Edit a cardio routine; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/cardio-routines/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_cardio_routines_id_links",
+        "summary": "Remove a link from a cardio routine",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_cardio_routines_id_links",
+        "summary": "Link a cardio routine to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/cardio-routines/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_cardio_routines_id_restore",
+        "summary": "Restore a soft-deleted cardio routine",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/cardio-sessions": {
+      "get": {
+        "operationId": "get_households_slug_cardio_sessions",
+        "summary": "List cardio sessions, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_cardio_sessions",
+        "summary": "Create a cardio session (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/cardio-sessions/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_cardio_sessions_id",
+        "summary": "Delete a cardio session: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_cardio_sessions_id",
+        "summary": "Read a cardio session",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_cardio_sessions_id",
+        "summary": "Edit a cardio session; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/cardio-sessions/{id}/files/{file_id}": {
+      "get": {
+        "operationId": "get_households_slug_cardio_sessions_id_files_file_id",
+        "summary": "One of a cardio session's files, to those who may open it",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/cardio-sessions/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_cardio_sessions_id_links",
+        "summary": "Remove a link from a cardio session",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_cardio_sessions_id_links",
+        "summary": "Link a cardio session to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/cardio-sessions/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_cardio_sessions_id_restore",
+        "summary": "Restore a soft-deleted cardio session",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/cardio-sessions/{id}/series": {
+      "get": {
+        "operationId": "get_households_slug_cardio_sessions_id_series",
+        "summary": "A cardio session's route or heart rate as JSON (?role=gps or heart_rate), thinned to ?points (default 1000, at most 5000)",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/changes": {
+      "get": {
+        "operationId": "get_households_slug_changes",
+        "summary": "The change feed for sync, from a cursor (410 means resync)",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/coach-reviews": {
+      "get": {
+        "operationId": "get_households_slug_coach_reviews",
+        "summary": "List coach reviews, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_coach_reviews",
+        "summary": "Create a coach review (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/coach-reviews/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_coach_reviews_id",
+        "summary": "Delete a coach review: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_coach_reviews_id",
+        "summary": "Read a coach review",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_coach_reviews_id",
+        "summary": "Edit a coach review; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/coach-reviews/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_coach_reviews_id_links",
+        "summary": "Remove a link from a coach review",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_coach_reviews_id_links",
+        "summary": "Link a coach review to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/coach-reviews/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_coach_reviews_id_restore",
+        "summary": "Restore a soft-deleted coach review",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/drafts": {
+      "get": {
+        "operationId": "get_households_slug_drafts",
+        "summary": "The caller's drafts",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_drafts",
+        "summary": "Propose a create or an edit (agents only draft)",
+        "x-access": "token:draft",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/drafts/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_drafts_id",
+        "summary": "Discard a draft",
+        "x-access": "token:draft",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "put_households_slug_drafts_id",
+        "summary": "Change a draft",
+        "x-access": "token:draft",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/drafts/{id}/done": {
+      "post": {
+        "operationId": "post_households_slug_drafts_id_done",
+        "summary": "Approve a draft: a person applies it",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/equipment": {
+      "get": {
+        "operationId": "get_households_slug_equipment",
+        "summary": "List equipment, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_equipment",
+        "summary": "Create a equipment (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/equipment/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_equipment_id",
+        "summary": "Delete a equipment: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_equipment_id",
+        "summary": "Read a equipment",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_equipment_id",
+        "summary": "Edit a equipment; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/equipment/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_equipment_id_links",
+        "summary": "Remove a link from a equipment",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_equipment_id_links",
+        "summary": "Link a equipment to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/equipment/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_equipment_id_restore",
+        "summary": "Restore a soft-deleted equipment",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/exercises": {
+      "get": {
+        "operationId": "get_households_slug_exercises",
+        "summary": "List exercises, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_exercises",
+        "summary": "Create a exercise (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/exercises/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_exercises_id",
+        "summary": "Delete a exercise: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_exercises_id",
+        "summary": "Read a exercise",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_exercises_id",
+        "summary": "Edit a exercise; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/exercises/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_exercises_id_links",
+        "summary": "Remove a link from a exercise",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_exercises_id_links",
+        "summary": "Link a exercise to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/exercises/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_exercises_id_restore",
+        "summary": "Restore a soft-deleted exercise",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/fasts": {
+      "get": {
+        "operationId": "get_households_slug_fasts",
+        "summary": "List fasts, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_fasts",
+        "summary": "Create a fast (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/fasts/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_fasts_id",
+        "summary": "Delete a fast: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_fasts_id",
+        "summary": "Read a fast",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_fasts_id",
+        "summary": "Edit a fast; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/fasts/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_fasts_id_links",
+        "summary": "Remove a link from a fast",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_fasts_id_links",
+        "summary": "Link a fast to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/fasts/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_fasts_id_restore",
+        "summary": "Restore a soft-deleted fast",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/files": {
+      "post": {
+        "operationId": "post_households_slug_files",
+        "summary": "Upload a file (?expect_sha256 to check its hash)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/goals": {
+      "get": {
+        "operationId": "get_households_slug_goals",
+        "summary": "List goals, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_goals",
+        "summary": "Create a goal (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/goals/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_goals_id",
+        "summary": "Delete a goal: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_goals_id",
+        "summary": "Read a goal",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_goals_id",
+        "summary": "Edit a goal; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/goals/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_goals_id_links",
+        "summary": "Remove a link from a goal",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_goals_id_links",
+        "summary": "Link a goal to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/goals/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_goals_id_restore",
+        "summary": "Restore a soft-deleted goal",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/heat-cold-sessions": {
+      "get": {
+        "operationId": "get_households_slug_heat_cold_sessions",
+        "summary": "List heat cold sessions, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_heat_cold_sessions",
+        "summary": "Create a heat cold session (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/heat-cold-sessions/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_heat_cold_sessions_id",
+        "summary": "Delete a heat cold session: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_heat_cold_sessions_id",
+        "summary": "Read a heat cold session",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_heat_cold_sessions_id",
+        "summary": "Edit a heat cold session; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/heat-cold-sessions/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_heat_cold_sessions_id_links",
+        "summary": "Remove a link from a heat cold session",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_heat_cold_sessions_id_links",
+        "summary": "Link a heat cold session to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/heat-cold-sessions/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_heat_cold_sessions_id_restore",
+        "summary": "Restore a soft-deleted heat cold session",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/import/files": {
+      "post": {
+        "operationId": "post_households_slug_import_files",
+        "summary": "Start uploading an export",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/import/files/{id}": {
+      "put": {
+        "operationId": "put_households_slug_import_files_id",
+        "summary": "Send the bytes of an export from ?offset on (at most 16 MiB a request)",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/import/items": {
+      "get": {
+        "operationId": "get_households_slug_import_items",
+        "summary": "Entries of the caller's imports with one ?outcome, with the copies that weren't used",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/import/items/accept": {
+      "post": {
+        "operationId": "post_households_slug_import_items_accept",
+        "summary": "Bring in entries that an import held back",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/import/items/file": {
+      "get": {
+        "operationId": "get_households_slug_import_items_file",
+        "summary": "Something unreadable that was too large for its row, by ?sha256",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/import/runs": {
+      "get": {
+        "operationId": "get_households_slug_import_runs",
+        "summary": "The caller's own imports",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_import_runs",
+        "summary": "Import uploaded exports, or dry-run them; answers with the report",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/import/runs/{id}": {
+      "get": {
+        "operationId": "get_households_slug_import_runs_id",
+        "summary": "One of the caller's imports, with its report",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/invitations": {
+      "get": {
+        "operationId": "get_households_slug_invitations",
+        "summary": "Open invitations (owner only)",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_invitations",
+        "summary": "Invite someone (owner only)",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/invitations/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_invitations_id",
+        "summary": "Withdraw an invitation",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/light-devices": {
+      "get": {
+        "operationId": "get_households_slug_light_devices",
+        "summary": "List light devices, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_light_devices",
+        "summary": "Create a light device (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/light-devices/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_light_devices_id",
+        "summary": "Delete a light device: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_light_devices_id",
+        "summary": "Read a light device",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_light_devices_id",
+        "summary": "Edit a light device; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/light-devices/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_light_devices_id_links",
+        "summary": "Remove a link from a light device",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_light_devices_id_links",
+        "summary": "Link a light device to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/light-devices/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_light_devices_id_restore",
+        "summary": "Restore a soft-deleted light device",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/light-routines": {
+      "get": {
+        "operationId": "get_households_slug_light_routines",
+        "summary": "List light routines, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_light_routines",
+        "summary": "Create a light routine (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/light-routines/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_light_routines_id",
+        "summary": "Delete a light routine: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_light_routines_id",
+        "summary": "Read a light routine",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_light_routines_id",
+        "summary": "Edit a light routine; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/light-routines/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_light_routines_id_links",
+        "summary": "Remove a link from a light routine",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_light_routines_id_links",
+        "summary": "Link a light routine to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/light-routines/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_light_routines_id_restore",
+        "summary": "Restore a soft-deleted light routine",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/light-sessions": {
+      "get": {
+        "operationId": "get_households_slug_light_sessions",
+        "summary": "List light sessions, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_light_sessions",
+        "summary": "Create a light session (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/light-sessions/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_light_sessions_id",
+        "summary": "Delete a light session: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_light_sessions_id",
+        "summary": "Read a light session",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_light_sessions_id",
+        "summary": "Edit a light session; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/light-sessions/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_light_sessions_id_links",
+        "summary": "Remove a link from a light session",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_light_sessions_id_links",
+        "summary": "Link a light session to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/light-sessions/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_light_sessions_id_restore",
+        "summary": "Restore a soft-deleted light session",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/members": {
+      "get": {
+        "operationId": "get_households_slug_members",
+        "summary": "A household's members and roles",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/members/{user_id}": {
+      "delete": {
+        "operationId": "delete_households_slug_members_user_id",
+        "summary": "Remove a member, or leave",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_members_user_id",
+        "summary": "Change a member's role (owner only)",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/preferences": {
+      "get": {
+        "operationId": "get_households_slug_preferences",
+        "summary": "The household's shared settings",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "put_households_slug_preferences",
+        "summary": "Replace the household's shared settings",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/program-marks": {
+      "get": {
+        "operationId": "get_households_slug_program_marks",
+        "summary": "List program marks, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_program_marks",
+        "summary": "Create a program mark (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/program-marks/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_program_marks_id",
+        "summary": "Delete a program mark: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_program_marks_id",
+        "summary": "Read a program mark",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_program_marks_id",
+        "summary": "Edit a program mark; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/program-marks/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_program_marks_id_links",
+        "summary": "Remove a link from a program mark",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_program_marks_id_links",
+        "summary": "Link a program mark to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/program-marks/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_program_marks_id_restore",
+        "summary": "Restore a soft-deleted program mark",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/programs": {
+      "get": {
+        "operationId": "get_households_slug_programs",
+        "summary": "List programs, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_programs",
+        "summary": "Create a program (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/programs/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_programs_id",
+        "summary": "Delete a program: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_programs_id",
+        "summary": "Read a program",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_programs_id",
+        "summary": "Edit a program; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/programs/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_programs_id_links",
+        "summary": "Remove a link from a program",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_programs_id_links",
+        "summary": "Link a program to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/programs/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_programs_id_restore",
+        "summary": "Restore a soft-deleted program",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/reminders": {
+      "get": {
+        "operationId": "get_households_slug_reminders",
+        "summary": "List reminders, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_reminders",
+        "summary": "Create a reminder (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/reminders/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_reminders_id",
+        "summary": "Delete a reminder: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_reminders_id",
+        "summary": "Read a reminder",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_reminders_id",
+        "summary": "Edit a reminder; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/reminders/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_reminders_id_links",
+        "summary": "Remove a link from a reminder",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_reminders_id_links",
+        "summary": "Link a reminder to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/reminders/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_reminders_id_restore",
+        "summary": "Restore a soft-deleted reminder",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/search": {
+      "get": {
+        "operationId": "get_households_slug_search",
+        "summary": "Search the records the caller can see",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/share": {
+      "post": {
+        "operationId": "post_households_slug_share",
+        "summary": "Share or unshare many of the caller's own records at once",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/standard-results": {
+      "get": {
+        "operationId": "get_households_slug_standard_results",
+        "summary": "List standard results, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_standard_results",
+        "summary": "Create a standard result (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/standard-results/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_standard_results_id",
+        "summary": "Delete a standard result: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_standard_results_id",
+        "summary": "Read a standard result",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_standard_results_id",
+        "summary": "Edit a standard result; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/standard-results/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_standard_results_id_links",
+        "summary": "Remove a link from a standard result",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_standard_results_id_links",
+        "summary": "Link a standard result to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/standard-results/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_standard_results_id_restore",
+        "summary": "Restore a soft-deleted standard result",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/standards": {
+      "get": {
+        "operationId": "get_households_slug_standards",
+        "summary": "List standards, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_standards",
+        "summary": "Create a standard (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/standards/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_standards_id",
+        "summary": "Delete a standard: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_standards_id",
+        "summary": "Read a standard",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_standards_id",
+        "summary": "Edit a standard; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/standards/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_standards_id_links",
+        "summary": "Remove a link from a standard",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_standards_id_links",
+        "summary": "Link a standard to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/standards/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_standards_id_restore",
+        "summary": "Restore a soft-deleted standard",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/stretch-routines": {
+      "get": {
+        "operationId": "get_households_slug_stretch_routines",
+        "summary": "List stretch routines, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_stretch_routines",
+        "summary": "Create a stretch routine (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/stretch-routines/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_stretch_routines_id",
+        "summary": "Delete a stretch routine: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_stretch_routines_id",
+        "summary": "Read a stretch routine",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_stretch_routines_id",
+        "summary": "Edit a stretch routine; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/stretch-routines/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_stretch_routines_id_links",
+        "summary": "Remove a link from a stretch routine",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_stretch_routines_id_links",
+        "summary": "Link a stretch routine to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/stretch-routines/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_stretch_routines_id_restore",
+        "summary": "Restore a soft-deleted stretch routine",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/stretch-sessions": {
+      "get": {
+        "operationId": "get_households_slug_stretch_sessions",
+        "summary": "List stretch sessions, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_stretch_sessions",
+        "summary": "Create a stretch session (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/stretch-sessions/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_stretch_sessions_id",
+        "summary": "Delete a stretch session: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_stretch_sessions_id",
+        "summary": "Read a stretch session",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_stretch_sessions_id",
+        "summary": "Edit a stretch session; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/stretch-sessions/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_stretch_sessions_id_links",
+        "summary": "Remove a link from a stretch session",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_stretch_sessions_id_links",
+        "summary": "Link a stretch session to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/stretch-sessions/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_stretch_sessions_id_restore",
+        "summary": "Restore a soft-deleted stretch session",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/stretches": {
+      "get": {
+        "operationId": "get_households_slug_stretches",
+        "summary": "List stretches, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_stretches",
+        "summary": "Create a stretch (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/stretches/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_stretches_id",
+        "summary": "Delete a stretch: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_stretches_id",
+        "summary": "Read a stretch",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_stretches_id",
+        "summary": "Edit a stretch; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/stretches/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_stretches_id_links",
+        "summary": "Remove a link from a stretch",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_stretches_id_links",
+        "summary": "Link a stretch to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/stretches/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_stretches_id_restore",
+        "summary": "Restore a soft-deleted stretch",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/supplement-logs": {
+      "get": {
+        "operationId": "get_households_slug_supplement_logs",
+        "summary": "List supplement logs, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_supplement_logs",
+        "summary": "Create a supplement log (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/supplement-logs/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_supplement_logs_id",
+        "summary": "Delete a supplement log: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_supplement_logs_id",
+        "summary": "Read a supplement log",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_supplement_logs_id",
+        "summary": "Edit a supplement log; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/supplement-logs/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_supplement_logs_id_links",
+        "summary": "Remove a link from a supplement log",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_supplement_logs_id_links",
+        "summary": "Link a supplement log to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/supplement-logs/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_supplement_logs_id_restore",
+        "summary": "Restore a soft-deleted supplement log",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/supplement-routines": {
+      "get": {
+        "operationId": "get_households_slug_supplement_routines",
+        "summary": "List supplement routines, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_supplement_routines",
+        "summary": "Create a supplement routine (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/supplement-routines/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_supplement_routines_id",
+        "summary": "Delete a supplement routine: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_supplement_routines_id",
+        "summary": "Read a supplement routine",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_supplement_routines_id",
+        "summary": "Edit a supplement routine; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/supplement-routines/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_supplement_routines_id_links",
+        "summary": "Remove a link from a supplement routine",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_supplement_routines_id_links",
+        "summary": "Link a supplement routine to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/supplement-routines/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_supplement_routines_id_restore",
+        "summary": "Restore a soft-deleted supplement routine",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/supplements": {
+      "get": {
+        "operationId": "get_households_slug_supplements",
+        "summary": "List supplements, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_supplements",
+        "summary": "Create a supplement (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/supplements/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_supplements_id",
+        "summary": "Delete a supplement: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_supplements_id",
+        "summary": "Read a supplement",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_supplements_id",
+        "summary": "Edit a supplement; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/supplements/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_supplements_id_links",
+        "summary": "Remove a link from a supplement",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_supplements_id_links",
+        "summary": "Link a supplement to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/supplements/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_supplements_id_restore",
+        "summary": "Restore a soft-deleted supplement",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/sync/held": {
+      "post": {
+        "operationId": "post_households_slug_sync_held",
+        "summary": "Which of the caller's own recordings and photos are whole on the server's disk, read now (at most 100)",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/sync/match": {
+      "post": {
+        "operationId": "post_households_slug_sync_match",
+        "summary": "Which of the caller's own app ids the server has, had deleted, or never saw (at most 500)",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/training-profiles": {
+      "get": {
+        "operationId": "get_households_slug_training_profiles",
+        "summary": "List training profiles, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_training_profiles",
+        "summary": "Create a training profile (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/training-profiles/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_training_profiles_id",
+        "summary": "Delete a training profile: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_training_profiles_id",
+        "summary": "Read a training profile",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_training_profiles_id",
+        "summary": "Edit a training profile; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/training-profiles/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_training_profiles_id_links",
+        "summary": "Remove a link from a training profile",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_training_profiles_id_links",
+        "summary": "Link a training profile to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/training-profiles/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_training_profiles_id_restore",
+        "summary": "Restore a soft-deleted training profile",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/unified-routines": {
+      "get": {
+        "operationId": "get_households_slug_unified_routines",
+        "summary": "List unified routines, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/unified-routines/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_unified_routines_id",
+        "summary": "Delete a unified routine: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_unified_routines_id",
+        "summary": "Read a unified routine",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/unified-routines/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_unified_routines_id_links",
+        "summary": "Remove a link from a unified routine",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_unified_routines_id_links",
+        "summary": "Link a unified routine to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/unified-routines/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_unified_routines_id_restore",
+        "summary": "Restore a soft-deleted unified routine",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/unified-sessions": {
+      "get": {
+        "operationId": "get_households_slug_unified_sessions",
+        "summary": "List unified sessions, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/unified-sessions/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_unified_sessions_id",
+        "summary": "Delete a unified session: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_unified_sessions_id",
+        "summary": "Read a unified session",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/unified-sessions/{id}/files/{file_id}": {
+      "get": {
+        "operationId": "get_households_slug_unified_sessions_id_files_file_id",
+        "summary": "One of a unified session's files, to those who may open it",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/unified-sessions/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_unified_sessions_id_links",
+        "summary": "Remove a link from a unified session",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_unified_sessions_id_links",
+        "summary": "Link a unified session to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/unified-sessions/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_unified_sessions_id_restore",
+        "summary": "Restore a soft-deleted unified session",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/unified-sessions/{id}/series": {
+      "get": {
+        "operationId": "get_households_slug_unified_sessions_id_series",
+        "summary": "A unified session's route or heart rate as JSON (?role=gps or heart_rate), thinned to ?points (default 1000, at most 5000)",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/weight-routines": {
+      "get": {
+        "operationId": "get_households_slug_weight_routines",
+        "summary": "List weight routines, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_weight_routines",
+        "summary": "Create a weight routine (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/weight-routines/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_weight_routines_id",
+        "summary": "Delete a weight routine: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_weight_routines_id",
+        "summary": "Read a weight routine",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_weight_routines_id",
+        "summary": "Edit a weight routine; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/weight-routines/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_weight_routines_id_links",
+        "summary": "Remove a link from a weight routine",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_weight_routines_id_links",
+        "summary": "Link a weight routine to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/weight-routines/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_weight_routines_id_restore",
+        "summary": "Restore a soft-deleted weight routine",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/weight-workouts": {
+      "get": {
+        "operationId": "get_households_slug_weight_workouts",
+        "summary": "List weight workouts, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_weight_workouts",
+        "summary": "Create a weight workout (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/weight-workouts/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_weight_workouts_id",
+        "summary": "Delete a weight workout: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_weight_workouts_id",
+        "summary": "Read a weight workout",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_weight_workouts_id",
+        "summary": "Edit a weight workout; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/weight-workouts/{id}/files/{file_id}": {
+      "get": {
+        "operationId": "get_households_slug_weight_workouts_id_files_file_id",
+        "summary": "One of a weight workout's files, to those who may open it",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/weight-workouts/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_weight_workouts_id_links",
+        "summary": "Remove a link from a weight workout",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_weight_workouts_id_links",
+        "summary": "Link a weight workout to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/weight-workouts/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_weight_workouts_id_restore",
+        "summary": "Restore a soft-deleted weight workout",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/weight-workouts/{id}/series": {
+      "get": {
+        "operationId": "get_households_slug_weight_workouts_id_series",
+        "summary": "A weight workout's route or heart rate as JSON (?role=gps or heart_rate), thinned to ?points (default 1000, at most 5000)",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/workout-runs": {
+      "get": {
+        "operationId": "get_households_slug_workout_runs",
+        "summary": "List workout runs, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_workout_runs",
+        "summary": "Create a workout run (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/workout-runs/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_workout_runs_id",
+        "summary": "Delete a workout run: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_workout_runs_id",
+        "summary": "Read a workout run",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_workout_runs_id",
+        "summary": "Edit a workout run; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/workout-runs/{id}/files/{file_id}": {
+      "get": {
+        "operationId": "get_households_slug_workout_runs_id_files_file_id",
+        "summary": "One of a workout run's files, to those who may open it",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/workout-runs/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_workout_runs_id_links",
+        "summary": "Remove a link from a workout run",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_workout_runs_id_links",
+        "summary": "Link a workout run to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/workout-runs/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_workout_runs_id_restore",
+        "summary": "Restore a soft-deleted workout run",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/workout-runs/{id}/series": {
+      "get": {
+        "operationId": "get_households_slug_workout_runs_id_series",
+        "summary": "A workout run's route or heart rate as JSON (?role=gps or heart_rate), thinned to ?points (default 1000, at most 5000)",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/workouts": {
+      "get": {
+        "operationId": "get_households_slug_workouts",
+        "summary": "List workouts, with the type's filters and paging",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_workouts",
+        "summary": "Create a workout (a repeated external_id returns the existing one)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/workouts/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_workouts_id",
+        "summary": "Delete a workout: soft by default, ?hard=true removes it for good (people only)",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_households_slug_workouts_id",
+        "summary": "Read a workout",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_workouts_id",
+        "summary": "Edit a workout; expected_version must match, else 409",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/workouts/{id}/links": {
+      "delete": {
+        "operationId": "delete_households_slug_workouts_id_links",
+        "summary": "Remove a link from a workout",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_workouts_id_links",
+        "summary": "Link a workout to another record",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/workouts/{id}/restore": {
+      "post": {
+        "operationId": "post_households_slug_workouts_id_restore",
+        "summary": "Restore a soft-deleted workout",
+        "x-access": "token:write",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/invitations/accept": {
+      "post": {
+        "operationId": "post_invitations_accept",
+        "summary": "Accept an invitation",
+        "x-access": "public, sets cookies"
+      }
+    },
+    "/api/v1/link-targets": {
+      "get": {
+        "operationId": "get_link_targets",
+        "summary": "The caller's equipment shown in CypherLog (?type=equipment, ?q), for CypherLog's key only",
+        "x-access": "token:peer"
+      }
+    },
+    "/api/v1/links": {
+      "get": {
+        "operationId": "get_links",
+        "summary": "A record's links and the records that link to it",
+        "x-access": "token:read"
+      }
+    },
+    "/api/v1/me/devices": {
+      "get": {
+        "operationId": "get_me_devices",
+        "summary": "Trusted devices",
+        "x-access": "session"
+      }
+    },
+    "/api/v1/me/devices/{id}": {
+      "delete": {
+        "operationId": "delete_me_devices_id",
+        "summary": "Forget a trusted device",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/me/nostr-keys": {
+      "get": {
+        "operationId": "get_me_nostr_keys",
+        "summary": "The caller's Nostr keys",
+        "x-access": "session"
+      },
+      "post": {
+        "operationId": "post_me_nostr_keys",
+        "summary": "Add a Nostr key (step-up)",
+        "x-access": "session"
+      }
+    },
+    "/api/v1/me/nostr-keys/{pubkey}": {
+      "delete": {
+        "operationId": "delete_me_nostr_keys_pubkey",
+        "summary": "Remove a Nostr key (step-up)",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "pubkey",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/me/notifications/channels": {
+      "get": {
+        "operationId": "get_me_notifications_channels",
+        "summary": "Notification channels",
+        "x-access": "session"
+      },
+      "post": {
+        "operationId": "post_me_notifications_channels",
+        "summary": "Add a notification channel",
+        "x-access": "session"
+      }
+    },
+    "/api/v1/me/notifications/channels/{id}": {
+      "delete": {
+        "operationId": "delete_me_notifications_channels_id",
+        "summary": "Remove a channel",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_me_notifications_channels_id",
+        "summary": "Change a channel's events or label",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/me/notifications/channels/{id}/test": {
+      "post": {
+        "operationId": "post_me_notifications_channels_id_test",
+        "summary": "Send a test notice",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/me/notifications/channels/{id}/verify": {
+      "post": {
+        "operationId": "post_me_notifications_channels_id_verify",
+        "summary": "Confirm a channel with its test code",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/me/peer-tokens": {
+      "get": {
+        "operationId": "get_me_peer_tokens",
+        "summary": "Tokens for reaching the suite's other apps",
+        "x-access": "session"
+      },
+      "post": {
+        "operationId": "post_me_peer_tokens",
+        "summary": "Store a token for another suite app",
+        "x-access": "session"
+      }
+    },
+    "/api/v1/me/peer-tokens/{id}": {
+      "delete": {
+        "operationId": "delete_me_peer_tokens_id",
+        "summary": "Forget a peer token",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/me/profile": {
+      "get": {
+        "operationId": "get_me_profile",
+        "summary": "The caller's profile",
+        "x-access": "session"
+      },
+      "patch": {
+        "operationId": "patch_me_profile",
+        "summary": "Edit the caller's profile (credential changes need step-up)",
+        "x-access": "session"
+      }
+    },
+    "/api/v1/notifications/nostr-sender": {
+      "get": {
+        "operationId": "get_notifications_nostr_sender",
+        "summary": "The server's notification key",
+        "x-access": "session"
+      }
+    },
+    "/api/v1/peer-cards": {
+      "get": {
+        "operationId": "get_peer_cards",
+        "summary": "Cards from the suite's other apps",
+        "x-access": "token:read"
+      }
+    },
+    "/api/v1/records/{ref}": {
+      "get": {
+        "operationId": "get_records_ref",
+        "summary": "Read any record by its ref",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/mcp": {
+      "post": {
+        "operationId": "post_mcp",
+        "summary": "MCP over HTTP (JSON-RPC), for MCP tokens only",
+        "x-access": "token:read"
+      }
+    }
+  }
+}

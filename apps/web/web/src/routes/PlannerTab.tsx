@@ -1,3 +1,4 @@
+import { words } from "../lib/backend";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FieldLabel, SectionHeader } from "../components/FieldLabel";
 import { useUnsavedChangesWarning } from "../hooks/useUnsavedChangesWarning";
@@ -183,9 +184,9 @@ export function PlannerTab() {
     try {
       await saveProgramMaster(draftMaster);
       setLastSavedFingerprint(fingerprint(draftMaster));
-      setMessage("Weekly planner pushed to your relay.");
+      setMessage(words("Weekly planner pushed to your relay.", "Weekly planner saved."));
     } catch (e) {
-      setPublishError(e instanceof Error ? e.message : "Could not publish weekly planner.");
+      setPublishError(e instanceof Error ? e.message : words("Could not publish weekly planner.", "Could not save the weekly planner."));
     }
   };
 
@@ -197,7 +198,7 @@ export function PlannerTab() {
     <div className="space-y-6">
       <PageHeader
         title="Planner"
-        description="Pick a day, then add workouts from your library. Publish to send the week to your phone, where you can tap a planned workout to run it."
+        description={words("Pick a day, then add workouts from your library. Publish to send the week to your phone, where you can tap a planned workout to run it.", "Pick a day, then add workouts from your library. Save the week and your phone gets it on its next sync, where you can tap a planned workout to run it.")}
         actions={
           <>
             <button type="button" className="btn-ghost text-sm" onClick={() => void reload(true)}>
@@ -209,12 +210,12 @@ export function PlannerTab() {
               disabled={saving || !dirty}
               onClick={() => void onPublish()}
             >
-              {saving ? "Publishing…" : "Publish planner"}
+              {saving ? words("Publishing…", "Saving…") : words("Publish planner", "Save planner")}
             </button>
           </>
         }
       >
-        {dirty ? <p className="text-sm text-amber-700 dark:text-amber-300">Unpublished changes</p> : null}
+        {dirty ? <p className="text-sm text-amber-700 dark:text-amber-300">{words("Unpublished changes", "Unsaved changes")}</p> : null}
         {error ? <p className="text-sm text-red-600">{error}</p> : null}
         {publishError ? <p className="text-sm text-red-600">{publishError}</p> : null}
         {message ? <p className="text-sm text-green-700">{message}</p> : null}
@@ -379,7 +380,7 @@ export function PlannerTab() {
 
           {workouts.length === 0 ? (
             <p className="text-sm text-muted">
-              Build and publish at least one workout on the Workouts page before assigning planner days.
+              {words("Build and publish at least one workout on the Workouts page before assigning planner days.", "Build and save at least one workout on the Workouts page before assigning planner days.")}
             </p>
           ) : (
             <>

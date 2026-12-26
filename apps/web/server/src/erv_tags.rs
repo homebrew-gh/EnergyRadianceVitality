@@ -35,7 +35,7 @@ pub fn is_erv_catalog_d_tag(d_tag: &str) -> bool {
     d_tag == WEIGHT_CATALOG_D_TAG || d_tag == STRETCH_CATALOG_D_TAG || d_tag == CARDIO_CATALOG_D_TAG
 }
 
-fn is_iso_date(date: &str) -> bool {
+pub fn is_iso_date(date: &str) -> bool {
     let b = date.as_bytes();
     b.len() == 10
         && b[4] == b'-'

@@ -512,7 +512,9 @@ fun SettingsDataImportExportScreen(
                 .padding(top = 8.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
-            ImportSectionTitle("Data Interchange", first = true)
+            FullExportSection(keyManager = keyManager)
+            HorizontalDivider(modifier = Modifier.padding(top = 16.dp))
+            ImportSectionTitle("Data Interchange")
             Text(
                 "Use these files and guides when you want an AI assistant, coach, or your own scripts to inspect ERV data or create merge-oriented imports.",
                 style = MaterialTheme.typography.bodySmall,

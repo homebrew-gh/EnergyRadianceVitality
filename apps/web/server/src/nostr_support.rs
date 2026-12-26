@@ -132,7 +132,7 @@ pub fn decrypt_app_content(keys: &Keys, content: &str) -> Result<String, String>
     }
 }
 
-fn is_tombstone_decrypt_error(err: &str) -> bool {
+pub(crate) fn is_tombstone_decrypt_error(err: &str) -> bool {
     err == "tombstone" || err.contains("message empty")
 }
 

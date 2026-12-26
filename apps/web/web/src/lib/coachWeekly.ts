@@ -127,11 +127,13 @@ function endOfDayMs(iso: string): number {
   return new Date(year, month - 1, day, 23, 59, 59).getTime();
 }
 
-export function readWeeklyAutoRun(): boolean {
+/** `unset` is the answer while the person hasn't chosen in this browser. */
+export function readWeeklyAutoRun(unset = true): boolean {
   try {
-    return window.localStorage.getItem(AUTO_RUN_KEY) !== "0";
+    const kept = window.localStorage.getItem(AUTO_RUN_KEY);
+    return kept === null ? unset : kept !== "0";
   } catch {
-    return true;
+    return unset;
   }
 }
 

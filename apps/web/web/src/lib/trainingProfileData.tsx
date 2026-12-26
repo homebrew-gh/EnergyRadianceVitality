@@ -1,3 +1,4 @@
+import { words } from "./backend";
 import {
   createContext,
   useCallback,
@@ -7,7 +8,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ApiError, api } from "./api";
+import { ApiError } from "./api";
+import { useSeen } from "./seen";
 import { APP_DATA_TTL_MS, appDataCacheAgeMs, getAppData } from "./appDataCache";
 import {
   emptyTrainingProfile,
@@ -45,6 +47,7 @@ type TrainingProfileContextValue = {
 const TrainingProfileContext = createContext<TrainingProfileContextValue | null>(null);
 
 export function TrainingProfileProvider({ children }: { children: ReactNode }) {
+  const seen = useSeen();
   const [published, setPublished] = useState<TrainingProfilePayload>(emptyTrainingProfile());
   const [profile, setProfile] = useState<TrainingProfilePayload>(emptyTrainingProfile());
   const [loading, setLoading] = useState(true);
@@ -68,6 +71,7 @@ export function TrainingProfileProvider({ children }: { children: ReactNode }) {
     }
     try {
       const { records } = await getAppData({ force });
+      seen.loaded(records, TRAINING_PROFILE_D_TAG);
       const record = records.find((r) => r.d_tag === TRAINING_PROFILE_D_TAG);
       const payload = record?.plaintext
         ? parseTrainingProfilePayload(record.plaintext)
@@ -105,15 +109,12 @@ export function TrainingProfileProvider({ children }: { children: ReactNode }) {
         ...profile,
         lastModifiedEpochSeconds: Math.floor(Date.now() / 1000),
       };
-      const result = await api.publishAppData({
-        d_tag: TRAINING_PROFILE_D_TAG,
-        plaintext: trainingProfilePayload(toPublish),
-      });
+      const result = await seen.publish(TRAINING_PROFILE_D_TAG, trainingProfilePayload(toPublish));
       applyPublished(toPublish);
       setLastEventId(result.event_id);
       notifyTrainingProfilePublished();
     } catch (e) {
-      const msg = e instanceof ApiError ? e.message : "Could not publish training profile.";
+      const msg = e instanceof ApiError ? e.message : words("Could not publish training profile.", "Could not save. Try again.");
       setError(msg);
       throw e;
     } finally {
@@ -131,16 +132,13 @@ export function TrainingProfileProvider({ children }: { children: ReactNode }) {
           ...partial,
           lastModifiedEpochSeconds: Math.floor(Date.now() / 1000),
         };
-        const result = await api.publishAppData({
-          d_tag: TRAINING_PROFILE_D_TAG,
-          plaintext: trainingProfilePayload(toPublish),
-        });
+        const result = await seen.publish(TRAINING_PROFILE_D_TAG, trainingProfilePayload(toPublish));
         setPublished(toPublish);
         setProfile((draft) => ({ ...draft, ...partial, lastModifiedEpochSeconds: toPublish.lastModifiedEpochSeconds }));
         setLastEventId(result.event_id);
         notifyTrainingProfilePublished();
       } catch (e) {
-        const msg = e instanceof ApiError ? e.message : "Could not publish training profile.";
+        const msg = e instanceof ApiError ? e.message : words("Could not publish training profile.", "Could not save. Try again.");
         setError(msg);
         throw e;
       } finally {

@@ -1,3 +1,4 @@
+import { words } from "../lib/backend";
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import clsx from "clsx";
@@ -5,7 +6,7 @@ import { PageHeader } from "../components/PageHeader";
 import { RoutineFormAlerts } from "../components/RoutineFormAlerts";
 import { WorkoutImportPreviewDialog } from "../components/WorkoutImportPreviewDialog";
 import { RowMenu, type RowMenuAction } from "../components/workoutEditor/RowMenu";
-import { useWorkoutDrafts } from "../hooks/useWorkoutDrafts";
+import { useFreshWorkouts, useWorkoutDrafts } from "../hooks/useWorkoutDrafts";
 import { useTraining } from "../lib/trainingData";
 import { useTrainingHistory } from "../lib/trainingHistoryData";
 import { useTrainingProfile } from "../lib/trainingProfileData";
@@ -29,11 +30,11 @@ function formatPublishedAt(epochSeconds: number | undefined): string {
 function stateDetail(row: WorkoutLibraryRow): string {
   switch (row.state) {
     case "draft":
-      return "Not on your phone yet";
+      return words("Not on your phone yet", "Kept as a draft until you save");
     case "unpublished_changes":
-      return "Your phone has the older version";
+      return words("Your phone has the older version", "Has changes you haven't saved");
     case "published":
-      return `Published ${formatPublishedAt(row.published?.lastModifiedEpochSeconds)}`;
+      return `${words("Published", "Saved")} ${formatPublishedAt(row.published?.lastModifiedEpochSeconds)}`;
   }
 }
 
@@ -53,6 +54,7 @@ export function WorkoutsLibraryPage() {
   const { profile } = useTrainingProfile();
   const [weightLoadUnit] = useWeightLoadUnit();
   const { drafts, updateDrafts, removeDraft } = useWorkoutDrafts();
+  useFreshWorkouts(reload);
   const [query, setQuery] = useState("");
   const [importOpen, setImportOpen] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -94,7 +96,7 @@ export function WorkoutsLibraryPage() {
     setFormError(null);
     setSuccess(null);
     if (!row.published) {
-      if (!window.confirm(`Delete the draft "${label}"? It was never published.`)) return;
+      if (!window.confirm(`Delete the draft "${label}"? It was never ${words("published", "saved")}.`)) return;
       removeDraft(row.id);
       setSuccess(`Deleted the draft "${label}".`);
       return;
@@ -135,7 +137,7 @@ export function WorkoutsLibraryPage() {
     <div className="space-y-5">
       <PageHeader
         title="Workouts"
-        description="Build a workout and publish it. Your phone picks it up on its next sync, ready to run."
+        description={words("Build a workout and publish it. Your phone picks it up on its next sync, ready to run.", "Build a workout and save it. Your phone picks it up on its next sync, ready to run.")}
         actions={
           <div className="flex flex-wrap gap-2">
             <button type="button" className="btn-ghost text-sm" onClick={() => void reload(true)} disabled={loading}>
@@ -180,7 +182,7 @@ export function WorkoutsLibraryPage() {
           <span className="text-xs text-muted">
             {rows.length === 1 ? "1 workout" : `${rows.length} workouts`}
             {rows.some((row) => row.state !== "published")
-              ? ` · ${rows.filter((row) => row.state !== "published").length} not published`
+              ? ` · ${rows.filter((row) => row.state !== "published").length} not ${words("published", "saved")}`
               : ""}
           </span>
         </div>
@@ -189,7 +191,7 @@ export function WorkoutsLibraryPage() {
         ) : rows.length === 0 ? (
           <div className="space-y-3 px-4 py-8 text-center">
             <p className="font-semibold text-heading">No workouts yet</p>
-            <p className="text-sm text-muted">Build your first one. It stays a draft in this browser until you publish it.</p>
+            <p className="text-sm text-muted">{words("Build your first one. It stays a draft in this browser until you publish it.", "Build your first one. It is kept as a draft until you save it.")}</p>
             <Link to="/app/workouts/new" className="btn-primary inline-block text-sm">
               New Workout
             </Link>
@@ -269,8 +271,8 @@ export function WorkoutsLibraryPage() {
             setFormError(null);
             setSuccess(
               imported.length === 1
-                ? `Published imported workout "${imported[0]?.name ?? "workout"}".`
-                : `Published ${imported.length} imported workouts.`,
+                ? `${words("Published", "Saved")} imported workout "${imported[0]?.name ?? "workout"}".`
+                : `${words("Published", "Saved")} ${imported.length} imported workouts.`,
             );
             setImportOpen(false);
           }}

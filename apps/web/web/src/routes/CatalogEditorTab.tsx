@@ -1,3 +1,5 @@
+import { theApp } from "../lib/server/app";
+import { SERVER, words } from "../lib/backend";
 import { CatalogGroupSelect } from "../components/CatalogGroupSelect";
 import { FieldLabel } from "../components/FieldLabel";
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
@@ -119,16 +121,16 @@ export function CatalogEditorTab() {
   };
 
   const syncStatus = syncing
-    ? " · syncing to relay…"
+    ? words(" · syncing to relay…", " · saving…")
     : dirty
-      ? " · queued for relay sync"
+      ? words(" · queued for relay sync", " · waiting to be saved")
       : "";
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Exercises"
-        description="Browse and edit your exercises, stretches and cardio activities. Changes publish to your relay on their own."
+        description={words("Browse and edit your exercises, stretches and cardio activities. Changes publish to your relay on their own.", "Browse and edit your exercises, stretches and cardio activities. Changes are saved on their own.")}
       />
 
       {editor.error ? (
@@ -141,7 +143,7 @@ export function CatalogEditorTab() {
               onClick={() => void retryPublish()}
               disabled={syncing}
             >
-              {syncing ? "Retrying…" : "Retry relay sync"}
+              {syncing ? "Retrying…" : words("Retry relay sync", "Try again")}
             </button>
           ) : null}
         </div>
@@ -164,7 +166,7 @@ export function CatalogEditorTab() {
           disabled={editor.loading || editor.weightDirty || editor.stretchDirty || editor.cardioDirty || editor.weightSyncing || editor.stretchSyncing || editor.cardioSyncing}
           title={
             editor.weightDirty || editor.stretchDirty || editor.cardioDirty
-              ? "Wait for relay sync to finish before refreshing from the relay"
+              ? words("Wait for relay sync to finish before refreshing from the relay", "Wait until your changes are saved")
               : undefined
           }
         >
@@ -188,7 +190,7 @@ export function CatalogEditorTab() {
           </div>
           <div className="text-sm text-muted">
             {count} items
-            {version != null ? ` · relay v${version}` : " · not on relay yet"}
+            {SERVER ? "" : version != null ? ` · relay v${version}` : " · not on relay yet"}
             {syncStatus}
           </div>
         </div>
@@ -282,8 +284,9 @@ export function CatalogEditorTab() {
                   badge={liftRecordBadge(liftStats.get(exercise.id), todayIso)}
                   meta={isBuiltInWeightCatalogId(exercise.id) ? "built-in" : "custom"}
                   onEdit={() => setWeightModal({ ...exercise })}
+                  removal={removalOf("exercise", exercise.id)}
                   onDelete={() => {
-                    if (!confirm(`Remove “${exercise.name}” from the draft catalog?`)) return;
+                    if (!confirm(removalQuestion("exercise", exercise.id, exercise.name))) return;
                     editor.setWeightExercises(
                       editor.weightExercises.filter((item) => item.id !== exercise.id),
                     );
@@ -324,8 +327,9 @@ export function CatalogEditorTab() {
                   }
                   meta={isBuiltInStretchCatalogId(entry.id) ? "built-in" : "custom"}
                   onEdit={() => setStretchModal({ ...entry })}
+                  removal={removalOf("stretch", entry.id)}
                   onDelete={() => {
-                    if (!confirm(`Remove “${entry.name}” from the draft catalog?`)) return;
+                    if (!confirm(removalQuestion("stretch", entry.id, entry.name))) return;
                     editor.setStretchEntries(
                       editor.stretchEntries.filter((item) => item.id !== entry.id),
                     );
@@ -514,6 +518,7 @@ function CatalogRow({
   meta,
   onEdit,
   onDelete,
+  removal = "Delete",
 }: {
   title: string;
   /** Where the title links to, for an exercise with its own stats page. */
@@ -526,6 +531,8 @@ function CatalogRow({
   meta?: string;
   onEdit: () => void;
   onDelete?: () => void;
+  /** What taking it away is called, or null when it can't be. */
+  removal?: string | null;
 }) {
   return (
     <div className="px-4 py-3 flex items-start gap-3">
@@ -561,9 +568,9 @@ function CatalogRow({
         <button type="button" className="btn-ghost text-xs py-1 px-2" onClick={onEdit}>
           Edit
         </button>
-        {onDelete ? (
+        {onDelete && removal ? (
           <button type="button" className="btn-ghost text-xs py-1 px-2" onClick={onDelete}>
-            Delete
+            {removal}
           </button>
         ) : null}
       </div>
@@ -571,15 +578,30 @@ function CatalogRow({
   );
 }
 
+/**
+ * On ERV's own server a built-in entry can't go, because the apps carry it. A changed one can be put
+ * back as it was.
+ */
+function removalOf(type: "exercise" | "stretch", id: string): "Delete" | "Restore" | null {
+  if (!SERVER) return "Delete";
+  const row = theApp().store.find(type, id);
+  return row ? (row.overrides_catalog ? "Restore" : "Delete") : null;
+}
+
+function removalQuestion(type: "exercise" | "stretch", id: string, name: string): string {
+  if (removalOf(type, id) === "Restore") return `Put “${name}” back as it was built in? Your changes to it go.`;
+  return words(`Remove “${name}” from the draft catalog?`, `Delete “${name}”? Workouts you already logged keep it.`);
+}
+
 function EmptyCatalogHint({ kind }: { kind: EditorTab }) {
   return (
     <div className="card p-4 text-sm text-muted space-y-2">
       <p>
         {kind === "weight"
-          ? "No weight exercises match your filter, or the relay catalog has not synced yet."
+          ? words("No weight exercises match your filter, or the relay catalog has not synced yet.", "No weight exercises match your filter.")
           : kind === "stretch"
-            ? "No stretches on the relay yet. Sync ERV on your phone to bootstrap the stretch catalog, or add stretches here and publish."
-            : "No cardio activities on the relay yet. Sync ERV on your phone to bootstrap the cardio catalog."}
+            ? words("No stretches on the relay yet. Sync ERV on your phone to bootstrap the stretch catalog, or add stretches here and publish.", "No stretches match your filter.")
+            : words("No cardio activities on the relay yet. Sync ERV on your phone to bootstrap the cardio catalog.", "No cardio activities match your filter.")}
       </p>
     </div>
   );

@@ -1,3 +1,5 @@
+import { SERVER } from "./backend";
+import { onCoachChosen } from "./server/agents";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type AiContextLevel } from "./api";
 import { buildAnalysisContext } from "./aiContext";
@@ -73,19 +75,25 @@ export function WeeklyCoachProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
-    void api
-      .getAiSettings()
-      .then((settings) => {
-        if (cancelled) return;
-        setAiEnabled(settings.enabled);
-        setModelId(settings.analysis_model_id);
-        setContextLevel(settings.context_level);
-      })
-      .catch(() => {
-        if (!cancelled) setAiEnabled(false);
-      });
+    const read = () =>
+      void api
+        .getAiSettings()
+        .then((settings) => {
+          if (cancelled) return;
+          // Someone else turned the coach on, so nothing of this person's goes until they say so.
+          if (settings.can_edit === false) setAutoRunState(readWeeklyAutoRun(false));
+          setAiEnabled(settings.enabled && (settings.coach ?? "MAPLE") === "MAPLE");
+          setModelId(settings.analysis_model_id);
+          setContextLevel(settings.context_level);
+        })
+        .catch(() => {
+          if (!cancelled) setAiEnabled(false);
+        });
+    read();
+    const stop = SERVER ? onCoachChosen(read) : () => undefined;
     return () => {
       cancelled = true;
+      stop();
     };
   }, []);
 
@@ -175,12 +183,12 @@ export function WeeklyCoachProvider({ children }: { children: ReactNode }) {
         });
         const plaintext = JSON.stringify(payload);
         await api.publishAppData({ d_tag: coachWeeklyDTag(week.weekStart), plaintext });
-        if (readSendToPhone()) {
+        if (!SERVER && readSendToPhone()) {
           await api.publishAppData({ d_tag: COACH_REVIEW_D_TAG, plaintext });
         }
         invalidateAppDataCache();
         await reload(true);
-        set("done", `Your coach update for ${label} is ready${readSendToPhone() ? " and sent to your phone" : ""}.`);
+        set("done", `Your coach update for ${label} is ready${!SERVER && readSendToPhone() ? " and sent to your phone" : ""}.`);
       } catch (err) {
         set(
           "error",

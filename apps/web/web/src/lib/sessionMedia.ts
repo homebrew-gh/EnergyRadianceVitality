@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getAppData } from "./appDataCache";
+import { SERVER } from "./backend";
+import { recordings, theApp, type Recording } from "./server/app";
 import {
   MEDIA_LIBRARY_D_TAG,
   parseMediaLibraryManifest,
@@ -36,6 +38,18 @@ export function sessionMediaForId(
   return items;
 }
 
+/** The server's own recordings, in the place of the pictures the phone used to back up. */
+export function recordingIndex(list: Recording[]): SessionMediaIndex {
+  const index: SessionMediaIndex = new Map();
+  for (const recording of list) {
+    const source = recording.role === "gps" ? MEDIA_SOURCE_CARDIO_ROUTE : MEDIA_SOURCE_HEART_RATE_GRAPH;
+    const id = sessionMediaKey(source, recording.sessionId);
+    const none = { blobUrl: "", blossomOrigin: "", sha256: "", encryptedSha256: "", sizeBytes: 0, contentType: "", encryption: {} as MediaLibraryItem["encryption"] };
+    index.set(id, { ...none, id, source, localId: recording.sessionId, date: recording.date, recording });
+  }
+  return index;
+}
+
 type SessionMediaState =
   | { kind: "loading" }
   | { kind: "ready"; index: SessionMediaIndex }
@@ -47,6 +61,10 @@ export function useSessionMediaLibrary() {
   const load = useCallback(async (force = false) => {
     try {
       const { records } = await getAppData({ force });
+      if (SERVER) {
+        setState({ kind: "ready", index: recordingIndex(recordings(theApp().store)) });
+        return;
+      }
       const mediaRecord = records.find((r) => r.d_tag === MEDIA_LIBRARY_D_TAG);
       if (!mediaRecord?.plaintext) {
         setState({ kind: "ready", index: new Map() });

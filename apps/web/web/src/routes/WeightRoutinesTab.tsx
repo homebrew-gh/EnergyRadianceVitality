@@ -1,3 +1,4 @@
+import { words } from "../lib/backend";
 import { FieldLabel } from "../components/FieldLabel";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -63,7 +64,7 @@ export function WeightRoutinesTab() {
   };
 
   const onDelete = async (routine: WeightRoutine) => {
-    if (!window.confirm(`Delete "${routine.name}"? This publishes an updated list to the relay.`)) {
+    if (!window.confirm(`Delete "${routine.name}"? ${words("This publishes an updated list to the relay.", "It is removed from your phone on its next sync.")}`)) {
       return;
     }
     setFormError(null);
@@ -105,7 +106,7 @@ export function WeightRoutinesTab() {
       setSuccess(
         editingId
           ? "Routine updated. Sync ERV to pick up changes."
-          : "Routine published. Open ERV on your phone and sync to see it under Weight Training → Routines.",
+          : words("Routine published. Open ERV on your phone and sync to see it under Weight Training → Routines.", "Routine saved."),
       );
       resetForm();
     } catch (err) {
@@ -155,7 +156,7 @@ export function WeightRoutinesTab() {
             {editingId ? "Edit weight routine" : "New weight routine"}
           </h3>
           <p className="text-sm text-muted">
-            Add exercises from the library, drag to reorder, then publish.
+            {words("Add exercises from the library, drag to reorder, then publish.", "Add exercises from the library, drag to reorder, then save.")}
           </p>
           <div>
             <label className="label" htmlFor="routine-name">
@@ -210,7 +211,7 @@ export function WeightRoutinesTab() {
           </div>
           <div className="flex flex-wrap gap-2">
             <button type="submit" className="btn-primary" disabled={saving || loading}>
-              {saving ? "Publishing…" : editingId ? "Save changes" : "Publish to relay"}
+              {saving ? words("Publishing…", "Saving…") : editingId ? "Save changes" : words("Publish to relay", "Save routine")}
             </button>
             {editingId ? (
               <button type="button" className="btn-ghost" onClick={resetForm}>

@@ -94,6 +94,60 @@ pub fn resolve_blossom_blob_fetch_url(
     Ok(blob_url_on_origin(&allowed_origins[0], &hash))
 }
 
+/// A Blossom address derived from one configured relay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobOrigin {
+    pub origin: String,
+    pub accept_invalid_tls: bool,
+}
+
+/// Where the export looks for a blob, in order: the stored URL when it is on a
+/// configured relay's address, `/<sha256>` on every such address, and last the
+/// stored URL wherever it is, because the phone can use a Blossom server of its
+/// own. Only for URLs from the user's own signed and encrypted media library,
+/// never for one a request brings. `elsewhere_tls` says whether that last origin
+/// may have a self-signed certificate; the hash is checked either way.
+/// Each entry is (URL, its origin).
+pub fn blob_fetch_candidates(
+    blob_url: &str,
+    sha256_hex: &str,
+    origins: &[BlobOrigin],
+    elsewhere_tls: impl Fn(&str) -> bool,
+) -> Vec<(String, BlobOrigin)> {
+    if !is_sha256_hex(sha256_hex) {
+        return Vec::new();
+    }
+    let hash = sha256_hex.to_ascii_lowercase();
+    let stored = blob_url.trim();
+    let mut out: Vec<(String, BlobOrigin)> = origins
+        .iter()
+        .filter(|o| is_allowed_blossom_blob_url(stored, std::slice::from_ref(&o.origin)))
+        .take(1)
+        .map(|o| (stored.to_string(), o.clone()))
+        .collect();
+    for origin in origins {
+        let url = blob_url_on_origin(&origin.origin, &hash);
+        if !out.iter().any(|(u, _)| *u == url) {
+            out.push((url, origin.clone()));
+        }
+    }
+    if let Some(parsed) = parse_http_url(stored) {
+        if !out.iter().any(|(url, _)| url == stored) {
+            let scheme = if parsed.https { "https" } else { "http" };
+            let origin = format!("{scheme}://{}", parsed.host_header);
+            let accept_invalid_tls = elsewhere_tls(&origin);
+            out.push((
+                stored.to_string(),
+                BlobOrigin {
+                    origin,
+                    accept_invalid_tls,
+                },
+            ));
+        }
+    }
+    out
+}
+
 pub fn check_blossom_status(
     origin: &str,
     accept_invalid_tls: bool,
@@ -492,6 +546,26 @@ fn blob_url_on_origin(origin: &str, sha256_hex: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn export_candidates_try_configured_origins_then_the_stored_address() {
+        let origin = |o: &str, tls| BlobOrigin { origin: o.into(), accept_invalid_tls: tls };
+        let origins = [origin("https://one.example", false), origin("http://two.startos:80", true)];
+        let hash = "b".repeat(64);
+        let candidates = |url: &str| blob_fetch_candidates(url, &hash, &origins, |o| o.contains(".lan"));
+        let urls = |url: &str| -> Vec<String> { candidates(url).into_iter().map(|(u, _)| u).collect() };
+        let one = format!("https://one.example/{hash}");
+        let two = format!("http://two.startos:80/{hash}");
+        assert_eq!(urls(&two), [two.clone(), one.clone()], "the stored URL first, once");
+        // A private Blossom server set on the phone is no configured relay.
+        let private = format!("https://files.lan:8443/{hash}");
+        assert_eq!(urls(&private), [one.clone(), two.clone(), private.clone()]);
+        assert_eq!(candidates(&private)[2].1, origin("https://files.lan:8443", true));
+        assert_eq!(urls("ftp://files.lan/x"), [one.clone(), two.clone()]);
+        let stored = format!("{one}.jpg");
+        assert_eq!(urls(&stored), [stored.clone(), one, two]);
+        assert!(blob_fetch_candidates(&private, "nope", &origins, |_| false).is_empty());
+    }
 
     #[test]
     fn maps_relay_url_to_blossom_origin() {

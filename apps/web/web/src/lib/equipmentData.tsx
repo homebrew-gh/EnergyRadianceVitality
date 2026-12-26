@@ -1,3 +1,4 @@
+import { words } from "./backend";
 import {
   createContext,
   useCallback,
@@ -7,7 +8,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ApiError, api } from "./api";
+import { ApiError } from "./api";
+import { useSeen } from "./seen";
 import { APP_DATA_TTL_MS, appDataCacheAgeMs, getAppData } from "./appDataCache";
 import {
   equipmentDraftFingerprint,
@@ -54,6 +56,7 @@ const EMPTY_PUBLISHED: FitnessEquipmentPayload = {
 };
 
 export function EquipmentProvider({ children }: { children: ReactNode }) {
+  const seen = useSeen();
   const [published, setPublished] = useState<FitnessEquipmentPayload>(EMPTY_PUBLISHED);
   const [gymMembership, setGymMembershipState] = useState(false);
   const [equipment, setEquipmentState] = useState<OwnedEquipmentItem[]>([]);
@@ -83,6 +86,7 @@ export function EquipmentProvider({ children }: { children: ReactNode }) {
     }
     try {
       const { records } = await getAppData({ force });
+      seen.loaded(records, FITNESS_EQUIPMENT_D_TAG);
       const record = records.find((r) => r.d_tag === FITNESS_EQUIPMENT_D_TAG);
       const payload = record?.plaintext
         ? parseFitnessEquipmentPayload(record.plaintext)
@@ -155,15 +159,12 @@ export function EquipmentProvider({ children }: { children: ReactNode }) {
         equipment,
         enabledWeightExercisePackIds,
       };
-      const result = await api.publishAppData({
-        d_tag: FITNESS_EQUIPMENT_D_TAG,
-        plaintext: fitnessEquipmentPayload(payload),
-      });
+      const result = await seen.publish(FITNESS_EQUIPMENT_D_TAG, fitnessEquipmentPayload(payload));
       applyPublished(payload);
       setLastEventId(result.event_id);
       notifyEquipmentPublished();
     } catch (e) {
-      const msg = e instanceof ApiError ? e.message : "Could not publish equipment profile.";
+      const msg = e instanceof ApiError ? e.message : words("Could not publish equipment profile.", "Could not save. Try again.");
       setError(msg);
       throw e;
     } finally {

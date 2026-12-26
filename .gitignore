@@ -21,6 +21,7 @@ apps/web/server/target/
 apps/web/server/data/cookie.key
 apps/web/web/node_modules/
 apps/web/web/dist/
+apps/web/web/dist-server/
 *.tsbuildinfo
 packages/start9/node_modules/
 packages/start9/javascript/
