@@ -13,7 +13,7 @@ have nothing to do with the AI coach's own M0–M5 in `docs/architecture/`.
 | — | Two full exports | `app/`, `apps/web` | Confirmed by Sam, 24 Dec 2026 |
 | M0 | Spec | this repo | **Complete** (closed by Sam, 24 Dec 2026) |
 | M1 | Server core on the shared crate | `server/`, plus crate changes | **Complete** (closed by Sam, 24 Dec 2026) |
-| M2 | Importer, on synthetic exports | `server/` | In review |
+| M2 | Importer, on synthetic exports | `server/` | **Complete** (closed by Sam, 26 Dec 2026) |
 | M3 | Sam's real import | Sam's machine, then the box | Not started |
 | M4 | Web app on the server | `apps/web/web`, `server/` | Not started |
 | M5 | The phone's new database, with no server | `app/` | Not started |
