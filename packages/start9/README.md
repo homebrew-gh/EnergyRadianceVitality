@@ -1,102 +1,44 @@
-<p align="center">
-  <img src="icon.svg" alt="ERV logo" width="21%">
-</p>
+# ERV StartOS package (ERV's own server)
 
-# ERV Web Companion on StartOS
+Runs [`server/`](../../server/), on the shared `homebrew-server` crate, as a `.s9pk` for **StartOS 0.4.x**. The server also serves the
+web app (`VITE_BACKEND=server`). Its data folder is `/data/server` on the `main` volume.
 
-> **Upstream docs:** [Energy Radiance Vitality repository](https://github.com/samcornwell/EnergyRadianceVitality)
->
-> This package wraps the ERV web companion (`apps/web/`). Behavior not described here matches the upstream project.
+It installs over the relay companion (`erv-web` 0.1) as an update and leaves that one's `state.json` and `cookie.key` alone.
 
-Bundles [`apps/web/`](../../apps/web/) into a `.s9pk` for **StartOS 0.4.x**.
+- **Addresses:** the package reads every address StartOS gives the Web UI and passes them to the server (`ERV_PUBLIC_URL`,
+  `ERV_ALSO_URLS`), restarting it when they change.
+- **Actions:** Create First Account, Choose Link Address (which address links use), Reset an Account, Remove Old Key
+  (the two files 0.1 left).
+- **Backups** snapshot the database first and restore through `erv restore`, which makes every device reload.
+- **Maple Proxy** is optional. When it is installed, the server may reach it for the AI coach.
 
-The web UI connects to your **existing Nostr relay** (same nsec + relay as the Android app). It does not bundle a relay. On StartOS, **Haven** is the recommended companion relay because it also exposes Blossom media storage for future ERV image backup features.
+Installing, importing and going back are in [`docs/START9_SERVER.md`](../../docs/START9_SERVER.md).
 
-## Prereqs
+## Build
 
-1. **start-cli** 0.4+ — [packaging guide](https://docs.start9.com/packaging/0.4.0.x/environment-setup.html)
-2. **Node.js 20+**, npm, Docker
-3. **Rust** toolchain (for `erv-web` server binary)
-4. **squashfs-tools** + **squashfs-tools-ng** (`mksquashfs`, `tar2sqfs`)
-
-## Local dev
+Needs start-cli 0.4+, Node.js 22+, Docker, jq, and `squashfs-tools` with `squashfs-tools-ng`. Run it in your own terminal:
 
 ```bash
-# Terminal 1 — backend (serves built SPA from apps/web/web/dist)
-cd apps/web/server && ERV_COOKIE_SECURE=0 cargo run
-
-# Terminal 2 — frontend
-cd apps/web/web && npm install && npm run dev
+RELEASE_NOTES="What changed." ./packages/start9/build.sh
 ```
 
-Open http://localhost:5173 (Vite proxies `/api` to port 3000).
+It installs the web packages fresh, builds the web app, compiles the server inside the image and packs `erv-web_x86_64.s9pk`. StartOS takes a
+sideload as an update only when the version is higher and the developer key is the same, so when the version in
+the current file under `startos/versions/` was already built, `build.sh` raises the number after the colon. It
+keeps the previous `.s9pk` beside the new one, for going back. `SMOKE=1` also runs the image test.
 
-## Build artifacts
-
-From **repo root** (or use the one-shot script below):
-
-```bash
-./packages/start9/scripts/build-artifacts.sh
-```
-
-That builds the web SPA + Rust server and stages `apps/web/.pack/` (binary, dist, Dockerfile).
-
-## Package (when start-cli is installed)
-
-**Run in an external terminal** (not inside Cursor agent) — full builds are CPU-heavy.
-
-One command from repo root:
+## Checks
 
 ```bash
-RELEASE_NOTES="What changed in this build." ./packages/start9/build.sh
-# → packages/start9/erv-web_x86_64.s9pk (version auto-bumped for in-place update)
-```
-
-Each build **bumps the downstream version** (`0.1.2:0` → `0.1.2:1`) so sideloading updates the existing install without uninstalling. Set `SKIP_VERSION_BUMP=1` only for local repacks that will not be installed.
-
-Or step by step (always from repo root):
-
-```bash
-./packages/start9/scripts/build-artifacts.sh
 cd packages/start9
-npm ci && npm run build   # required before make (produces javascript/index.js)
-make x86-import           # → erv-web_x86_64.s9pk (~32 MB)
-make verify               # optional sanity check
+npm run check && npm test
+scripts/build-image-import.sh   # the image alone
+scripts/test-image.sh           # runs it on made-up data
 ```
-
-### Install on your StartOS server
-
-**Sideload (recommended first time):** StartOS web UI → **Sideload** → upload `erv-web_x86_64.s9pk`.
-
-**Build on GitHub instead:** Actions > **Start9 release** > Run workflow builds, bumps and publishes the `.s9pk` as a GitHub release. See [docs/release/GITHUB_RELEASES_AND_OBTAINIUM.md](../../docs/release/GITHUB_RELEASES_AND_OBTAINIUM.md#startos-releases).
-
-**Update an existing install:** Build with `./packages/start9/build.sh` (auto-bumps version), then sideload the new `.s9pk` — no uninstall needed. Or via CLI:
-
-```bash
-start-cli package install erv-web 0.1.2:1 --sideload packages/start9/erv-web_x86_64.s9pk
-```
-
-Use the version printed at the end of `build.sh`.
-
-**CLI install (same LAN):** Add to `~/.startos/config.yaml`:
-
-```yaml
-host: http://your-start9-host.local
-```
-
-Then `cd packages/start9 && make install`.
-
-After install: ERV → **Web UI** → Setup → `/app/routines/weight`, `/app/catalog`, etc.
-
-Audit / troubleshooting: [START9_SCAFFOLD_AUDIT.md](../../docs/architecture/START9_SCAFFOLD_AUDIT.md)
-
-## Layout
 
 | Path | Purpose |
 |------|---------|
-| `startos/` | TypeScript SDK (manifest, main, interfaces) |
-| `scripts/` | Host-build + docker-import pack helpers |
-| `../../apps/web/server/` | Rust Axum backend (NIP-42/44, kind 30078) |
-| `../../apps/web/web/` | React SPA (ERV sun theme) |
-
-Progress checklist: [docs/architecture/START9_COMPANION_V1.md](../../docs/architecture/START9_COMPANION_V1.md)
+| `startos/` | TypeScript SDK (manifest, main, actions, interfaces) |
+| `image/` | The image that builds and runs the server and serves the web app |
+| `scripts/` | Build and pack helpers, and the image test |
+| `instructions.md` | Shown in StartOS |

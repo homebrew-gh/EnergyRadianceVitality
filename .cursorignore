@@ -9,6 +9,7 @@ apps/web/web/node_modules/
 apps/web/web/dist/
 packages/start9/node_modules/
 packages/start9/javascript/
+packages/start9/.pack/
 **/*.s9pk
 
 # Heavy docs — markdown tables can freeze the IDE on some machines

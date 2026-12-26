@@ -18,7 +18,7 @@ have nothing to do with the AI coach's own M0–M5 in `docs/architecture/`.
 | M4 | Web app on the server | `apps/web/web`, `server/` | Built, waiting for Sam |
 | M5 | The phone's new database, with no server | `app/` | Not started |
 | M6 | The phone and the server | `app/` | Not started |
-| M7 | Start9 package and switch-over | `packages/start9` | Not started |
+| M7 | Start9 package and switch-over | `packages/start9` | Package 1.0.0 is on the box (26 Dec 2026); its checks there and the switch-over remain |
 | M8 | Equipment shown in CypherLog | `server/`, `apps/web/web`, `app/`, CypherLog | Not started |
 
 **Order of work:** M1, M2, M3's practice run on Sam's machine, M4, M7's package with M3's real run on the
@@ -134,7 +134,8 @@ Sam runs it. The files stay on Sam's machines. What Claude needs from it, Sam re
 - The package builds from a **new Dockerfile** on the crate's toolchain and runs `erv serve` with the web app, its data on the package volume
   and StartOS backups covering `erv.db`, `files/` and `secrets/`. The build installs the web packages fresh, so an old `node_modules` can't
   break it.
-- Same package id, next major version. Installing over today's leaves the old server's files alone.
+- Same package id, next major version. Installing over today's leaves the old server's files alone. Until M6 the web and the phone don't
+  meet, which Sam chose on 26 Dec 2026: what the phone records meanwhile comes over with M6.
 - **It answers at every address StartOS gives it:** `.local`, each LAN IP, a tunnel or domain, Tor, through `ERV_ALSO_URLS`. Link-local
   and malformed IPv6 addresses are skipped, because one of those put an earlier suite package into a restart loop.
 - An action makes the first account without a shell. **Remove Old Key** removes the old sealed key, after Sam confirms the key is in a signer.
@@ -142,7 +143,7 @@ Sam runs it. The files stay on Sam's machines. What Claude needs from it, Sam re
 - An image test on made-up data covers sign-in and saving at five kinds of address, an import, a backup, and a restore after which a phone
   refills what was missing.
 - On the box: the actions, each address, a StartOS backup and restore, and M3's real run.
-- Rolling back the server is written down and tried on the image. The phone keeps everything throughout, so no rollback needs its data.
+- Rolling back the server is written down (`docs/START9_SERVER.md`) and tried on the image. The phone keeps everything throughout, so no rollback needs its data.
 - **Switch-over:** Sam's phone is connected, shows Everything Is On Your Server, and Sam says the import is verified. After that, Sam decides when
   `apps/web/server` and the relay code are removed, and when to tap Remove Old Copy.
 - Zapstore isn't part of any release here (Sam, 23 Dec 2026).

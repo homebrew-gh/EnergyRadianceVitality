@@ -1,47 +1,48 @@
-# ERV Web Companion
+# ERV
 
-## Documentation
+Your workouts, plans, routines, equipment, goals and body records, on your own StartOS server.
 
-- [ERV project repository](https://github.com/samcornwell/EnergyRadianceVitality) — source code, issue tracker, and architecture notes for the Android app and this web companion.
+The Android app doesn't connect here yet: it works with your relays as before, and keeps everything itself. What it records comes over
+later, and what you change here doesn't reach it yet.
 
-## What you get on StartOS
+## New here
 
-ERV exposes a **Web UI** interface — a browser-based desk for the same health data your Android app uses. Edit exercise catalogs, build weight/stretch/cardio routines, and compose workout circuits, then publish everything to your Nostr relay as encrypted events. Your phone picks up changes after a normal ERV sync.
+1. Before starting the service, run **Create First Account**. It shows your password once, so save it. With your **npub** you can also sign
+   in with your Nostr key.
+2. Start the service, open the **Web UI** and sign in.
 
-If **Haven** is installed on this server, ERV detects it and pre-fills the correct relay URL during setup. Haven is recommended because it also provides Blossom media storage for future ERV image backup features. You can still use any compatible external relay URL manually.
+## Coming from ERV 0.1
 
-## Getting set up
+1. **Before updating**, use **Export everything** in the web app's Settings and in the phone's. Keep both zips, and make a StartOS backup.
+2. Update, and run **Create First Account** with the **npub** your ERV app uses. An import checks it.
+3. Start the service, sign in, and import both zips (below).
+4. When everything is there and your Nostr key is safe in a signer app, run **Remove Old Key**.
 
-1. Optionally install **Haven** on the same StartOS server (recommended for local relay sync and future media backup).
-2. Open the **Web UI** interface from this service page.
-3. On first launch, complete **Setup** with the same **nsec** and **relay URL** you use in the Android ERV app. A **passphrase is optional**: skip to store the nsec unencrypted on this server (the Web UI stays unlocked while the service is running), or set one to encrypt the key and require unlock after idle, Lock, or restart.
-4. If you set a passphrase, unlock when prompted. Existing installs that already sealed a key stay locked until you unlock, recover with the same nsec, or wipe.
+If a browser warns about the address, that device doesn't trust this server's certificate yet. The steps are in
+[Start9's guide](https://docs.start9.com/start-os/trust-ca.html).
 
-If you forget the passphrase, open **Unlock** and choose **I forgot — paste nsec**, then set a new passphrase or none. As a coarser fallback, type **DELETE** in the Web UI to remove the key, or stop the service and run the **Reset companion key** action.
+## Import
 
-The server stores a sealed nsec when a passphrase is set, or a plaintext nsec if you skipped one. It does not store the passphrase.
+Open **Settings**, then **Import**, and choose the zip from the phone's **Export everything** and the one from the old web app. **Check the exports** shows what would come in and changes nothing. You can import newer exports later: nothing is doubled, and anything you
+changed here is kept.
 
-![ERV setup — enter your nsec, optional passphrase, and relay URL](assets/screenshot-setup.svg)
+Both zips hold your health records in plain text. Keep them private.
 
-## Using ERV
+## Addresses
 
-### Web interface
+ERV works at every address StartOS gives its Web UI: `.local` and the LAN IP at home, StartTunnel or a domain away from home, Tor (in Tor
+Browser). Use the `https://` ones: browsers won't keep you signed in over plain `http://`. You sign in once at each. **Choose Link
+Address** only picks which one goes into invitation and password-reset links.
 
-The Web UI opens to setup or unlock, then the main shell with tabs for **Catalog**, **Routines** (Weight / Stretch / Cardio), **Workouts**, and **Settings**.
+## AI coach
 
-![ERV main shell — workout builder, routines, and catalog tabs](assets/screenshot-shell.svg)
+In **Settings** choose Maple, your own agent, or off. For Maple, install Maple Proxy on this server first.
 
-| Tab | Use it to |
-| --- | --- |
-| **Catalog** | Browse and edit weight exercises, stretches, and cardio activities (`erv/catalog/*` on your relay). |
-| **Routines** | Create, edit, and publish weight, stretch, or cardio routines. |
-| **Workouts** | Compose circuit and superset sessions; publish to `erv/workouts/library`. |
-| **Settings** | Relays, optional passphrase, session lock, and remove key. |
+## Locked out
 
-After publishing, open **ERV on your phone → sync**, then check the matching silo (for example **Weight Training → Routines** or **Training → Workouts**).
+Stop the service and run **Reset an Account**. It signs that account out everywhere and gives a one-time link to set a new password. Start
+the service and open the link within 24 hours.
 
-### Quick verification
+## Backups
 
-1. Create a weight routine with two exercises — confirm the success toast shows a Nostr event id.
-2. On Android (same nsec + relay): sync → **Weight Training → Routines** — the routine should appear.
-3. Repeat for a stretch or cardio routine if you use those silos.
+StartOS backups carry everything: the database, recordings, photos and settings. After a restore, every device reloads from the server.

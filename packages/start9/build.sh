@@ -1,39 +1,27 @@
 #!/usr/bin/env bash
-# One-shot Start9 package build from repo root (cwd-independent).
+# Build ERV's StartOS package, from any folder: RELEASE_NOTES="…" ./packages/start9/build.sh
+# StartOS takes a sideload as an update only when its version is higher, so when this version was
+# already built, the number after the colon goes up.
 set -euo pipefail
 
 PKG="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(cd "$PKG/../.." && pwd)"
-
-echo ">> repo root: $ROOT"
-echo ">> building web + server artifacts"
-"$PKG/scripts/build-artifacts.sh"
-
-echo ">> building StartOS SDK bundle"
+OUT="$PKG/erv-web_x86_64.s9pk"
+VERSION_FILE="$PKG/startos/versions/$(sed -nE "s/.*current: v_([0-9_]+),.*/v\\1/p" "$PKG/startos/versions/index.ts" | tr _ .).ts"
+export PATH="$HOME/.local/bin:$PATH"
 cd "$PKG"
-if [[ -f package-lock.json ]]; then
-  npm ci
-else
-  echo ">> no package-lock.json — running npm install"
-  npm install
-fi
-npm run build
 
-if [[ "${SKIP_VERSION_BUMP:-0}" != "1" ]]; then
-  echo ">> bumping package version (update-capable sideload)"
-  chmod +x "$PKG/scripts/bump-version.sh"
-  BUILT_VERSION="$("$PKG/scripts/bump-version.sh" "${RELEASE_NOTES:-${1:-}}")"
-  npm run build
+npm ci
+# BUILT: the version built last, when its file isn't here (the Start9 release on GitHub).
+if [[ -f "$OUT" ]]; then
+  BUILT="$(start-cli s9pk inspect "$OUT" manifest | jq -r .version)"
+  # Kept, because going back means sideloading it.
+  cp -n "$OUT" "${OUT%.s9pk}_${BUILT/:/.}.s9pk"
 fi
+if [[ -n "${BUILT:-}" ]]; then node scripts/bump.mjs "$VERSION_FILE" "$BUILT"; fi
+if [[ -n "${RELEASE_NOTES:-}" ]]; then node scripts/bump.mjs --notes "$VERSION_FILE" "$RELEASE_NOTES"; fi
 
-echo ">> packing x86_64 .s9pk"
 make x86-import
-
-if [[ -z "${BUILT_VERSION:-}" ]]; then
-  CURRENT_EXPORT="$(grep -E '^\s*current:\s*v_' "$PKG/startos/versions/index.ts" | sed -E 's/.*current:\s*(v_[0-9_]+).*/\1/')"
-  PARTS="${CURRENT_EXPORT#v_}"
-  IFS='_' read -r MA MI PA DO <<< "$PARTS"
-  BUILT_VERSION="$(grep -E "^\s*version:\s*'" "$PKG/startos/versions/v${MA}.${MI}.${PA}.${DO}.ts" | sed -E "s/.*'([^']+)'.*/\1/")"
-fi
-echo ">> done: $PKG/erv-web_x86_64.s9pk (erv-web v${BUILT_VERSION})"
-echo ">> update install: start-cli package install erv-web ${BUILT_VERSION} --sideload $PKG/erv-web_x86_64.s9pk"
+make verify
+if [[ -n "${SMOKE:-}" ]]; then scripts/test-image.sh; fi
+echo ">> done: $OUT ($(start-cli s9pk inspect "$OUT" manifest | jq -r .version))"
+echo ">> StartOS, Sideload, and pick that file"

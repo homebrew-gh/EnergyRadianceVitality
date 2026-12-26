@@ -117,6 +117,9 @@ jobs:
           RELEASE_NOTES: ${{ inputs.notes }}
         run: |
           chmod +x packages/start9/build.sh packages/start9/scripts/*.sh
+          # The version released last: build.sh goes past it.
+          BUILT="$(git tag -l 'start9-v*' --sort=-v:refname | head -1 | sed -E 's/^start9-v(.*)\.([0-9]+)$/\1:\2/')"
+          export BUILT
           ./packages/start9/build.sh
 
       - name: Read version
