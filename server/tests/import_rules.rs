@@ -483,3 +483,47 @@ async fn one_bad_entry_stops_nothing() {
     let kept = w.ts.get(&format!("{API}/import/items?outcome=held_back"), b(&w.owner)).await.json["items"].clone();
     assert!(kept.as_array().unwrap().iter().any(|i| i["kept"]["entry"]["id"] == "when"), "{kept}");
 }
+
+/// The app keeps the newest weekly review twice: as the latest one, and in its list of weeks.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_review_kept_twice_is_one_review() {
+    let review = |at: i64, headline: &str| json!({"ervCoachReviewVersion": 1, "generatedAtEpochSeconds": at, "kind": "weekly", "weekStart": "2024-04-29", "review": {"headline": headline}});
+    let of = |latest: Value, week: Value| {
+        let mut p = phone();
+        p.raw.insert(("erv_prefs", "coach_review_json_v1"), latest.to_string());
+        p.raw.insert(("erv_prefs", "coach_weekly_archive_json_v1"), json!({"updates": [week]}).to_string());
+        p.counts.entry("coach_review_latest").or_default().0 = 1;
+        p.counts.entry("coach_weekly_reviews").or_default().0 = 1;
+        p
+    };
+    let w = importer_world();
+    let p = of(review(T, "Up"), review(T, "Up"));
+    for (n, again) in ["written", "already_present"].into_iter().enumerate() {
+        let rep = both(&w, &p, None).await;
+        assert_eq!(listed(&rep, "held_back"), 0, "{:#}", rep["lists"]["held_back"]);
+        assert_eq!(rep["types"]["coach_review_latest"]["outcomes"], json!({again: 1}), "run {n}");
+        assert_eq!(rep["types"]["coach_weekly_reviews"]["outcomes"], json!({"same_in_both": 1}), "run {n}");
+    }
+    // Two that differ: one is written, the other is kept with a reason a person can read.
+    let w = importer_world();
+    let rep = both(&w, &of(review(T + 9, "Newer"), review(T, "Older")), None).await;
+    assert_eq!(rep["lists"]["held_back"], json!([{"source": "phone", "place": "coach_weekly_reviews 1", "why": "another entry has the same id"}]));
+    assert_eq!(get(&w, "coach_review", "week-2024-04-29").await.unwrap()["review"]["headline"], "Newer");
+}
+
+/// The phone leaves out a value that is the app's default; the relay copy spells it out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_default_spelled_out_is_not_a_difference() {
+    let w = importer_world();
+    let mut p = phone();
+    let gear = |id: &str| json!({"id": id, "name": "Moon Bands"});
+    p.raw.insert(("erv_prefs", "owned_equipment_json_v1"), json!([gear("g-1"), gear("g-2")]).to_string());
+    p.counts.entry("equipment").or_default().0 = 2;
+    let mut r = RelayExportBuilder::new();
+    let (mut same, mut other) = (gear("g-1"), gear("g-2"));
+    same["catalogKind"] = json!("MANUAL");
+    other["catalogKind"] = json!("BARBELL");
+    r.record("equipment", "erv/equipment", T, json!({"equipment": [same, other]}));
+    let rep = both(&w, &p, Some(&r)).await;
+    assert_eq!(rep["lists"]["differences"], json!([{"source": "relay", "place": "equipment 2", "why": "catalogKind"}]), "[H2]");
+}

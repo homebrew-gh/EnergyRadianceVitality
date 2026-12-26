@@ -53,6 +53,9 @@ pub struct Plan {
     pub shared_copies: usize,
 }
 
+/// Types with one record per day, week or person. A second entry with the same id can't be another record.
+const ONE_EACH: &[&str] = &["body_day", "coach_review", "training_profile"];
+
 /// Types whose entries say when they were last changed. For the rest the phone's copy is used.
 const TIMED: &[&str] = &["workout", "program", "weight_routine", "program_mark", "body_day", "fast", "heat_cold_session", "standard_result", "training_profile"];
 
@@ -109,6 +112,7 @@ pub fn settle(phone: &Phone, relay: Option<&Relay>, prior: &HashMap<(String, Str
         markers.get(&(i.rtype, id)).copied().filter(|at| *at >= changed_at(i).unwrap_or(0))
     };
 
+    let first: HashMap<(&str, &str), &str> = phone.items.iter().filter(|i| ONE_EACH.contains(&i.rtype)).map(|i| ((i.rtype, i.app_id.as_str()), i.hash.as_str())).collect();
     for i in &phone.items {
         let other = others.remove(&(i.rtype, i.app_id.clone()));
         let mut f = fate("phone", i, "written");
@@ -116,7 +120,7 @@ pub fn settle(phone: &Phone, relay: Option<&Relay>, prior: &HashMap<(String, Str
         let (own, theirs) = (before("phone", i), before("relay", i));
         // A copy settled before with the same content stays as it was settled.
         let told = other.zip(theirs).filter(|(o, b)| b.outcome != "already_present" && b.hash == o.hash).map(|(_, b)| known(&b.outcome));
-        let diff = other.map(|o| map::differing(&i.entry, &o.entry)).unwrap_or_default();
+        let diff = other.map(|o| map::differing(i.rtype, &i.entry, &o.entry)).unwrap_or_default();
         let used = |g: &mut Option<Fate>, o: Option<&Item>| {
             if let (Some(g), Some(o), false) = (g.as_mut(), o, diff.is_empty()) {
                 g.outcome = "other_copy_used";
@@ -127,7 +131,17 @@ pub fn settle(phone: &Phone, relay: Option<&Relay>, prior: &HashMap<(String, Str
         let newer = other.is_some_and(|o| {
             !diff.is_empty() && TIMED.contains(&i.rtype) && o.note.is_none() && changed_at(o).unwrap_or(0) > changed_at(i).unwrap_or(0)
         });
-        if own.is_some_and(|b| matches!(b.outcome.as_str(), "written" | "other_copy_used")) {
+        let twin = i.app_id.split_once('~').filter(|_| ONE_EACH.contains(&i.rtype)).and_then(|(id, _)| first.get(&(i.rtype, id)));
+        if let Some(twin) = twin {
+            // The app keeps the newest weekly review twice.
+            if *twin == i.hash {
+                f.outcome = "same_in_both";
+            } else {
+                f.outcome = "held_back";
+                f.why = Some("another entry has the same id".into());
+                f.kept = Some(content(i));
+            }
+        } else if own.is_some_and(|b| matches!(b.outcome.as_str(), "written" | "other_copy_used")) {
             // Imported before, whichever copy was used then.
             f.outcome = if own.is_some_and(|b| b.hash == i.hash) { "already_present" } else { "changed_since_import" };
             used(&mut g, other);

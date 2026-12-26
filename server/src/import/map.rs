@@ -301,10 +301,10 @@ fn bare(v: &Value) -> Option<Value> {
 /// Fields a relay copy never has in full. They always come from the phone.
 pub const REDUCED: &[&str] = &["gpsTrack", "heartRate", "heartRateExerciseSegments", "photos", "workoutLink", "sessionSummaries"];
 
-/// The fields where a relay copy really says something else. What it only lacks isn't a difference
-/// (SCHEMA §8.3).
-pub fn differing(phone: &Obj, relay: &Obj) -> Vec<String> {
-    let said = |o: &Obj, k: &str| o.get(k).and_then(bare);
+/// The fields where a relay copy really says something else. What it only lacks isn't a difference,
+/// and neither is a default that one copy leaves out (SCHEMA §8.3).
+pub fn differing(rtype: &str, phone: &Obj, relay: &Obj) -> Vec<String> {
+    let said = |o: &Obj, k: &str| o.get(k).and_then(bare).or_else(|| bare(&when_missing(rtype, k)?));
     let all: Vec<String> = relay.keys().filter(|k| !REDUCED.contains(&k.as_str()) && said(phone, k) != said(relay, k)).cloned().collect();
     // Saved again, with nothing changed but the time.
     if all.iter().all(|k| ["lastModifiedEpochSeconds", "updatedAtEpochSeconds"].contains(&k.as_str())) { vec![] } else { all }

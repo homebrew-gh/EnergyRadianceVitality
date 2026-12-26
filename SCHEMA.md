@@ -728,7 +728,8 @@ Entries are matched by type and app id.
 
 **A reduced relay copy never replaces the phone's.** The relay's day logs have no GPS and no heart rate
 samples. To compare fairly the importer reduces the phone's copy the same way first, so only a real
-difference is reported. A copy that differs only in when it was last saved isn't one. The copy that wasn't written is kept in `import_items.other_json`, and the report
+difference is reported. A copy that differs only in when it was last saved isn't one. Neither is a value
+that one copy leaves out because it is the app's default. The copy that wasn't written is kept in `import_items.other_json`, and the report
 lists the fields that differ.
 
 **Deletions stay deleted.** Markers are the phone's (`deletedWorkouts`, `deletedSessionIds` in fasting and
@@ -824,6 +825,7 @@ CREATE TABLE import_items (
   overwrite, because the phone itself will send them (§9.6).
 - **Held back entries** keep their content in `kept_json`, so Sam can accept them later, one by one, or all
   leftovers of a type, without the files: `POST …/import/items/accept`. An accepted entry becomes `written`.
+- The app keeps the newest weekly review in two places. Equal copies are one review; if they differ, the second is held back.
 - The same picture added twice to one day is stored once, and its second id is kept in `extensions_json`.
 - Held back *files* (a photo in no log, a route picture) are only listed. They stay on the phone, on
   Blossom and in the export.
