@@ -1,3 +1,4 @@
+import { words } from "./backend";
 import type { Workout, WorkoutSegment } from "./workoutTraining";
 
 const KEY_PREFIX = "erv-workout-draft:";
@@ -86,6 +87,8 @@ export type SavedWorkoutDraft = {
   name: string;
   segments: WorkoutSegment[];
   savedAtMs: number;
+  /** On ERV's server: the version of the workout these changes were made to, or null for a new one. */
+  baseVersion?: number | null;
 };
 
 export type WorkoutDrafts = Record<string, SavedWorkoutDraft>;
@@ -161,9 +164,9 @@ export function workoutPublishStateLabel(state: WorkoutPublishState): string {
     case "draft":
       return "Draft";
     case "unpublished_changes":
-      return "Unpublished Changes";
+      return words("Unpublished Changes", "Unsaved Changes");
     case "published":
-      return "Published";
+      return words("Published", "Saved");
   }
 }
 

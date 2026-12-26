@@ -1,3 +1,4 @@
+import { words } from "../lib/backend";
 import { useEffect, useId, useState } from "react";
 import { FieldLabel, SectionHeader } from "./FieldLabel";
 import type { CardioCatalogActivity, StretchCatalogEntry, WeightCatalogExercise } from "../lib/catalog";
@@ -109,7 +110,7 @@ export function WorkoutImportPreviewDialog({
     try {
       await onPublish(imported);
     } catch (error) {
-      setPublishError(error instanceof Error ? error.message : "Could not publish the import.");
+      setPublishError(error instanceof Error ? error.message : words("Could not publish the import.", "Could not save the import."));
     }
   };
 
@@ -130,7 +131,7 @@ export function WorkoutImportPreviewDialog({
               Import workouts
             </h3>
             <p className="mt-1 text-sm text-muted">
-              Paste an envelope, preview the diff, then publish. A matching id replaces the saved
+              {words("Paste an envelope, preview the diff, then publish.", "Paste an envelope, preview the diff, then save.")} A matching id replaces the saved
               workout.
             </p>
           </div>
@@ -169,7 +170,7 @@ export function WorkoutImportPreviewDialog({
             Preview import
           </button>
           <button type="button" className="btn-ghost" onClick={() => void onConfirm()} disabled={!canPublish}>
-            {saving ? "Publishing…" : "Publish import"}
+            {saving ? words("Publishing…", "Saving…") : words("Publish import", "Save import")}
           </button>
         </div>
 
@@ -205,8 +206,8 @@ function WorkoutPreviewBlock({ preview }: { preview: WorkoutImportWorkoutPreview
         <h4 className="font-semibold text-heading">{preview.name}</h4>
         <p className="text-sm text-muted">
           {replacing
-            ? `Replaces "${preview.existingName ?? preview.name}". Publishing writes the whole imported workout.`
-            : "New workout. Publishing adds it to the library."}
+            ? `Replaces "${preview.existingName ?? preview.name}". ${words("Publishing", "Saving")} writes the whole imported workout.`
+            : words("New workout. Publishing adds it to the library.", "New workout. Saving adds it to the library.")}
         </p>
       </div>
       {preview.segments.map((segment, index) => (

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { AiSettingsPanel } from "../components/AiSettingsPanel";
 import { BlossomMediaStatus } from "../components/BlossomMediaStatus";
+import { ExportSection } from "../components/ExportSection";
 import { FieldLabel, SectionHeader } from "../components/FieldLabel";
 import { PassphraseFields } from "../components/PassphraseFields";
 import { RemoveAccountForm } from "../components/RemoveAccountForm";
@@ -378,6 +379,8 @@ export function SettingsTab() {
           </button>
         </section>
       ) : null}
+
+      <ExportSection />
 
       <AdvancedSyncDetails />
 

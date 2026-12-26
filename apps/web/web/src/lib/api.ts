@@ -1,3 +1,7 @@
+import { ApiError } from "./apiError";
+
+export { ApiError };
+
 export type DetectedRelayOption = {
   label: string;
   internal: string;
@@ -103,7 +107,13 @@ export type AiSettings = {
   always_show_context_preview: boolean;
   timeout_seconds: number;
   detected_endpoints: DetectedAiEndpoint[];
+  /** On ERV's own server only an admin sets the coach up. */
+  can_edit?: boolean;
+  /** Who this person chose, on ERV's own server. */
+  coach?: CoachChoice;
 };
+
+export type CoachChoice = "MAPLE" | "AGENT" | "OFF";
 
 export type AiSettingsUpdate = {
   enabled: boolean;
@@ -155,14 +165,6 @@ export type WipeBody = {
   confirmation: string;
 };
 
-export class ApiError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
-
 let unauthorizedHandler: (() => void) | null = null;
 
 export function setUnauthorizedHandler(handler: (() => void) | null) {
@@ -205,7 +207,28 @@ async function request<T>(
   return parsed as T;
 }
 
+/** The export zip. Errors come back as JSON, the file as bytes. */
+async function exportEverything(
+  browser: Record<string, string> | null,
+): Promise<{ fileName: string; buffer: ArrayBuffer }> {
+  const res = await fetch("/api/export", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ browser }),
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    if (res.status === 401 && unauthorizedHandler) unauthorizedHandler();
+    throw new ApiError(res.status, body?.error ?? `${res.status} ${res.statusText}`);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1];
+  return { fileName: name ?? "erv-relay-export.zip", buffer: await res.arrayBuffer() };
+}
+
 export const api = {
+  exportEverything,
   health: () => request<{ ok: boolean }>("/api/health"),
   authStatus: () => request<AuthStatus>("/api/auth/status"),
   authSetup: (body: SetupBody) =>
@@ -233,10 +256,11 @@ export const api = {
     request<AiTestResult>("/api/ai/test", { method: "POST", json: body }),
   aiModels: () => request<AiModelsResult>("/api/ai/models"),
   listAppData: () => request<AppDataListResponse>("/api/nostr/app-data"),
-  publishAppData: (body: { d_tag: string; plaintext: string }) =>
+  /** `seen` is the reading the page started from. Only ERV's own server uses it. */
+  publishAppData: ({ d_tag, plaintext }: { d_tag: string; plaintext: string; seen?: string }) =>
     request<{ event_id: string }>("/api/nostr/app-data", {
       method: "POST",
-      json: body,
+      json: { d_tag, plaintext },
     }),
   relayConnection: () =>
     request<{ connected: boolean; message?: string | null }>(

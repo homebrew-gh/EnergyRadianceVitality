@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import android.net.Uri
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKeys
+import com.erv.app.fullexport.SecureSettings
 import fr.acinq.secp256k1.Secp256k1
 
 /**
@@ -272,6 +273,23 @@ class KeyManager(context: Context) {
             .remove(KEY_SAVED_RELAY_URLS)
             .remove(KEY_AMBER_PACKAGE)
             .apply()
+    }
+
+    /**
+     * What "Export everything" may take from the encrypted store. Reads only; unlike the getters
+     * above it never migrates or rewrites a value. Keys not named here are left out by default.
+     */
+    fun settingsForFullExport(): SecureSettings {
+        val exported = setOf(
+            KEY_PUBKEY, KEY_LOGIN_METHOD, KEY_AMBER_PACKAGE,
+            KEY_RELAY_URL_LEGACY, KEY_RELAY_URLS, KEY_SOCIAL_RELAY_URLS, KEY_SAVED_RELAY_URLS,
+        )
+        val all = prefs.all
+        return SecureSettings(
+            values = all.filterKeys { it in exported },
+            leftOutKeys = (all.keys - exported).sorted(),
+            secrets = listOfNotNull(all[KEY_NSEC] as? String),
+        )
     }
 
     companion object {

@@ -1,3 +1,4 @@
+import { SERVER, words } from "./backend";
 import {
   createContext,
   useCallback,
@@ -8,7 +9,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ApiError, api, type AppDataRecord } from "./api";
+import { ApiError, type AppDataRecord } from "./api";
+import { useSeen } from "./seen";
 import { APP_DATA_TTL_MS, appDataCacheAgeMs, getAppData } from "./appDataCache";
 import {
   CARDIO_CATALOG_D_TAG,
@@ -95,6 +97,7 @@ function initialCardioDraft(records: AppDataRecord[]) {
 }
 
 export function CatalogEditorProvider({ children }: { children: ReactNode }) {
+  const seen = useSeen();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastEventId, setLastEventId] = useState<string | null>(null);
@@ -136,11 +139,13 @@ export function CatalogEditorProvider({ children }: { children: ReactNode }) {
       !force &&
       appDataCacheAgeMs() != null &&
       appDataCacheAgeMs()! < APP_DATA_TTL_MS;
-    if (!cacheFresh) {
+    // ERV's own server is read again after each save, with the list left on the screen.
+    if (!cacheFresh && !(SERVER && weightExercisesRef.current.length)) {
       setLoading(true);
     }
     try {
       const { records } = await getAppData({ force });
+      seen.loaded(records, WEIGHT_CATALOG_D_TAG, STRETCH_CATALOG_D_TAG, CARDIO_CATALOG_D_TAG);
       const weight = initialWeightDraft(records);
       const stretch = initialStretchDraft(records);
       const cardio = initialCardioDraft(records);
@@ -166,7 +171,7 @@ export function CatalogEditorProvider({ children }: { children: ReactNode }) {
       setCardioDirty(false);
     } catch (e) {
       setError(
-        e instanceof ApiError ? e.message : "Could not load catalogs from relay.",
+        e instanceof ApiError ? e.message : words("Could not load catalogs from relay.", "Could not load the catalogs."),
       );
     } finally {
       setLoading(false);
@@ -192,6 +197,12 @@ export function CatalogEditorProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  /** After a save on ERV's own server: a deleted change to a built-in entry shows the built-in one again. */
+  const settle = useCallback(async () => {
+    const waiting = [weightPublishTimer, stretchPublishTimer, cardioPublishTimer].some((t) => t.current != null);
+    if (SERVER && !waiting) await reload(true);
+  }, [reload]);
+
   const publishWeightCatalog = useCallback(async () => {
     if (weightPublishTimer.current != null) {
       window.clearTimeout(weightPublishTimer.current);
@@ -203,10 +214,7 @@ export function CatalogEditorProvider({ children }: { children: ReactNode }) {
     const version = weightVersionRef.current;
     try {
       const nextVersion = nextCatalogVersion(version);
-      const result = await api.publishAppData({
-        d_tag: WEIGHT_CATALOG_D_TAG,
-        plaintext: serializeWeightCatalog(exercises, nextVersion),
-      });
+      const result = await seen.publish(WEIGHT_CATALOG_D_TAG, serializeWeightCatalog(exercises, nextVersion));
       setWeightVersion(nextVersion);
       setWeightDirty(false);
       setLastEventId(result.event_id);
@@ -216,16 +224,17 @@ export function CatalogEditorProvider({ children }: { children: ReactNode }) {
         catalogVersion: Math.max(prev.catalogVersion ?? 0, nextVersion),
       }));
       notifyCatalogPublished();
+      await settle();
     } catch (e) {
       setWeightDirty(true);
       setError(
-        e instanceof ApiError ? e.message : "Could not publish weight catalog.",
+        e instanceof ApiError ? e.message : words("Could not publish weight catalog.", "Could not save. Try again."),
       );
       throw e;
     } finally {
       setWeightSyncing(false);
     }
-  }, []);
+  }, [settle]);
 
   const publishStretchCatalog = useCallback(async () => {
     if (stretchPublishTimer.current != null) {
@@ -238,10 +247,7 @@ export function CatalogEditorProvider({ children }: { children: ReactNode }) {
     const version = stretchVersionRef.current;
     try {
       const nextVersion = nextCatalogVersion(version);
-      const result = await api.publishAppData({
-        d_tag: STRETCH_CATALOG_D_TAG,
-        plaintext: serializeStretchCatalog(entries, nextVersion),
-      });
+      const result = await seen.publish(STRETCH_CATALOG_D_TAG, serializeStretchCatalog(entries, nextVersion));
       setStretchVersion(nextVersion);
       setStretchDirty(false);
       setLastEventId(result.event_id);
@@ -251,16 +257,17 @@ export function CatalogEditorProvider({ children }: { children: ReactNode }) {
         catalogVersion: Math.max(prev.catalogVersion ?? 0, nextVersion),
       }));
       notifyCatalogPublished();
+      await settle();
     } catch (e) {
       setStretchDirty(true);
       setError(
-        e instanceof ApiError ? e.message : "Could not publish stretch catalog.",
+        e instanceof ApiError ? e.message : words("Could not publish stretch catalog.", "Could not save. Try again."),
       );
       throw e;
     } finally {
       setStretchSyncing(false);
     }
-  }, []);
+  }, [settle]);
 
   const publishCardioCatalog = useCallback(async () => {
     if (cardioPublishTimer.current != null) {
@@ -273,10 +280,7 @@ export function CatalogEditorProvider({ children }: { children: ReactNode }) {
     const version = cardioVersionRef.current;
     try {
       const nextVersion = nextCatalogVersion(version);
-      const result = await api.publishAppData({
-        d_tag: CARDIO_CATALOG_D_TAG,
-        plaintext: serializeCardioCatalog(activities, nextVersion),
-      });
+      const result = await seen.publish(CARDIO_CATALOG_D_TAG, serializeCardioCatalog(activities, nextVersion));
       setCardioVersion(nextVersion);
       setCardioDirty(false);
       setLastEventId(result.event_id);
@@ -286,16 +290,17 @@ export function CatalogEditorProvider({ children }: { children: ReactNode }) {
         catalogVersion: Math.max(prev.catalogVersion ?? 0, nextVersion),
       }));
       notifyCatalogPublished();
+      await settle();
     } catch (e) {
       setCardioDirty(true);
       setError(
-        e instanceof ApiError ? e.message : "Could not publish cardio catalog.",
+        e instanceof ApiError ? e.message : words("Could not publish cardio catalog.", "Could not save. Try again."),
       );
       throw e;
     } finally {
       setCardioSyncing(false);
     }
-  }, []);
+  }, [settle]);
 
   const scheduleWeightPublish = useCallback(() => {
     if (weightPublishTimer.current != null) {

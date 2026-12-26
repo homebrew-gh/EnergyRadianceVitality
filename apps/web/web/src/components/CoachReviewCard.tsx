@@ -1,6 +1,10 @@
+import { SERVER, words } from "../lib/backend";
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { buildAnalysisContext } from "../lib/aiContext";
-import { api, type AiContextLevel, type AiProvider } from "../lib/api";
+import { api, type AiContextLevel, type AiProvider, type CoachChoice } from "../lib/api";
+import { pastReviews } from "../lib/server/agents";
+import { theApp } from "../lib/server/app";
 import { runCoachReview } from "../lib/coachReviewRun";
 import {
   coachReviewToMarkdown,
@@ -89,6 +93,7 @@ function writeCache(period: string, review: CachedReview) {
 
 export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: CoachReviewCardProps) {
   const [enabled, setEnabled] = useState(false);
+  const [coach, setCoach] = useState<CoachChoice>("MAPLE");
   const [contextLevel, setContextLevel] = useState<AiContextLevel>("STANDARD");
   const [settingsModelId, setSettingsModelId] = useState("");
   const [models, setModels] = useState<string[]>([]);
@@ -129,12 +134,14 @@ export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: Coach
       .getAiSettings()
       .then((settings) => {
         if (cancelled) return;
-        setEnabled(settings.enabled);
+        const chosen = settings.coach ?? "MAPLE";
+        setCoach(chosen);
+        setEnabled(settings.enabled && chosen === "MAPLE");
         setContextLevel(settings.context_level);
         setSettingsModelId(settings.analysis_model_id);
         setProvider(settings.provider);
         setAlwaysPreview(settings.always_show_context_preview);
-        if (settings.enabled) {
+        if (settings.enabled && chosen === "MAPLE") {
           void api
             .aiModels()
             .then((result) => {
@@ -194,11 +201,11 @@ export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: Coach
         promptVersion: meta.promptVersion,
       });
       await api.publishAppData({ d_tag: COACH_REVIEW_D_TAG, plaintext: JSON.stringify(payload) });
-      setSyncStatus("Sent to your phone.");
+      setSyncStatus(words("Sent to your phone.", "Saved."));
     } catch (err) {
       setSyncStatus(
-        `The review is saved here, but sending it to your phone failed: ${
-          err instanceof Error ? err.message : "relay error"
+        `${words("The review is saved here, but sending it to your phone failed", "The review is only in this browser, because saving it failed")}: ${
+          err instanceof Error ? err.message : words("relay error", "no answer")
         }`,
       );
     } finally {
@@ -230,7 +237,7 @@ export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: Coach
         promptVersion: result.promptVersion,
         generatedAt: result.generatedAt,
       });
-      if (sendToPhone) {
+      if (SERVER || sendToPhone) {
         await publishToPhone(result.review, {
           generatedAt: result.generatedAt,
           model: result.model,
@@ -262,6 +269,8 @@ export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: Coach
   };
 
   if (!settingsReady) return null;
+
+  if (SERVER && coach !== "MAPLE") return <OthersReviews coach={coach} />;
 
   if (!enabled) {
     if (hintDismissed) return null;
@@ -372,14 +381,16 @@ export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: Coach
               disabled={syncing}
               onClick={() => void publishToPhone(review, { generatedAt, model, promptVersion })}
             >
-              {syncing ? "Sending…" : "Send to phone"}
+              {syncing ? words("Sending…", "Saving…") : words("Send to phone", "Save again")}
             </button>
           ) : null}
         </div>
       ) : null}
 
+      {SERVER ? <PastReviews /> : null}
+
       <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
-        <label className="flex items-center gap-2" htmlFor="coach-review-send-to-phone">
+        {SERVER ? null : <label className="flex items-center gap-2" htmlFor="coach-review-send-to-phone">
           <input
             id="coach-review-send-to-phone"
             type="checkbox"
@@ -390,9 +401,9 @@ export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: Coach
             }}
           />
           <FieldLabel>Send new reviews to my phone</FieldLabel>
-        </label>
+        </label>}
         {syncStatus ? (
-          <span className={syncStatus.startsWith("Sent") ? "text-success" : "text-error"} role="status">
+          <span className={(syncStatus.startsWith("Sent") || syncStatus === "Saved.") ? "text-success" : "text-error"} role="status">
             {syncStatus}
           </span>
         ) : null}
@@ -506,7 +517,70 @@ function PastWeeklyUpdates({ updates }: { updates: StoredWeeklyUpdate[] }) {
   );
 }
 
-function ReviewBody({ review }: { review: CoachReviewJson }) {
+/** The saved reviews when Maple isn't the coach. */
+function OthersReviews({ coach }: { coach: CoachChoice }) {
+  const { updates } = useWeeklyCoach();
+  const none = updates.length === 0 && pastReviews(theApp().store).length === 0;
+  if (coach === "OFF" && none) return null;
+  return (
+    <section className="card space-y-4 p-5">
+      <div>
+        <h3 className="font-semibold text-heading">Coach review</h3>
+        <p className="mt-1 text-sm text-muted">
+          {coach === "AGENT" ? (
+            <>
+              Your own agent writes these. What it proposes waits for you in{" "}
+              <Link to="/app/approvals" className="font-semibold text-primary">
+                Approvals
+              </Link>
+              .
+            </>
+          ) : (
+            "The coach is off. These are the reviews you already have."
+          )}
+        </p>
+      </div>
+      {none ? <p className="text-sm text-muted">No reviews yet.</p> : null}
+      <PastWeeklyUpdates updates={updates} />
+      <PastReviews />
+    </section>
+  );
+}
+
+/** Reviews saved on this server other than the weekly ones, whoever wrote them. */
+function PastReviews() {
+  const [showAll, setShowAll] = useState(false);
+  const all = pastReviews(theApp().store);
+  if (all.length === 0) return null;
+  return (
+    <div className="space-y-2 border-t border-outline pt-3">
+      <SectionHeader>Past reviews</SectionHeader>
+      <ul className="space-y-2">
+        {(showAll ? all : all.slice(0, PAST_UPDATES_SHOWN)).map((r) => (
+          <li key={r.id}>
+            <details className="rounded-card border border-outline p-3">
+              <summary className="cursor-pointer text-sm">
+                <span className="font-semibold text-heading">{r.label}</span>
+                <span className="text-muted"> · {r.review.headline}</span>
+              </summary>
+              <div className="mt-3">
+                <ReviewBody review={r.review} />
+                <p className="mt-3 text-xs text-muted">{[r.model, r.at && new Date(r.at).toLocaleString()].filter(Boolean).join(" · ")}</p>
+              </div>
+            </details>
+          </li>
+        ))}
+      </ul>
+      {all.length > PAST_UPDATES_SHOWN ? (
+        <button type="button" className="btn-ghost px-2 py-1 text-xs" onClick={() => setShowAll((was) => !was)}>
+          {showAll ? "Show fewer" : `Show all ${all.length}`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+export function ReviewBody({ review }: { review: CoachReviewJson }) {
   const chips: { label: string; value: string; tone: string }[] = [
     { label: "Consistency", value: statusLabel(review.status.consistency), tone: review.status.consistency },
     { label: "Progress", value: statusLabel(review.status.progress), tone: review.status.progress },

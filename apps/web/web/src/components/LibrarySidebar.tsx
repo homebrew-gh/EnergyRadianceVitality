@@ -1,3 +1,4 @@
+import { words } from "../lib/backend";
 import type { ReactNode } from "react";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -318,7 +319,7 @@ export function LibrarySidebar({
         {weightGroups.length === 0 &&
         stretchGroups.length === 0 &&
         cardioGroups.length === 0 ? (
-          <p className="text-sm text-muted p-2">No matches. Sync catalogs from your phone or add entries in Catalog.</p>
+          <p className="text-sm text-muted p-2">{words("No matches. Sync catalogs from your phone or add entries in Catalog.", "No matches. You can add entries on the Exercises page.")}</p>
         ) : null}
       </div>
     </aside>

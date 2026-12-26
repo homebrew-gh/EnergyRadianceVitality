@@ -1,3 +1,4 @@
+import { words } from "../lib/backend";
 import { FieldLabel } from "../components/FieldLabel";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -71,7 +72,7 @@ export function CardioRoutinesTab() {
   };
 
   const onDelete = async (routine: CardioRoutine) => {
-    if (!window.confirm(`Delete "${routine.name}"? This publishes an updated list to the relay.`)) {
+    if (!window.confirm(`Delete "${routine.name}"? ${words("This publishes an updated list to the relay.", "It is removed from your phone on its next sync.")}`)) {
       return;
     }
     setFormError(null);
@@ -116,7 +117,7 @@ export function CardioRoutinesTab() {
       setSuccess(
         editingId
           ? "Cardio routine updated. Sync ERV to pick up changes."
-          : "Cardio routine published. Sync ERV to see it under Cardio → Routines.",
+          : words("Cardio routine published. Sync ERV to see it under Cardio → Routines.", "Cardio routine saved."),
       );
       resetForm();
     } catch (err) {
@@ -131,7 +132,7 @@ export function CardioRoutinesTab() {
     <div className="space-y-4">
       {catalog.length === 0 ? (
         <p className="text-sm text-muted card p-3">
-          No cardio catalog on relay yet. Sync ERV on your phone or{" "}
+          {words("No cardio catalog on relay yet. Sync ERV on your phone or", "No cardio activities yet. Add some, or")}{" "}
           <Link to="/app/exercises" className="underline text-heading">
             edit the catalog
           </Link>
@@ -162,7 +163,7 @@ export function CardioRoutinesTab() {
             {editingId ? "Edit cardio routine" : "New cardio routine"}
           </h3>
           <p className="text-sm text-muted">
-            Build single- or multi-leg cardio templates. Drag legs to reorder, then publish.
+            {words("Build single- or multi-leg cardio templates. Drag legs to reorder, then publish.", "Build single- or multi-leg cardio templates. Drag legs to reorder, then save.")}
           </p>
           <div>
             <label className="label" htmlFor="cardio-routine-name">
@@ -248,7 +249,7 @@ export function CardioRoutinesTab() {
           </div>
           <div className="flex flex-wrap gap-2">
             <button type="submit" className="btn-primary" disabled={saving || loading}>
-              {saving ? "Publishing…" : editingId ? "Save changes" : "Publish to relay"}
+              {saving ? words("Publishing…", "Saving…") : editingId ? "Save changes" : words("Publish to relay", "Save routine")}
             </button>
             {editingId ? (
               <button type="button" className="btn-ghost" onClick={resetForm}>
