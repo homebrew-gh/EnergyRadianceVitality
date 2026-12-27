@@ -24,9 +24,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.erv.app.data.SavedBluetoothDevice
 import com.erv.app.data.SavedBluetoothDeviceKind
-import com.erv.app.cardio.CardioHrSample
 import com.erv.app.cardio.CardioHrScaffolding
 import com.erv.app.data.UserPreferences
+import com.erv.app.local.ErvData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -38,8 +38,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.max
-import kotlin.math.min
 
 private val HR_SERVICE_UUID: UUID = UUID.fromString("0000180D-0000-1000-8000-00805f9b34fb")
 private val HR_MEASUREMENT_UUID: UUID = UUID.fromString("00002A37-0000-1000-8000-00805f9b34fb")
@@ -113,39 +111,9 @@ class HeartRateBleViewModel(application: Application) : AndroidViewModel(applica
     @Volatile
     private var batteryNotifySetupDone = false
 
-    @Volatile
-    private var liveWorkoutRecording = false
-
-    @Volatile
-    private var workoutSamples = 0
-
-    @Volatile
-    private var workoutBpmSum = 0L
-
-    @Volatile
-    private var workoutMinBpm: Int? = null
-
-    @Volatile
-    private var workoutMaxBpm: Int? = null
-
-    private val workoutHrSamples = mutableListOf<CardioHrSample>()
-
-    @Volatile
-    private var composedRunRecording = false
-
-    @Volatile
-    private var composedRunSamples = 0
-
-    @Volatile
-    private var composedRunBpmSum = 0L
-
-    @Volatile
-    private var composedRunMinBpm: Int? = null
-
-    @Volatile
-    private var composedRunMaxBpm: Int? = null
-
-    private val composedRunHrSamples = mutableListOf<CardioHrSample>()
+    private val liveLog by lazy { ErvData.placeNow(getApplication()).liveLog }
+    private val section = HeartRateRecording(HeartRateRecording.SECTION) { liveLog }
+    private val wholeRun = HeartRateRecording(HeartRateRecording.WHOLE_RUN) { liveLog }
 
     val bleHardwareAvailable: Boolean
         get() = getApplication<Application>().packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE) &&
@@ -215,101 +183,36 @@ class HeartRateBleViewModel(application: Application) : AndroidViewModel(applica
         } else true
 
     /**
-     * Call when a cardio or weight **live** session becomes active (timer / live lift started).
-     * Clears in-memory workout HR stats so only samples during that session are summarized.
+     * Call when the live workout [key] is under way. Samples start from zero once per workout; one
+     * that was going on when the app was stopped goes on with the samples it had.
      */
-    fun resetWorkoutRecordingOnLiveStart() {
-        liveWorkoutRecording = true
-        workoutSamples = 0
-        workoutBpmSum = 0L
-        workoutMinBpm = null
-        workoutMaxBpm = null
-        workoutHrSamples.clear()
-    }
+    fun beginWorkoutRecording(key: String) = section.begin(key)
 
-    /**
-     * Drop buffered workout samples (e.g. user cancelled a live session) without attaching to a saved session.
-     */
-    fun discardWorkoutRecording() {
-        liveWorkoutRecording = false
-        workoutSamples = 0
-        workoutBpmSum = 0L
-        workoutMinBpm = null
-        workoutMaxBpm = null
-        workoutHrSamples.clear()
-    }
+    /** A new part of the live workout begins: only its own samples are summarized. */
+    fun resetWorkoutRecordingOnLiveStart() = section.restart()
+
+    /** Drop buffered workout samples (e.g. user cancelled a live session). */
+    fun discardWorkoutRecording() = section.discard()
 
     /**
      * Continuous HR across all storyboard sections in Training → Workout live run.
      *
      * Idempotent: the storyboard's start effect re-runs every time we return from a silo section,
-     * so this MUST NOT wipe the buffer or every prior section's samples would be lost. When a run
-     * genuinely ends the buffer is already cleared (finalize takes it, back/discard clears it), so
-     * a fresh run always starts from an empty buffer.
+     * so this must not wipe the buffer or every prior section's samples would be lost.
      */
-    fun startComposedWorkoutRunRecording() {
-        if (composedRunRecording) return
-        composedRunRecording = true
-        composedRunSamples = 0
-        composedRunBpmSum = 0L
-        composedRunMinBpm = null
-        composedRunMaxBpm = null
-        composedRunHrSamples.clear()
-    }
+    fun startComposedWorkoutRunRecording(sessionId: String) = wholeRun.begin(sessionId)
 
-    fun discardComposedWorkoutRunRecording() {
-        composedRunRecording = false
-        composedRunSamples = 0
-        composedRunBpmSum = 0L
-        composedRunMinBpm = null
-        composedRunMaxBpm = null
-        composedRunHrSamples.clear()
-    }
+    fun discardComposedWorkoutRunRecording() = wholeRun.discard()
 
-    fun takeComposedWorkoutRunHeartRateSummary(): CardioHrScaffolding? {
-        composedRunRecording = false
-        val n = composedRunSamples
-        val sum = composedRunBpmSum
-        val minB = composedRunMinBpm
-        val maxB = composedRunMaxBpm
-        val samplesCopy = composedRunHrSamples.toList()
-        composedRunSamples = 0
-        composedRunBpmSum = 0L
-        composedRunMinBpm = null
-        composedRunMaxBpm = null
-        composedRunHrSamples.clear()
-        if (n <= 0 || minB == null || maxB == null) return null
-        return CardioHrScaffolding(
-            avgBpm = (sum / n).toInt(),
-            minBpm = minB,
-            maxBpm = maxB,
-            samples = samplesCopy
-        )
-    }
+    fun takeComposedWorkoutRunHeartRateSummary(): CardioHrScaffolding? = wholeRun.take()
 
-    /**
-     * Returns avg/min/max for the last live workout and clears the workout buffer.
-     * Does not disconnect the sensor.
-     */
-    fun takeWorkoutHeartRateSummary(): CardioHrScaffolding? {
-        liveWorkoutRecording = false
-        val n = workoutSamples
-        val sum = workoutBpmSum
-        val minB = workoutMinBpm
-        val maxB = workoutMaxBpm
-        val samplesCopy = workoutHrSamples.toList()
-        workoutSamples = 0
-        workoutBpmSum = 0L
-        workoutMinBpm = null
-        workoutMaxBpm = null
-        workoutHrSamples.clear()
-        if (n <= 0 || minB == null || maxB == null) return null
-        return CardioHrScaffolding(
-            avgBpm = (sum / n).toInt(),
-            minBpm = minB,
-            maxBpm = maxB,
-            samples = samplesCopy
-        )
+    /** Returns the last live workout's heart rate and ends its recording. The sensor stays connected. */
+    fun takeWorkoutHeartRateSummary(): CardioHrScaffolding? = section.take()
+
+    /** What was taken could not be saved: it goes on being recorded. */
+    fun giveBack() {
+        section.giveBack()
+        wholeRun.giveBack()
     }
 
     @SuppressLint("MissingPermission")
@@ -653,24 +556,9 @@ class HeartRateBleViewModel(application: Application) : AndroidViewModel(applica
         private fun applyHeartRateSample(bpm: Int) {
             viewModelScope.launch(Dispatchers.Main) {
                 _displayBpm.value = bpm
-                if (liveWorkoutRecording) {
-                    workoutSamples++
-                    workoutBpmSum += bpm
-                    workoutMinBpm = workoutMinBpm?.let { min(it, bpm) } ?: bpm
-                    workoutMaxBpm = workoutMaxBpm?.let { max(it, bpm) } ?: bpm
-                    workoutHrSamples.add(
-                        CardioHrSample(epochSeconds = System.currentTimeMillis() / 1000, bpm = bpm)
-                    )
-                }
-                if (composedRunRecording) {
-                    composedRunSamples++
-                    composedRunBpmSum += bpm
-                    composedRunMinBpm = composedRunMinBpm?.let { min(it, bpm) } ?: bpm
-                    composedRunMaxBpm = composedRunMaxBpm?.let { max(it, bpm) } ?: bpm
-                    composedRunHrSamples.add(
-                        CardioHrSample(epochSeconds = System.currentTimeMillis() / 1000, bpm = bpm)
-                    )
-                }
+                val now = System.currentTimeMillis() / 1000
+                section.add(now, bpm)
+                wholeRun.add(now, bpm)
             }
         }
     }

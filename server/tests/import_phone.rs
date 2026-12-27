@@ -76,6 +76,24 @@ fn every_type_is_found_with_the_id_the_phone_uses() {
     assert_eq!(p.run_heart_rates.iter().map(|r| &r.file.content_sha256).collect::<BTreeSet<_>>().len(), 1, "both parts carried the same recording");
 }
 
+/// The same phone after its data moved to the app's database (`MovedExportTest` in the app). The old
+/// stores are in the file as well, and change nothing.
+#[test]
+fn an_export_made_after_the_move_reads_the_same() {
+    let (_a, before) = phone();
+    let d = tempfile::tempdir().unwrap();
+    let after = read(&golden().with_file_name("phone_moved.zip"), d.path()).unwrap();
+    let list = |p: &Phone| -> BTreeSet<String> {
+        p.items.iter().map(|i| format!("{} {} {} {:?}", i.rtype, i.app_id, json!(i.entry), i.files.iter().map(|f| (f.role, &f.sha256)).collect::<Vec<_>>())).collect()
+    };
+    assert_eq!(list(&before), list(&after));
+    assert!(before.items.len() > 30);
+    assert_eq!(before.counts, after.counts);
+    assert_eq!(before.preferences, after.preferences);
+    assert_eq!(before.deleted.len(), after.deleted.len());
+    assert!(erv::import::zip::Zip::open(&golden().with_file_name("phone_moved.zip")).unwrap().names().any(|n| n.starts_with("before_update/stores/erv_cardio/")));
+}
+
 #[test]
 fn a_changed_export_is_refused() {
     use common::zips::{How, ZipMaker};

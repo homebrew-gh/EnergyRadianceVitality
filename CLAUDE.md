@@ -20,7 +20,7 @@ Run the smallest check that covers what changed (details in `/erv-build-verify`)
 | `app/**` | `./gradlew assembleDebug --no-daemon` and `./gradlew testDebugUnitTest --no-daemon` (the CI gate) |
 | `apps/web/web/**` | `cd apps/web/web && npm run typecheck && npm run build` |
 | `apps/web/server/**` | `cd apps/web/server && cargo build --release` |
-| `packages/start9/**` | `./packages/start9/scripts/build-artifacts.sh` |
+| `packages/start9/**` | `cd packages/start9 && npm run check && npm test`; for the image, `scripts/build-image-import.sh && scripts/test-image.sh` |
 
 Heavy or release steps the user runs in their own terminal, never from the agent unless explicitly asked:
 
@@ -31,5 +31,5 @@ Heavy or release steps the user runs in their own terminal, never from the agent
 ## Files to avoid
 
 - **Secrets:** don't read, print or commit `keystore.properties`, `*.jks` / `*.keystore` / `*.p12`, `.android/`, or `apps/web/server/data/cookie.key`. Use `keystore.properties.example` for the expected keys.
-- **Build outputs:** don't search or read `.gradle/`, `app/build/`, `build/`, `apps/web/.pack/`, `apps/web/server/target/`, `node_modules/`, `dist/`, `packages/start9/javascript/`, or `*.s9pk`.
+- **Build outputs:** don't search or read `.gradle/`, `app/build/`, `build/`, `apps/web/.pack/`, `apps/web/server/target/`, `node_modules/`, `dist/`, `packages/start9/javascript/`, `packages/start9/.pack/`, or `*.s9pk`.
 - **Huge docs:** `docs/archive/PLAN_OF_ACTION.md` and `docs/architecture/WORKOUT_PLAN_EDITOR_SPEC.md`. Grep these for targeted sections instead of reading them whole; start from `docs/PHASES.md`.

@@ -123,9 +123,9 @@
     <string name="settings_cardio_gps_retention_switch">Keep detailed GPS track on device</string>
     <string name="settings_cardio_gps_retention_switch_helper">When off, lat/lon point lists are not stored after a workout is saved. Distance, duration, estimated calories, and elevation gain/loss (when derived from the route) are still kept. Interactive maps, splits, exports, or other future features that need the full path may be limited.</string>
     <string name="settings_cardio_gps_retention_privacy">Your raw GPS points are not included in encrypted cardio logs published to relays—those events only carry summaries. Full tracks exist on your phone only when this setting is on.</string>
-    <string name="settings_cardio_gps_retention_storage_title">Local storage path</string>
-    <string name="settings_cardio_gps_retention_storage_intro">Workout logs (including GPS tracks when kept) live in app-private storage as JSON inside a DataStore file. Typical path:</string>
-    <string name="settings_cardio_gps_retention_backup">You cannot open this file from Downloads. When “Keep detailed GPS track” is on, use Settings → Data Interchange + Backup → Export ERV Backup (All categories) before uninstalling. Android cloud backup does not include ERV app data.</string>
+    <string name="settings_cardio_gps_retention_storage_title">Local storage</string>
+    <string name="settings_cardio_gps_retention_storage_intro">Workout logs (including GPS tracks when kept) live in ERV\'s own database on this phone. Other apps cannot read it.</string>
+    <string name="settings_cardio_gps_retention_backup">When “Keep detailed GPS track” is on, use Settings → Data Interchange + Backup → Export ERV Backup (All categories) before uninstalling. Android cloud backup does not include ERV app data.</string>
     <string name="cardio_timer_gps_allow_location">Allow location for GPS distance</string>
     <string name="cardio_timer_gps_recording">Acquiring GPS…</string>
     <string name="cardio_timer_gps_from_route">From GPS route</string>

@@ -150,6 +150,10 @@ async fn held_reads_the_files() {
     }
     std::fs::write(&p, &good).unwrap();
     assert_eq!(ask(json!([q(&i, &g)])).await, [true]);
+    // [O7] Damaged, and sent again by the phone, it is whole again.
+    std::fs::write(&p, &bad).unwrap();
+    upload(ts, me, "home", &good).await;
+    assert_eq!(ask(json!([q(&i, &g)])).await, [true], "[O7]");
     // Lost by the server and sent again by the phone, it is whole again.
     std::fs::remove_file(&p).unwrap();
     assert_eq!(ask(json!([q(&i, &g)])).await, [false]);
@@ -219,4 +223,55 @@ async fn link_targets_lists_gear_that_is_switched_on() {
     ts.patch(&url("home", "equipment", &bar), b(&w.owner), &json!({"expected_version": 1, "show_in_cypherlog": false})).await;
     ts.delete(&url("home", "equipment", &rack), b(&w.owner)).await;
     assert_eq!(list(peer, "type=equipment").await, Vec::<Value>::new());
+}
+
+/// [O8] A phone that never had an import brings its old unified workouts too, once. Nothing else may make one.
+#[tokio::test]
+async fn the_phone_brings_its_unified_history() {
+    let w = world();
+    let ts = &w.ts;
+    let at = format!("{API}/sync/history");
+    for t in HISTORY {
+        let mut record = body_for(t, 1);
+        record["external_id"] = json!("client:old-1");
+        let body = json!({"type": t, "record": record});
+        assert_eq!(ts.post(&at, web(&w.owner), &body).await.code(), 403, "{t}: not from the web app");
+        let first = ts.post(&at, b(&w.owner), &body).await;
+        assert_eq!(first.code(), 201, "{t}: {}", said(&first));
+        let again = ts.post(&at, b(&w.owner), &body).await;
+        assert_eq!((again.code(), &again.json), (200, &first.json), "{t}");
+        assert_eq!(first.json["visibility"], json!("private"), "[H6] {t}");
+        assert_eq!(matched(ts, b(&w.owner), t, &["old-1"]).await[0]["state"], json!("here"), "{t}");
+        assert_eq!(ts.count(&format!("SELECT count(*) FROM {}", table(t))), 1, "{t}");
+    }
+    // With its recording.
+    let e = json!([detail(ts, &w.owner, "home", "heart_rate", &hr(9, 3)).await]);
+    let mut record = body_for("unified_session", 3);
+    record["external_id"] = json!("client:old-3");
+    record["files"] = e;
+    let r = ts.post(&at, b(&w.owner), &json!({"type": "unified_session", "record": record})).await;
+    assert_eq!((r.code(), r.json["files"].as_array().map(Vec::len)), (201, Some(1)), "{}", said(&r));
+    let bare = body_for("unified_routine", 2);
+    for (t, rec) in [("goal", body_for("goal", 1)), ("unified_routine", bare)] {
+        assert_eq!(ts.post(&at, b(&w.owner), &json!({"type": t, "record": rec})).await.code(), 400, "{t}");
+    }
+}
+
+/// [B1] The counts are the caller's own live records, never anyone else's, shared or not.
+#[tokio::test]
+async fn counts_are_ones_own() {
+    let w = world();
+    let ts = &w.ts;
+    let counts = |c: &'static str| format!("/api/v1/households/{c}/sync/counts");
+    let mine = b(&w.owner);
+    let first = id(&ts.create(mine, "home", "goals", body_for("goal", 1)).await);
+    ts.create(mine, "home", "goals", body_for("goal", 2)).await;
+    ts.create(b(&w.member), "home", "goals", body_for("goal", 3)).await;
+    ts.post(&format!("{API}/share"), b(&w.member), &json!({"visibility": "household", "types": ["goal"]})).await;
+    let r = ts.get(&counts("home"), mine).await;
+    assert_eq!(r.json["counts"].as_object().unwrap().len(), TYPES.len());
+    assert_eq!((&r.json["counts"]["goal"], &r.json["counts"]["workout"]), (&json!(2), &json!(0)), "[B1] {}", said(&r));
+    ts.delete(&url("home", "goal", &first), mine).await;
+    assert_eq!(ts.get(&counts("home"), mine).await.json["counts"]["goal"], json!(1));
+    assert_eq!(ts.get(&counts("nosuch"), mine).await.code(), 404, "[B1]");
 }

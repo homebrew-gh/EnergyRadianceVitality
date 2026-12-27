@@ -5,15 +5,15 @@ description: Builds and ships the ERV StartOS .s9pk package with correct version
 
 # ERV StartOS package
 
-Bundles `apps/web/` (Rust server + React SPA) into a `.s9pk` for **StartOS 0.4.x**. The web UI uses the user's **existing Nostr relay** — it does not bundle a relay.
+Bundles ERV's own server (`server/`) and the web app built for it into a `.s9pk` for **StartOS 0.4.x**. It replaces the relay companion (`apps/web/server`) under the same package id, `erv-web`. Installing, importing and going back: [`docs/START9_SERVER.md`](../../../docs/START9_SERVER.md).
 
 Also see `.cursor/rules/start9-update-package.mdc` (glob rule under `packages/start9/**`).
 
 ## Prereqs
 
 - **start-cli** 0.4+ — [StartOS packaging guide](https://docs.start9.com/packaging/0.4.0.x/environment-setup.html)
-- Node.js 20+, npm, Docker, Rust toolchain
-- **squashfs-tools** + **squashfs-tools-ng** (`mksquashfs`, `tar2sqfs`)
+- Node.js 22+, npm, Docker
+- **squashfs-tools** + **squashfs-tools-ng** (`mksquashfs`, `tar2sqfs`), jq
 
 ## One-shot build (preferred)
 
@@ -27,22 +27,17 @@ RELEASE_NOTES="Short summary of this build." ./packages/start9/build.sh
 
 What `build.sh` does:
 
-1. `./packages/start9/scripts/build-artifacts.sh` — SPA + server → `apps/web/.pack/`
-2. `npm ci && npm run build` in `packages/start9/` — produces `javascript/index.js` (required before `make`)
-3. **`scripts/bump-version.sh`** — bumps downstream revision (`0.1.2:0` → `0.1.2:1`) unless `SKIP_VERSION_BUMP=1`
-4. `make x86-import` — output `packages/start9/erv-web_x86_64.s9pk`
-
-Prints install command at end: `erv-web vX.Y.Z:N`.
+1. Keeps the last built `.s9pk` under its version, and raises the revision (`1.0.0:0` → `1.0.0:1`) if this version was already built
+2. `make x86-import`: installs the web packages fresh, builds the web app, compiles the server inside the image, packs `packages/start9/erv-web_x86_64.s9pk`
+3. With `SMOKE=1`, `scripts/test-image.sh`: runs the image on made-up data
 
 ## Version bump rules
 
 StartOS only upgrades in place when the new package has a **higher version**. Re-sideloading the same version forces uninstall first.
 
-**Wrapper-only changes** (web UI + server binary): bump **downstream** in the current file under `packages/start9/startos/versions/` (e.g. `v0.1.2.0.ts`).
+**Wrapper-only changes** (web UI + server binary): bump **downstream** in the current file under `packages/start9/startos/versions/` (e.g. `v1.0.0.0.ts`).
 
-Edit `releaseNotes.en_US` to describe what changed. `bump-version.sh` updates version string and notes when `RELEASE_NOTES` is set.
-
-Set `SKIP_VERSION_BUMP=1` only for local repacks that will **not** be installed over an existing package.
+Edit `releaseNotes.en_US` to describe what changed. `build.sh` sets the notes when `RELEASE_NOTES` is set.
 
 ## Install / update
 
@@ -51,7 +46,7 @@ Set `SKIP_VERSION_BUMP=1` only for local repacks that will **not** be installed 
 **CLI (same LAN):**
 
 ```bash
-start-cli package install erv-web 0.1.2:1 --sideload packages/start9/erv-web_x86_64.s9pk
+start-cli package install erv-web 1.0.0:1 --sideload packages/start9/erv-web_x86_64.s9pk
 ```
 
 Use the version printed by `build.sh`. ARM hardware: `make arm-import` in `packages/start9/`.
@@ -68,7 +63,7 @@ Then `cd packages/start9 && make install`.
 
 Most ERV bumps are wrapper-only. If user data / store schema must migrate:
 
-1. Rename current version file to match old version (e.g. `v0.1.2.0.ts`)
+1. Rename current version file to match old version (e.g. `v1.0.0.0.ts`)
 2. Add it to `other` in `startos/versions/index.ts`
 3. Create new current version file with `up` / `down` migrations
 
@@ -80,17 +75,16 @@ See [StartOS Versions docs](https://docs.start9.com/packaging/0.4.0.x/versions.h
 |------|---------|
 | `packages/start9/startos/` | TypeScript SDK (manifest, main, interfaces) |
 | `packages/start9/scripts/` | Host-build + docker-import helpers |
-| `apps/web/server/` | Rust Axum backend |
+| `packages/start9/image/` | The image |
+| `server/` | ERV's own server (Rust) |
 | `apps/web/web/` | React SPA |
 
-Progress: [`docs/architecture/START9_COMPANION_V1.md`](../../../docs/architecture/START9_COMPANION_V1.md). Troubleshooting: [`docs/architecture/START9_SCAFFOLD_AUDIT.md`](../../../docs/architecture/START9_SCAFFOLD_AUDIT.md).
 
 ## Do not
 
 - Ship a sideloadable rebuild without bumping version
 - Skip release notes on builds the user will install
 - Run full `build.sh` inside the agent unless explicitly requested
-- Create rootfs under the repo — build uses temp dir; `apps/web/.pack/rootfs/` is in `.cursorignore`
 
 ## Related skill
 

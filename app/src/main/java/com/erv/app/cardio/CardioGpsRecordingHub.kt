@@ -5,15 +5,21 @@ import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import com.erv.app.local.ErvData
+import com.erv.app.local.LiveLog
 import java.io.File
 import java.util.concurrent.Executors
+
+/** The live log of the route being recorded. */
+const val GPS_LIVE_LOG = "gps"
 
 /**
  * Buffer for the active cardio GPS session. The foreground service appends points;
  * the UI observes [pointsFlow] for live distance; the screen layer calls [snapshotAndClear] on stop.
  *
- * Points are also appended to a file in app storage, tagged with the timer's start epoch, so a run
- * whose app was killed keeps the route recorded before the kill ([beginSession] reloads it).
+ * Points are also saved as they come, tagged with the timer's start epoch, so a run whose app was
+ * killed keeps the route recorded before the kill ([beginSession] reloads it). They go to the
+ * database, or to a file while the phone's data hasn't moved there yet.
  */
 object CardioGpsRecordingHub {
 
@@ -33,6 +39,10 @@ object CardioGpsRecordingHub {
     /** Start epoch of the timer these points belong to; [Long.MIN_VALUE] when none. */
     private var sessionEpoch: Long = Long.MIN_VALUE
     private var file: File? = null
+    private var log: LiveLog? = null
+
+    /** What was last taken to be saved, and for which timer. */
+    private var taken: Pair<Long, List<CardioGpsPoint>>? = null
 
     val pointsFlow: StateFlow<List<CardioGpsPoint>> = _pointsFlow.asStateFlow()
 
@@ -46,6 +56,21 @@ object CardioGpsRecordingHub {
         synchronized(lock) {
             if (startEpoch >= 0L && startEpoch == sessionEpoch) return
             points.clear()
+            val live = liveLog(context)
+            if (live != null) {
+                if (startEpoch < 0L) {
+                    sessionEpoch = Long.MIN_VALUE
+                    log = null
+                    live.drop(GPS_LIVE_LOG)
+                } else {
+                    val saved = live.read(GPS_LIVE_LOG, startEpoch.toString())
+                    if (saved != null) points.addAll(decodePoints(saved)) else live.begin(GPS_LIVE_LOG, startEpoch.toString())
+                    sessionEpoch = startEpoch
+                    log = live
+                }
+                _pointsFlow.value = points.toList()
+                return
+            }
             val f = fileFor(context)
             if (startEpoch < 0L) {
                 sessionEpoch = Long.MIN_VALUE
@@ -71,14 +96,18 @@ object CardioGpsRecordingHub {
         }
     }
 
-    /** True when the file holds a route for the timer that started at [startEpoch]. */
+    private fun liveLog(context: Context): LiveLog? = ErvData.placeNow(context).liveLog
+
+    /** True when a route is saved for the timer that started at [startEpoch]. */
     fun hasSavedSession(context: Context, startEpoch: Long): Boolean =
-        runCatching { readHeaderEpoch(fileFor(context)) == startEpoch }.getOrDefault(false)
+        liveLog(context)?.let { it.key(GPS_LIVE_LOG) == startEpoch.toString() } ?: runCatching { readHeaderEpoch(fileFor(context)) == startEpoch }.getOrDefault(false)
 
     fun clear() {
         synchronized(lock) {
             points.clear()
+            taken = null
             _pointsFlow.value = emptyList()
+            log?.drop(GPS_LIVE_LOG)
             forgetFileLocked()
         }
     }
@@ -90,6 +119,7 @@ object CardioGpsRecordingHub {
         synchronized(lock) {
             points.add(point)
             _pointsFlow.value = points.toList()
+            log?.add(GPS_LIVE_LOG, encodePoint(point).trimEnd())
             val f = file ?: return
             val line = encodePoint(point)
             io.execute {
@@ -113,15 +143,23 @@ object CardioGpsRecordingHub {
         synchronized(lock) {
             if (startEpoch == sessionEpoch) return snapshotAndClear()
         }
+        liveLog(context)?.let { live ->
+            return decodePoints(live.read(GPS_LIVE_LOG, startEpoch.toString()) ?: return emptyList())
+        }
         val f = fileFor(context)
         val saved = runCatching { readSavedPoints(f, startEpoch) }.getOrNull() ?: return emptyList()
         io.execute { if (runCatching { readHeaderEpoch(f) }.getOrNull() == startEpoch) f.delete() }
         return saved
     }
 
+    /**
+     * What is saved in the database stays there until the workout is in the log book, or another
+     * recording begins: if the app is stopped in between, the workout is still open and finds it.
+     */
     fun snapshotAndClear(): List<CardioGpsPoint> {
         synchronized(lock) {
             val copy = points.toList()
+            taken = sessionEpoch to copy
             points.clear()
             _pointsFlow.value = emptyList()
             forgetFileLocked()
@@ -129,8 +167,21 @@ object CardioGpsRecordingHub {
         }
     }
 
+    /** What was taken last could not be saved: the next take returns it again. */
+    fun giveBack() {
+        synchronized(lock) {
+            val (epoch, route) = taken ?: return
+            taken = null
+            if (sessionEpoch != Long.MIN_VALUE || route.isEmpty()) return
+            sessionEpoch = epoch
+            points.addAll(route)
+            _pointsFlow.value = points.toList()
+        }
+    }
+
     private fun forgetFileLocked() {
         val f = file
+        log = null
         sessionEpoch = Long.MIN_VALUE
         file = null
         if (f != null) io.execute { f.delete() }

@@ -310,7 +310,9 @@ fun WeightWorkoutSummaryFullScreen(
                     color = Color.White.copy(alpha = 0.9f)
                 )
             }
-            session.heartRate?.let { hr ->
+            val shown = com.erv.app.ui.server.shownWeight(session)
+            shown.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.8f)) }
+            shown.session.heartRate?.let { hr ->
                 val corr = session.heartRateExerciseSegments.map { seg ->
                     val title = library.exerciseById(seg.exerciseId)?.name ?: seg.exerciseId
                     val detail = buildList {

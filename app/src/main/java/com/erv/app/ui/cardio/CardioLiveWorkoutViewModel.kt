@@ -55,8 +55,8 @@ class CardioLiveWorkoutViewModel(application: Application) : AndroidViewModel(ap
 
     /**
      * Picks a live run back up after Android killed the app: the clock runs from the saved start
-     * time, and the notification and GPS (if it was recording) restart. Heart rate samples from
-     * before the kill are not kept; the strap records again once it reconnects.
+     * time, and the notification and GPS (if it was recording) restart. Heart rate goes on
+     * with the samples from before the kill once the strap reconnects.
      */
     private fun restoreSavedSession() {
         val app = getApplication<Application>()

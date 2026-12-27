@@ -6,7 +6,8 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import com.erv.app.local.ErvData
+import com.erv.app.local.ervDataStore
 import com.erv.app.nostr.CatalogStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -22,7 +23,7 @@ import kotlinx.serialization.json.Json
 import com.erv.app.weighttraining.WeightSync
 import java.time.LocalDate
 
-private val Context.weightTrainingDataStore: DataStore<Preferences> by preferencesDataStore(name = "erv_weight_training")
+private val Context.weightTrainingDataStore: DataStore<Preferences> by ervDataStore("erv_weight_training")
 
 class WeightRepository(context: Context) {
 
@@ -126,6 +127,8 @@ class WeightRepository(context: Context) {
         val dateIso = date.toString()
         relaySyncScope.launch {
             runCatching {
+                // Waits for the save this may be part of.
+                ErvData.atomically(appContext) { }
                 currentState().logFor(LocalDate.parse(dateIso))?.let { log ->
                     WeightSync.queueDayLogForRelay(appContext, log)
                 }

@@ -31,6 +31,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.erv.app.ui.components.FieldLabel
 import com.erv.app.data.ThemeMode
@@ -69,6 +70,7 @@ import com.erv.app.reminders.RoutineReminderRepository
 import com.erv.app.reminders.RoutineReminderScheduler
 import com.erv.app.ui.navigation.ErvNavHost
 import com.erv.app.ui.navigation.Routes
+import com.erv.app.sync.ServerSync
 import com.erv.app.ui.navigation.LocalRelayDataSyncInProgress
 import com.erv.app.ui.dashboard.DashboardViewModel
 import com.erv.app.ui.weighttraining.WeightLiveWorkoutViewModel
@@ -171,6 +173,7 @@ class MainActivity : AppCompatActivity() {
             com.erv.app.ui.wellness.WellnessTimerController.requestOpen()
         }
 
+        com.erv.app.local.ErvData.open(this)
         setContent {
             val userPreferences = remember { UserPreferences(this@MainActivity) }
             val themeMode by userPreferences.themeMode.collectAsState(initial = ThemeMode.SYSTEM)
@@ -183,6 +186,7 @@ class MainActivity : AppCompatActivity() {
                 }
             ) {
                 Surface(modifier = Modifier.fillMaxSize()) {
+                  com.erv.app.ui.local.DataGate {
                     ErvApp(
                         keyManager = keyManager,
                         amberHost = amberHost,
@@ -195,6 +199,7 @@ class MainActivity : AppCompatActivity() {
                         navigateToWorkoutRun = navigateToWorkoutRun,
                         pendingCardioImport = pendingCardioImport,
                     )
+                  }
                 }
             }
         }
@@ -501,8 +506,20 @@ private fun MainAppShell(
     val relayPool = remember(signer, trustSelfSignedLanTls) {
         signer?.let { RelayPool(it, RelayOkHttpClient.create(trustSelfSignedLanTls), trustSelfSignedLanTls) }
     }
-    LaunchedEffect(relayPool, signer, keyManager) {
-        SessionMediaBackupRuntime.update(relayPool, signer, keyManager)
+    // Connected to the person's own server, relays carry only what is shared publicly.
+    val onServer by ServerSync.connected.collectAsState()
+    val dataSigner = signer.takeUnless { onServer }
+    LaunchedEffect(relayPool, dataSigner, keyManager) {
+        SessionMediaBackupRuntime.update(relayPool, dataSigner, keyManager)
+    }
+    DisposableEffect(context) {
+        val activity = context as ComponentActivity
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) ServerSync.visible(context, true)
+            if (event == Lifecycle.Event.ON_STOP) ServerSync.visible(context, false)
+        }
+        activity.lifecycle.addObserver(observer)
+        onDispose { activity.lifecycle.removeObserver(observer) }
     }
     var relayUrlsVersion by remember { mutableIntStateOf(0) }
     var relayDataSyncInProgress by remember { mutableStateOf(false) }
@@ -848,18 +865,18 @@ private fun MainAppShell(
     }
     // Re-pull when the user returns. A full history pull is debounced; a recent-window pull still
     // runs so a workout or log from the other device shows up after a short app switch.
-    LaunchedEffect(relayPool, signer) {
+    LaunchedEffect(relayPool, dataSigner) {
         val pool = relayPool ?: return@LaunchedEffect
-        val sig = signer ?: return@LaunchedEffect
+        val sig = dataSigner ?: return@LaunchedEffect
         resumeSignals.collect {
             syncOnResumeOrReconnect(pool, sig)
         }
     }
     // Live push: the relay forwards new app data from the web companion or another device over the
     // open websocket. Restarted when relays change so newly added relays get the subscription.
-    LaunchedEffect(relayPool, signer, relayUrlsVersion) {
+    LaunchedEffect(relayPool, dataSigner, relayUrlsVersion) {
         val pool = relayPool ?: return@LaunchedEffect
-        val sig = signer ?: return@LaunchedEffect
+        val sig = dataSigner ?: return@LaunchedEffect
         val appCtx = context.applicationContext
         runLiveKind30078Subscription(appCtx, pool, sig.publicKey, sig) { latest ->
             val direct = latest.filterKeys { !liveTagNeedsFullPull(it) }
@@ -869,9 +886,9 @@ private fun MainAppShell(
             }
         }
     }
-    LaunchedEffect(relayPool, signer) {
+    LaunchedEffect(relayPool, dataSigner) {
         val pool = relayPool ?: return@LaunchedEffect
-        val sig = signer ?: return@LaunchedEffect
+        val sig = dataSigner ?: return@LaunchedEffect
         while (true) {
             delay(RELAY_DATA_RECENT_POLL_MS)
             if (activityForLifecycle.lifecycle.currentState < Lifecycle.State.RESUMED) continue
@@ -892,16 +909,16 @@ private fun MainAppShell(
         onDispose { relayPool?.disconnect() }
     }
 
-    LaunchedEffect(relayPool, signer, relayUrlsVersion) {
+    LaunchedEffect(relayPool, dataSigner, relayUrlsVersion) {
         TrainingDayLogRelaySync.bindRelay(
             relayPool = relayPool,
-            signer = signer,
-            dataRelayUrls = if (signer != null) keyManager.relayUrlsForKind30078Publish() else emptyList(),
+            signer = dataSigner,
+            dataRelayUrls = if (dataSigner != null) keyManager.relayUrlsForKind30078Publish() else emptyList(),
         )
     }
-    LaunchedEffect(relayPool, signer, relayUrlsVersion) {
+    LaunchedEffect(relayPool, dataSigner, relayUrlsVersion) {
         val pool = relayPool ?: return@LaunchedEffect
-        val sig = signer ?: return@LaunchedEffect
+        val sig = dataSigner ?: return@LaunchedEffect
         delay(1500)
         runRelayDataSync(pool, sig, force = true)
         // Pull remote library/planner state before uploading queued day logs so a stale local
@@ -910,9 +927,9 @@ private fun MainAppShell(
             TrainingDayLogRelaySync.drainPending(context.applicationContext)
         }
     }
-    LaunchedEffect(relayPool, signer, relayUrlsVersion) {
+    LaunchedEffect(relayPool, dataSigner, relayUrlsVersion) {
         val pool = relayPool ?: return@LaunchedEffect
-        val sig = signer ?: return@LaunchedEffect
+        val sig = dataSigner ?: return@LaunchedEffect
         pool.relayStates
             .map { states ->
                 keyManager.relayUrlsForKind30078Publish().any { url ->
@@ -931,9 +948,9 @@ private fun MainAppShell(
             }
     }
     // Sends queued uploads at the pace the data relay allows (rate-limit pauses, backoff).
-    LaunchedEffect(relayPool, signer, relayUrlsVersion) {
+    LaunchedEffect(relayPool, dataSigner, relayUrlsVersion) {
         val pool = relayPool ?: return@LaunchedEffect
-        val sig = signer ?: return@LaunchedEffect
+        val sig = dataSigner ?: return@LaunchedEffect
         val dataRelayConnected = pool.relayStates
             .map { states ->
                 keyManager.relayUrlsForKind30078Publish().any { url ->
@@ -994,9 +1011,9 @@ private fun MainAppShell(
         var sensorTotalsLiveWorkoutKey by rememberSaveable { mutableStateOf<String?>(null) }
         LaunchedEffect(liveWorkoutKey) {
             val key = liveWorkoutKey ?: return@LaunchedEffect
+            heartRateBleViewModel.beginWorkoutRecording(key)
             if (key == sensorTotalsLiveWorkoutKey) return@LaunchedEffect
             sensorTotalsLiveWorkoutKey = key
-            heartRateBleViewModel.resetWorkoutRecordingOnLiveStart()
             cyclingCscBleViewModel.resetWorkoutRecordingOnLiveStart()
             concept2BleViewModel.resetWorkoutRecordingOnLiveStart()
             ftmsBleViewModel.resetWorkoutRecordingOnLiveStart()
@@ -1035,8 +1052,14 @@ private fun MainAppShell(
                 )
             }
             Column(Modifier.fillMaxSize()) {
+                val here by navController.currentBackStackEntryAsState()
+                // Not over a workout, where nothing may be in the way.
+                val strip = !liveWorkoutActive && here?.destination?.route == Routes.DASHBOARD && com.erv.app.ui.server.serverNeedsYou() != null
+                if (strip) {
+                    com.erv.app.ui.server.ServerStrip(onOpen = { navController.navigate(Routes.SERVER) { launchSingleTop = true } }, modifier = Modifier.statusBarsPadding())
+                }
                 ErvNavHost(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).then(if (strip) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier),
                     navController = navController,
                     keyManager = keyManager,
                     amberHost = amberHost,

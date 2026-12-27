@@ -2,12 +2,13 @@ import { setupManifest } from '@start9labs/start-sdk'
 import { installAlert, long, short, updateAlert } from './i18n'
 
 export const manifest = setupManifest({
+  // The relay companion's id, so this installs over it as an update.
   id: 'erv-web',
-  title: 'ERV Web Companion',
+  title: 'ERV',
   license: 'MIT',
-  packageRepo: 'https://github.com/samcornwell/EnergyRadianceVitality',
-  upstreamRepo: 'https://github.com/samcornwell/EnergyRadianceVitality',
-  marketingUrl: 'https://github.com/samcornwell/EnergyRadianceVitality',
+  packageRepo: 'https://github.com/homebrew-gh/EnergyRadianceVitality',
+  upstreamRepo: 'https://github.com/homebrew-gh/EnergyRadianceVitality',
+  marketingUrl: 'https://github.com/homebrew-gh/EnergyRadianceVitality',
   donationUrl: null,
   description: { short, long },
   volumes: ['main'],
@@ -15,7 +16,8 @@ export const manifest = setupManifest({
     main: {
       source: {
         dockerBuild: {
-          workdir: '../../apps/web',
+          dockerfile: 'packages/start9/image/Dockerfile',
+          workdir: '../..',
         },
       },
       arch: ['x86_64', 'aarch64'],
@@ -30,19 +32,9 @@ export const manifest = setupManifest({
     stop: null,
   },
   dependencies: {
-    haven: {
-      description:
-        'Recommended personal Nostr relay for ERV sync. Haven also provides Blossom media storage for future image backup features.',
-      optional: true,
-      s9pk: null,
-      metadata: {
-        title: 'Haven',
-        icon: '../assets/haven.svg',
-      },
-    },
     'maple-proxy': {
       description:
-        'Optional Maple Proxy on this StartOS server. ERV uses it for the AI coach. Prompts leave this server for the Maple enclave and are billed to your Maple account.',
+        'Optional. When installed, the AI coach can use it. What you send leaves this server for the Maple enclave and is billed to your Maple account.',
       optional: true,
       s9pk: null,
       metadata: {

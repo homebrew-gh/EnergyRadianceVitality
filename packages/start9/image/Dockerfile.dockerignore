@@ -1,0 +1,11 @@
+# Only what the image is built from, and nothing private.
+*
+!server/Cargo.toml
+!server/Cargo.lock
+!server/src
+!server/catalogs
+!apps/web/web
+!packages/start9/image/entrypoint.sh
+apps/web/web/node_modules
+apps/web/web/dist
+apps/web/web/dist-server

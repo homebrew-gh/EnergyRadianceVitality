@@ -176,6 +176,7 @@ class RelayPool(
     }
 
     fun subscribe(subscriptionId: String, vararg filters: NostrFilter) {
+        if (PrivateRelays.off && filters.any { PrivateRelays.KIND in it.kinds.orEmpty() }) return
         clients.values.forEach { it.subscribe(subscriptionId, *filters) }
     }
 

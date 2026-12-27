@@ -46,7 +46,7 @@ From repo root:
 ./packages/start9/scripts/build-artifacts.sh
 ```
 
-Builds SPA + server and stages `apps/web/.pack/`.
+Builds the web app for ERV's own server and stages it with the server's source in `packages/start9/.pack/`. Then `scripts/build-image-import.sh` and `scripts/test-image.sh` build and test the image.
 
 ### StartOS `.s9pk` (full package)
 

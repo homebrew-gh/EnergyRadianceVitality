@@ -177,6 +177,8 @@ import com.erv.app.programs.resolveProgramStrategyForDate
 import com.erv.app.programs.weightRoutineForProgramBlock
 import com.erv.app.ui.cardio.CardioElapsedTimerFullScreen
 import com.erv.app.ui.cardio.drainCardioGpsIfNeeded
+import com.erv.app.ui.workouts.CARDIO_TIMER_LIVE
+import com.erv.app.ui.workouts.saveFinishedWorkout
 import com.erv.app.ui.cardio.CardioMultiLegTimerFullScreen
 import com.erv.app.ui.cardio.CardioWorkoutSummaryFullScreen
 import com.erv.app.ui.cardio.OutdoorRuckPackWeightDialog
@@ -1586,11 +1588,8 @@ fun DashboardScreen(
                                 val durationMinutes = max(1, (elapsedSeconds + 59) / 60)
                                 val end = nowEpochSeconds()
                                 val ergSummary = if (isErg) concept2Ble.takeWorkoutSummary() else null
-                                val cscDistance = if (isCycling) {
-                                    cyclingCscBle.takeWorkoutSummary()?.distanceMeters
-                                } else {
-                                    null
-                                }
+                                val cscSummary = if (isCycling) cyclingCscBle.takeWorkoutSummary() else null
+                                val cscDistance = cscSummary?.distanceMeters
                                 val ergMetrics = ergSummary?.let { s ->
                                     CardioErgMetrics(
                                         avgPowerWatts = s.avgPowerWatts,
@@ -1619,9 +1618,17 @@ fun DashboardScreen(
                                     cardioRepository.currentState(),
                                     weightKg
                                 )
+                                saveFinishedWorkout(
+                                    context.applicationContext,
+                                    heartRateBle,
+                                    CARDIO_TIMER_LIVE,
+                                    giveBack = {
+                                        concept2Ble.giveBack(ergSummary)
+                                        cyclingCscBle.giveBack(cscSummary)
+                                    },
+                                ) { cardioRepository.addSession(selectedDate, session) }
                                 cardioLiveWorkoutViewModel.clearSession()
                                 cardioWorkoutSummary = CardioTimerCompletionResult(session, elapsedSeconds)
-                                cardioRepository.addSession(selectedDate, session)
                                 launch {
                                     cardioRepository.currentState().logFor(selectedDate)?.let { log ->
                                         if (relayPool != null && signer != null) {
@@ -1696,9 +1703,14 @@ fun DashboardScreen(
                                         cardioRepository.currentState(),
                                         weightKg
                                     )
+                                    saveFinishedWorkout(
+                                        context.applicationContext,
+                                        heartRateBle,
+                                        CARDIO_TIMER_LIVE,
+                                        giveBack = { concept2Ble.giveBack(ergSummary) },
+                                    ) { cardioRepository.addSession(selectedDate, finalSession) }
                                     cardioLiveWorkoutViewModel.clearSession()
                                     cardioWorkoutSummary = CardioTimerCompletionResult(finalSession, null)
-                                    cardioRepository.addSession(selectedDate, finalSession)
                                     launch {
                                         cardioRepository.currentState().logFor(selectedDate)?.let { log ->
                                             if (relayPool != null && signer != null) {

@@ -256,6 +256,13 @@ impl<'a> Reader<'a> {
                 ["stores", ..] | ["manifest.json"] => {}
                 ["raw", _] => self.keep_part(name, "unreadable_kept")?,
                 ["app", "media_library_manifest.json"] => self.keep(name.clone(), "dropped", None),
+                // What was deleted on the phone since its data moved to the database. The phone itself
+                // tells the server when it connects.
+                ["app", "deleted_records.json"] => self.keep(name.clone(), "dropped", None),
+                // Versions the phone put aside when it and a server differed: none of them is the current one.
+                ["app", "kept_versions.json"] => self.keep(name.clone(), "dropped", None),
+                // The stores as they were before that move. All of it is in `stores/` too, as it is now.
+                ["before_update", ..] => {}
                 ["app", file] => {
                     if file == "cardio_live_session.json" {
                         self.count("cardio_session_in_progress", 1);

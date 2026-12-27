@@ -513,6 +513,7 @@ fun SettingsDataImportExportScreen(
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             FullExportSection(keyManager = keyManager)
+            PhoneDatabaseSection()
             HorizontalDivider(modifier = Modifier.padding(top = 16.dp))
             ImportSectionTitle("Data Interchange")
             Text(
@@ -1257,7 +1258,7 @@ private fun ProgramImportPreviewDialog(
                     )
                 }
                 Text(
-                    "Programs sync through your encrypted data relays when signed in.",
+                    if (com.erv.app.nostr.PrivateRelays.off) "Programs go to your server." else "Programs sync through your encrypted data relays when signed in.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 12.dp)

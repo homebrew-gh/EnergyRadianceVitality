@@ -194,8 +194,8 @@ class ImportExportCoordinator(
             "Imported ${outcome.sessionsImported} session(s); ${outcome.affectedDates.size} day(s)"
         val activeRelayPool = relayPool
         val activeSigner = signer
-        if (activeRelayPool == null || activeSigner == null) {
-            return "$baseMsg (not signed in - local only)"
+        if (activeRelayPool == null || activeSigner == null || com.erv.app.nostr.PrivateRelays.off) {
+            return if (com.erv.app.nostr.PrivateRelays.off) baseMsg else "$baseMsg (not signed in - local only)"
         }
         val entries = WeightSync.weightImportOutboxEntries(
             weightRepository.currentState(),
@@ -216,8 +216,8 @@ class ImportExportCoordinator(
             "Imported ${outcome.sessionsImported} cardio session(s); ${outcome.affectedDates.size} day(s)"
         val activeRelayPool = relayPool
         val activeSigner = signer
-        if (activeRelayPool == null || activeSigner == null) {
-            return "$baseMsg (not signed in - local only)"
+        if (activeRelayPool == null || activeSigner == null || com.erv.app.nostr.PrivateRelays.off) {
+            return if (com.erv.app.nostr.PrivateRelays.off) baseMsg else "$baseMsg (not signed in - local only)"
         }
         val entries = CardioSync.cardioImportOutboxEntries(
             cardioRepository.currentState(),
@@ -243,7 +243,7 @@ class ImportExportCoordinator(
         val strategyNote = envelope.strategy?.let { " Program strategy updated." } ?: ""
         val activeRelayPool = relayPool
         val activeSigner = signer
-        if (activeRelayPool == null || activeSigner == null) {
+        if (activeRelayPool == null || activeSigner == null || com.erv.app.nostr.PrivateRelays.off) {
             return "Merged $count program(s).$activeNote$strategyNote"
         }
         ProgramSync.publishMaster(
@@ -268,7 +268,7 @@ class ImportExportCoordinator(
         }
         val activeRelayPool = relayPool
         val activeSigner = signer
-        if (activeRelayPool == null || activeSigner == null) {
+        if (activeRelayPool == null || activeSigner == null || com.erv.app.nostr.PrivateRelays.off) {
             return baseMsg
         }
         WorkoutSync.publishLibraryIfSignedIn(

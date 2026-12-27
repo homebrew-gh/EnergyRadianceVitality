@@ -1,19 +1,18 @@
 export const short = {
-  en_US:
-    'Desktop companion for the ERV Android app: build workouts and catalogs, then sync them privately over your Nostr relay.',
+  en_US: 'Your workouts, plans and health records, on your own server.',
 }
 
 export const long = {
   en_US:
-    'ERV (Energy Radiance Vitality) brings the warm, sun-themed health companion to your StartOS server. Author weight, stretch, and cardio routines; compose workout circuits; and curate exercise catalogs from a full-screen browser. Everything publishes as encrypted kind-30078 events on your existing relay — the same nsec and relay URL as your phone — so changes appear on Android after sync. Haven is the recommended local relay because it also provides Blossom media storage for future image backup features.',
+    'ERV (Energy Radiance Vitality) keeps your workouts, plans, routines, equipment, goals and body records on your StartOS box, in one database that StartOS backs up. Build workouts and plan weeks in a full-screen browser, see your progress with full routes and heart rate, and let Maple or an agent of your own coach you. Everything is private to you unless you share it. Sign in with your Nostr key or a password. Part of the homebrew suite beside CypherLog, FiatLife and NoMoXcel.',
 }
 
 export const installAlert = {
   en_US:
-    'Welcome! After install, open the Web UI interface and sign in with the same Nostr key and relay as your Android ERV app. Install Haven on this server for automatic local relay detection and future Blossom media backup support, or enter any compatible relay URL manually.',
+    'Before the first start, run the "Create First Account" action. To import your exports, give it the npub they were made with. Trust this server\'s root certificate on each phone and computer first, so its https addresses open.',
 }
 
 export const updateAlert = {
   en_US:
-    'ERV will restart with the updated web companion. Your relay credentials and published routines are unchanged — open the Web UI when the service is running again.',
+    'Coming from 0.1: this version keeps your records on this server instead of on Nostr relays, and does not read the old ones. Before updating, open Settings in ERV on the web and use Export everything, and do the same on your phone. Keep both zips: you import them after the update. Make a StartOS backup too. Nothing on your relays or your phone is deleted or changed. The current Android app still works with the relays only, so what it records after the export comes over later.',
 }

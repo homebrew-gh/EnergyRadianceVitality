@@ -34,6 +34,9 @@ pub const SHAREABLE: &[&str] = &[
 /// Recorded workouts: shared without their route and heart rate unless the owner includes them.
 pub const RECORDED: &[&str] = &["workout_run", "weight_workout", "cardio_session", "stretch_session"];
 
+/// The old Unified Workouts: only the importer and the owner's phone write them, once each.
+pub const HISTORY: &[&str] = &["unified_session", "unified_routine"];
+
 /// Types with a day: they take `from=` and `to=` and list newest first (SCHEMA §3.1).
 pub const DATED: &[&str] = &[
     "program_mark", "workout_run", "weight_workout", "cardio_session", "stretch_session", "unified_session", "heat_cold_session", "light_session",
@@ -300,7 +303,7 @@ pub fn record_types() -> Vec<RecordType> {
             ),
         )
         .filters(&["run_id", "routine_id"]),
-        // History only: the importer writes them, and a person may delete them.
+        // History only: the importer or the owner's phone writes them, and a person may delete them.
         rt(
             "unified_session",
             "unified-sessions",

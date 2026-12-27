@@ -16,9 +16,9 @@ have nothing to do with the AI coach's own M0–M5 in `docs/architecture/`.
 | M2 | Importer, on synthetic exports | `server/` | **Complete** (closed by Sam, 26 Dec 2026) |
 | M3 | Sam's real import | Sam's machine, then the box | Practice run passed 26 Dec 2026; the real run comes with M7's package |
 | M4 | Web app on the server | `apps/web/web`, `server/` | Built, waiting for Sam |
-| M5 | The phone's new database, with no server | `app/` | Not started |
-| M6 | The phone and the server | `app/` | Not started |
-| M7 | Start9 package and switch-over | `packages/start9` | Not started |
+| M5 | The phone's new database, with no server | `app/` | **In progress.** On Sam's phone since 27 Dec 2026, with all counts; its week of use is running |
+| M6 | The phone and the server | `app/`, `server/`, plus crate changes | **In progress.** Built, and walked on an emulator; Sam's phone is open |
+| M7 | Start9 package and switch-over | `packages/start9` | Package 1.0.0 is on the box (26 Dec 2026); its checks there and the switch-over remain |
 | M8 | Equipment shown in CypherLog | `server/`, `apps/web/web`, `app/`, CypherLog | Not started |
 
 **Order of work:** M1, M2, M3's practice run on Sam's machine, M4, M7's package with M3's real run on the
@@ -112,6 +112,24 @@ Sam runs it. The files stay on Sam's machines. What Claude needs from it, Sam re
 - **On Sam's phone:** Sam exports everything, installs the signed update over the current app, and compares the counts it shows with
   that export. The old stores are still there. Sam uses it for at least a week, with workouts, before M6 is installed.
 
+**Checklist on the emulator**, 26 Dec 2026: Android 14, made-up data (82 cardio sessions, 96,050 GPS points, 192,075 heart rate
+samples), debug builds, aeroplane mode on throughout.
+
+| Step | Result |
+|---|---|
+| Export everything in today's app, then install the update over it | Installs; data moves once |
+| Compare the counts in Settings and a new export with the export from before | Same counts and the same records; only the order of days differs |
+| Old stores and photos after the move | Byte for byte the same (SHA-256) |
+| Import both exports into two empty test servers | Same report; importing again adds nothing |
+| Run with GPS, the app killed twice | Comes back at the right time with its points; saved with route and heart rate (samples put in the live log by hand: the emulator has no sensor) |
+| Weight workout, killed right after a set was ticked | Set is there; finishing saves it once |
+| Fast finished; supplement, light session, body weight logged; photo added and removed; Activity shows the day | Works |
+| Update while a weight workout is open | Opens on the old stores and says so; finished, then moved at the next start |
+| App killed twice during the move | Next start does it again, complete |
+| New database overwritten with noise | Set aside under another name, old copy moved again, and ERV says so |
+
+Not walked on the emulator, only in tests: a full disk. For Sam's phone: a real heart rate strap and Bluetooth equipment.
+
 ## M6. The phone and the server
 
 **Bar:**
@@ -128,13 +146,33 @@ Sam runs it. The files stay on Sam's machines. What Claude needs from it, Sam re
   before the connection returns. Each arrives once, complete.
 - With a server connected nothing private goes to a relay. Sharing publicly still works.
 
+**Checklist on the emulator**, 27 Dec 2026: Android 14, made-up data (120 records, 82 of them cardio sessions with routes and heart
+rate), a server on this computer with a certificate of its own.
+
+| Step | Result |
+|---|---|
+| Update from M5's version | All 120 records kept |
+| Address with a certificate the phone doesn't trust | Says so, with the steps; works once the certificate is installed |
+| Sign in with a password, a wrong one, and the phone's own key | Works; the wrong one is explained |
+| Connect to a server that holds the import | Counts shown first; no copies; **Everything Is On Your Server** after about 14 seconds |
+| Two records deleted on the server before connecting | Listed under **Deleted On The Server**; one sent again, one deleted here |
+| Run in aeroplane mode, phone restarted before the connection returned, ERV not opened | Arrived once, complete, after 24 seconds |
+| Run with the connection lost half way | Arrived once, complete |
+| One supplement changed on the phone and on the web | Only the field both changed is asked; the one not chosen is in **Kept Versions** |
+| Sign out | Everything stays; says who has to sign in |
+| Old recordings | The five from 2024 left the phone after 31 simulated days; a workout without its recordings opens offline with its short version, and the full one loads when the connection returns |
+
+Not walked on the emulator, only in tests with a made-up relay and signer: a bunker. Not tested by anything here: Amber. For Sam's phone: the three workouts of
+the bar, Amber, and the box's own certificate.
+
 ## M7. Start9 package and switch-over
 
 **Bar:**
 - The package builds from a **new Dockerfile** on the crate's toolchain and runs `erv serve` with the web app, its data on the package volume
   and StartOS backups covering `erv.db`, `files/` and `secrets/`. The build installs the web packages fresh, so an old `node_modules` can't
   break it.
-- Same package id, next major version. Installing over today's leaves the old server's files alone.
+- Same package id, next major version. Installing over today's leaves the old server's files alone. Until M6 the web and the phone don't
+  meet, which Sam chose on 26 Dec 2026: what the phone records meanwhile comes over with M6.
 - **It answers at every address StartOS gives it:** `.local`, each LAN IP, a tunnel or domain, Tor, through `ERV_ALSO_URLS`. Link-local
   and malformed IPv6 addresses are skipped, because one of those put an earlier suite package into a restart loop.
 - An action makes the first account without a shell. **Remove Old Key** removes the old sealed key, after Sam confirms the key is in a signer.
@@ -142,7 +180,7 @@ Sam runs it. The files stay on Sam's machines. What Claude needs from it, Sam re
 - An image test on made-up data covers sign-in and saving at five kinds of address, an import, a backup, and a restore after which a phone
   refills what was missing.
 - On the box: the actions, each address, a StartOS backup and restore, and M3's real run.
-- Rolling back the server is written down and tried on the image. The phone keeps everything throughout, so no rollback needs its data.
+- Rolling back the server is written down (`docs/START9_SERVER.md`) and tried on the image. The phone keeps everything throughout, so no rollback needs its data.
 - **Switch-over:** Sam's phone is connected, shows Everything Is On Your Server, and Sam says the import is verified. After that, Sam decides when
   `apps/web/server` and the relay code are removed, and when to tap Remove Old Copy.
 - Zapstore isn't part of any release here (Sam, 23 Dec 2026).

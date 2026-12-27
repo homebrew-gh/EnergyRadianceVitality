@@ -11,6 +11,18 @@ import java.io.File
  * reason) fails this test.
  */
 class StorageInventoryTest {
+    @Test
+    fun `deleting all data clears every repository`() {
+        val main = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, "app/src/main/java/com/erv/app") }.first { it.isDirectory }
+        val owners = main.walk().filter { it.name.endsWith("Repository.kt") && "suspend fun clearAllData()" in it.readText() }.map { it.name.removeSuffix(".kt") }.toSet()
+        assertTrue(owners.size >= 12)
+        val source = File(main, "datadeletion/DataDeletionManager.kt").readText()
+        val all = source.substringAfter("private suspend fun clearAllLocalData()").substringBefore("\n    }")
+        val named = Regex("(\\w+Repository): (\\w+Repository)").findAll(source).associate { it.groupValues[2] to it.groupValues[1] }
+        val missed = owners.filterNot { "$it(appContext).clearAllData()" in all || named[it]?.let { field -> "$field.clearAllData()" in all } == true }
+        assertEquals(emptyList<String>(), missed)
+    }
+
 
     @Test
     fun every_store_in_the_source_is_on_the_list() {
@@ -45,6 +57,7 @@ class StorageInventoryTest {
             setOf(StoreKind.FILE to "new.bin"),
             one("val f = File(appContext.filesDir, \"new.bin\")").stores,
         )
+        assertEquals(setOf(StoreKind.DATABASE to "new.db"), one("val f = context.getDatabasePath(\"new.db\")").stores)
         for (code in listOf(
             "Room.databaseBuilder(a, b, \"x\")", "context.openFileOutput(\"x\", 0)", "val d = context.filesDir",
             "DataStoreFactory.create(s)", "val f = File(context.filesDir, someName())", "context.getExternalFilesDir(null)",
@@ -73,6 +86,9 @@ class StorageInventoryTest {
                 val t = line.trim()
                 t.startsWith("import ") || t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")
             }.joinToString("\n")
+                // Reads the stores that are on the list, by name (com.erv.app.local.OldStores).
+                .replace(Regex("""\bOldStores\([\w.]*filesDir\)"""), "").replace("File(filesDir, \"datastore/\$name.preferences_pb\")", "")
+                .replace("val files = context.applicationContext.filesDir", "").replace("class OldStores(private val filesDir: File)", "")
             fun resolve(arg: String): String? {
                 val a = arg.trim()
                 if (a.startsWith("\"") && a.endsWith("\"") && '$' !in a) return a.trim('"')
@@ -85,6 +101,7 @@ class StorageInventoryTest {
                     else stores += kind(name, text) to name
                 }
             }
+            each("""\bgetDatabasePath\(""", { _, _ -> StoreKind.DATABASE }, Regex("""\s*("[^"]*"|\w+)\s*\)"""))
             each("""\bpreferencesDataStore\(""", { _, _ -> StoreKind.DATASTORE }, Regex("""\s*(?:name\s*=\s*)?("[^"]*"|\w+)\s*[,)]"""))
             each("""\bgetSharedPreferences\(""", { _, _ -> StoreKind.SHARED_PREFERENCES }, Regex("""\s*("[^"]*"|\w+)\s*,"""))
             each("""\bEncryptedSharedPreferences\.create\(""", { _, _ -> StoreKind.ENCRYPTED_PREFERENCES }, Regex("""\s*("[^"]*"|\w+)\s*,"""))
@@ -93,7 +110,8 @@ class StorageInventoryTest {
                 { name, _ ->
                     when {
                         name.startsWith("datastore/") -> StoreKind.DATASTORE
-                        Regex("""filesDir,\s*"${Regex.escape(name)}"\)\.apply \{ mkdirs""").containsMatchIn(text) -> StoreKind.DIRECTORY
+                        Regex("""filesDir,\s*"${Regex.escape(name)}"\)\.apply \{ mkdirs""").containsMatchIn(text) ||
+                            Regex("""(DetailFiles\(File\(app\.|photosDir = File\()filesDir,\s*"${Regex.escape(name)}"""").containsMatchIn(text) -> StoreKind.DIRECTORY
                         else -> StoreKind.FILE
                     }
                 },

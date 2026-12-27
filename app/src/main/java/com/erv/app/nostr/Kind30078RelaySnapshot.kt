@@ -357,6 +357,7 @@ private suspend fun collectKind30078Events(
     timeoutMs: Long,
     filters: Array<NostrFilter>,
 ): CollectedEvents = coroutineScope {
+    if (PrivateRelays.off) return@coroutineScope CollectedEvents(emptyList(), emptySet(), relayPool.connectedRelayUrls())
     val events = mutableListOf<NostrEvent>()
     val eoseRelays = mutableSetOf<String>()
     // relayPool.inbound is a hot SharedFlow with replay = 0. Start collecting and wait until this

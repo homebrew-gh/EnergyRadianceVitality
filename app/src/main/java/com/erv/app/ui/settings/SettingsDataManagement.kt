@@ -43,6 +43,7 @@ import com.erv.app.datadeletion.DataDeletionManager
 import com.erv.app.dataexport.DataExportCategory
 import com.erv.app.dataexport.UserDataSection
 import com.erv.app.data.UserPreferences
+import com.erv.app.sync.ServerSync
 import com.erv.app.nostr.ConnectionState
 import com.erv.app.nostr.EventSigner
 import com.erv.app.nostr.KeyManager
@@ -79,7 +80,11 @@ fun SettingsDataManagementScreen(
         deleting = false
     }
 
+    val onServer by ServerSync.connected.collectAsState()
+
     fun relayCleanupGuidance(): String? {
+        // Relays get nothing private any more, so nothing is cleaned up there either.
+        if (onServer) return null
         if (!hasUsedNostrIdentity) return null
         if (!keyManager.isLoggedIn) {
             return if (lastKnownDataRelayUrls.isNotEmpty()) {
@@ -255,12 +260,17 @@ fun SettingsDataManagementScreen(
                             is DeleteTarget.Section ->
                                 buildString {
                                     append("This removes ${target.section.label.lowercase()} from this device.")
-                                    if (target.section.relayBacked) {
+                                    if (onServer) {
+                                        append(" It is deleted on your server too.")
+                                    } else if (target.section.relayBacked) {
                                         append(" ERV will also try a best-effort relay cleanup for known encrypted copies.")
                                     }
                                 }
-                            DeleteTarget.AllData ->
+                            DeleteTarget.AllData -> if (onServer) {
+                                "This removes all ERV data from this phone, signs it out of your server, and clears your saved identity and relay settings. Your server keeps everything it has. What it doesn't have yet is lost."
+                            } else {
                                 "This removes all ERV data from this device, clears your saved identity and relay settings, and tries a best-effort relay cleanup for known encrypted copies."
+                            }
                         }
                     )
                     relayGuidance?.let {

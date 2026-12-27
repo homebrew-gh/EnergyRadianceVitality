@@ -27,7 +27,7 @@ import com.erv.app.fullexport.FullExportState
 import com.erv.app.nostr.KeyManager
 import com.erv.app.ui.components.FormSectionLabel
 
-private fun countLabel(name: String): String = when (name) {
+internal fun countLabel(name: String): String = when (name) {
     "gps_tracks" -> "GPS routes"
     "gps_points" -> "GPS points"
     "hr_records" -> "Workouts with full heart rate"

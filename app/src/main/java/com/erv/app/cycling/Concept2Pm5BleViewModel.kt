@@ -240,6 +240,7 @@ class Concept2Pm5BleViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun resetWorkoutRecordingOnLiveStart() {
+        handedBack = null
         liveWorkoutRecording = true
         accumulatedDistanceMeters = 0.0
         lastRawDistanceMeters = null
@@ -254,13 +255,24 @@ class Concept2Pm5BleViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun discardWorkoutRecording() {
+        handedBack = null
         liveWorkoutRecording = false
         accumulatedDistanceMeters = 0.0
         lastRawDistanceMeters = null
         _workoutDistanceMeters.value = null
     }
 
-    fun takeWorkoutSummary(): Concept2ErgWorkoutSummary? {
+    /** A summary that was taken and could not be saved. */
+    private var handedBack: Concept2ErgWorkoutSummary? = null
+
+    /** What was taken could not be saved: the next take returns it again. */
+    fun giveBack(summary: Concept2ErgWorkoutSummary?) {
+        handedBack = summary
+    }
+
+    fun takeWorkoutSummary(): Concept2ErgWorkoutSummary? = (takeTotals() ?: handedBack).also { handedBack = null }
+
+    private fun takeTotals(): Concept2ErgWorkoutSummary? {
         liveWorkoutRecording = false
         val distance = _workoutDistanceMeters.value?.takeIf { it > 0.0 }
         val avgPower = monitorAvgPowerWatts?.takeIf { it > 0 }

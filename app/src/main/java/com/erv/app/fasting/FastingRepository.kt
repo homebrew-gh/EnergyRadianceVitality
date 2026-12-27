@@ -7,7 +7,7 @@ import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import com.erv.app.local.ervDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -16,7 +16,7 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
-private val Context.fastingDataStore: DataStore<Preferences> by preferencesDataStore(name = "erv_fasting")
+private val Context.fastingDataStore: DataStore<Preferences> by ervDataStore("erv_fasting")
 
 class FastingRepository(private val context: Context) {
     private val json = Json {

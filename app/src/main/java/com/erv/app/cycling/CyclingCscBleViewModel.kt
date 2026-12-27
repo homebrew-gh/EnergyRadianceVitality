@@ -203,18 +203,30 @@ class CyclingCscBleViewModel(application: Application) : AndroidViewModel(applic
         } else true
 
     fun resetWorkoutRecordingOnLiveStart() {
+        handedBack = null
         liveWorkoutRecording = true
         workoutBaselineWheelRevolutions = latestCumulativeWheelRevolutions
         _workoutDistanceMeters.value = 0.0
     }
 
     fun discardWorkoutRecording() {
+        handedBack = null
         liveWorkoutRecording = false
         workoutBaselineWheelRevolutions = latestCumulativeWheelRevolutions
         _workoutDistanceMeters.value = null
     }
 
-    fun takeWorkoutSummary(): CyclingCscWorkoutSummary? {
+    /** A summary that was taken and could not be saved. */
+    private var handedBack: CyclingCscWorkoutSummary? = null
+
+    /** What was taken could not be saved: the next take returns it again. */
+    fun giveBack(summary: CyclingCscWorkoutSummary?) {
+        handedBack = summary
+    }
+
+    fun takeWorkoutSummary(): CyclingCscWorkoutSummary? = (takeTotals() ?: handedBack).also { handedBack = null }
+
+    private fun takeTotals(): CyclingCscWorkoutSummary? {
         liveWorkoutRecording = false
         val distance = _workoutDistanceMeters.value?.takeIf { it > 0.0 }
         workoutBaselineWheelRevolutions = latestCumulativeWheelRevolutions

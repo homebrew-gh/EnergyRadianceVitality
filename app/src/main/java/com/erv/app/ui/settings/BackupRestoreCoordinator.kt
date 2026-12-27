@@ -24,7 +24,6 @@ import com.erv.app.unifiedroutines.UnifiedRoutineRepository
 import com.erv.app.weighttraining.WeightRepository
 import com.erv.app.workouts.WorkoutRepository
 import com.erv.app.cardio.CardioRepository
-import java.io.File
 import java.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -238,8 +237,7 @@ class BackupRestoreCoordinator(
     ) {
         bodyTrackerRepository.clearAllData()
         decodedPhotos.forEach { (photoId, bytes) ->
-            val file = bodyTrackerRepository.photoFile(photoId)
-            writeBytes(file, bytes)
+            bodyTrackerRepository.restorePhoto(photoId, bytes)
         }
         bodyTrackerRepository.replaceAll(export.libraryState)
     }
@@ -250,11 +248,6 @@ class BackupRestoreCoordinator(
         } catch (_: IllegalArgumentException) {
             throw IllegalArgumentException("Could not decode body tracker photo ${photo.fileName}")
         }
-
-    private fun writeBytes(file: File, bytes: ByteArray) {
-        file.parentFile?.mkdirs()
-        file.outputStream().use { output -> output.write(bytes) }
-    }
 
     private suspend fun resyncRelaysIfPossible(): String? {
         val activeRelayPool = relayPool ?: return null

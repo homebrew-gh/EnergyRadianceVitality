@@ -34,7 +34,7 @@ Use these skills for the matching task — read the skill file before implementi
 | `app/` | Android app (Kotlin, Compose, Material 3) |
 | `apps/web/web/` | Start9 companion SPA (React, Vite, Tailwind) |
 | `apps/web/server/` | Companion backend (Rust, Axum, Nostr) |
-| `packages/start9/` | StartOS package build |
+| `packages/start9/` | StartOS package of ERV's own server (`server/` and the web app) |
 | `docs/` | Release, import, architecture specs |
 
 ## Build defaults

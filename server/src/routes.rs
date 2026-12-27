@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State as AxState};
-use axum::http::Method;
+use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use rusqlite::types::Value as SqlValue;
@@ -13,16 +13,18 @@ use rusqlite::{params, params_from_iter, OptionalExtension};
 use serde_json::{json, Map, Value};
 
 use homebrew_server::accounts::household_tx;
-use homebrew_server::records;
+use homebrew_server::records::{self, Created};
 use homebrew_server::routes::{Access, Ctx, RouteTable, Scope};
 use homebrew_server::{ApiError, ApiResult, State};
 
 use crate::files;
-use crate::types::invalid;
+use crate::types::{invalid, HISTORY};
 
 pub fn register(t: &mut RouteTable) {
     t.add(Method::POST, "/households/{slug}/sync/match", Access::Session, match_route);
+    t.add(Method::GET, "/households/{slug}/sync/counts", Access::Session, counts_route);
     t.add(Method::POST, "/households/{slug}/sync/held", Access::Session, held_route);
+    t.add(Method::POST, "/households/{slug}/sync/history", Access::Session, history_route);
     t.add(Method::POST, "/households/{slug}/share", Access::Session, share_route);
     t.add(Method::GET, "/link-targets", Access::Token(Scope::Peer), targets_route);
 }
@@ -86,6 +88,30 @@ async fn match_route(AxState(s): AxState<State>, Extension(ctx): Extension<Ctx>,
     Ok(Json(json!({"matches": out})).into_response())
 }
 
+/// How many of the caller's own records of each type there are, for the phone to show before it
+/// connects and to compare afterwards.
+async fn counts_route(AxState(s): AxState<State>, Extension(ctx): Extension<Ctx>, Path(slug): Path<String>) -> ApiResult<Response> {
+    let caller = ctx.caller()?.clone();
+    let st = s.clone();
+    let out = s
+        .db
+        .read(move |tx| -> ApiResult<Map<String, Value>> {
+            let h = household_tx(tx, &caller, &slug)?;
+            let mut out = Map::new();
+            for t in st.app.records.iter() {
+                let n: i64 = tx.query_row(
+                    &format!("SELECT count(*) FROM {} WHERE household_id = ?1 AND owner_user_id = ?2 AND deleted_utc IS NULL", t.table),
+                    params![h.id, caller.user_id],
+                    |r| r.get(0),
+                )?;
+                out.insert(t.name.to_string(), n.into());
+            }
+            Ok(out)
+        })
+        .await?;
+    Ok(Json(json!({"counts": out})).into_response())
+}
+
 /// `{files: [{record_id, content_sha256}]}`: which of the caller's own files the server really holds.
 /// Every one is read from disk, now, because the phone may let go of its copy on this answer.
 async fn held_route(AxState(s): AxState<State>, Extension(ctx): Extension<Ctx>, Path(slug): Path<String>, b: Bytes) -> ApiResult<Response> {
@@ -136,6 +162,35 @@ async fn held_route(AxState(s): AxState<State>, Extension(ctx): Extension<Ctx>, 
     .await
     .map_err(ApiError::internal)?;
     Ok(Json(json!({"files": out})).into_response())
+}
+
+/// `{type, record}`: an old Unified Workouts entry from the owner's phone, for a server that never had an
+/// import (SCHEMA §9.6). Nothing else makes one, and sending it again makes no second one.
+async fn history_route(AxState(s): AxState<State>, Extension(ctx): Extension<Ctx>, Path(slug): Path<String>, b: Bytes) -> ApiResult<Response> {
+    let caller = ctx.caller()?.clone();
+    if !files::is_phone(&caller) {
+        return Err(ApiError::Forbidden);
+    }
+    let mut m = body(&b)?;
+    let t = m.get("type").and_then(Value::as_str).filter(|t| HISTORY.contains(t)).ok_or_else(|| invalid("type"))?.to_string();
+    let Some(Value::Object(record)) = m.remove("record") else { return Err(invalid("record")) };
+    if !record.get("external_id").is_some_and(Value::is_string) {
+        return Err(invalid("external_id"));
+    }
+    let st = s.clone();
+    let (status, v) = s
+        .db
+        .write(move |tx| -> ApiResult<(StatusCode, Value)> {
+            let h = household_tx(tx, &caller, &slug)?;
+            let rt = st.app.record(&t).ok_or_else(|| invalid("type"))?;
+            let (status, r) = match records::create(tx, &st, &caller, &h, rt, record)? {
+                Created::New(r) => (StatusCode::CREATED, r),
+                Created::Existing(r) => (StatusCode::OK, r),
+            };
+            Ok((status, records::to_json(tx, &st, &caller, rt, &r, &h.slug)?))
+        })
+        .await?;
+    Ok((status, Json(v)).into_response())
 }
 
 /// The table of a type that holds files.

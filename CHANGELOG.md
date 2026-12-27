@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Your Server: connect ERV to your own server under Settings, signing in with Amber, a signer link, the key ERV has, or a password. It shows whose account it is and the counts on both sides before anything is sent. From then on everything syncs, with full routes, heart rate and photos, and a workout recorded without a connection is sent when there is one, also with the app closed or the phone restarted. Changes made on both sides are shown under Needs Your Choice, and whatever is replaced or deleted stays in Kept Versions for a year. Once connected, private data no longer goes to relays; sharing a workout publicly still works.
 - Shared example workouts in `shared/test-cases/workout_examples.json`: the phone and web test suites both read and write them back unchanged, check the segment kinds both apps support, and check how each reads per-set targets, so the two copies of the workout format can't drift apart unnoticed.
 - Save today's weights: when a workout's weights differ from its targets, the Workout complete screen lists each change (for example "Bench Press: 135 → 145 lb") and Save Today's Weights makes them the targets for next time. A lift with one target takes the heaviest set; a lift with per-set targets takes each set's weight. Skipped lifts and swapped-in alternatives are left alone, and the updated workout syncs to the web builder.
 - Drafts in the web builder: every workout you change is saved as a draft in the browser, so you can switch between workouts, or start a new one, without publishing or losing edits. The saved-workouts list and the editor mark each workout Draft (never published), Unpublished Changes, or Published with its time. Publishing is a separate step, it keeps the editor open, and Discard Changes goes back to the published version.
@@ -15,6 +16,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Android release GitHub Actions workflow: builds, signs and publishes a release from the Actions tab so devices can update through Obtainium.
 - Start9 release GitHub Actions workflow: builds, bumps, signs and publishes the StartOS `.s9pk` as a `start9-v*` release from the Actions tab.
 - Plate calculator on barbell lifts, using the bars and plates under Equipment (a standard gym set until you add yours). The phone shows plates per side under each set with a bar picker that remembers your bar per exercise; the web builder shows them under the target weight. Weights you can't load offer the nearest loadable weights. Both read one shared file of test cases so they always agree.
+
+### Changed
+
+- Relays need an encrypted address (`wss://`) and media servers `https://`. A Start9's own certificate is trusted once its root certificate is installed on the phone.
 
 ### Fixed
 

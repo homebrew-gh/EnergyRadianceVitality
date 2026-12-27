@@ -12,6 +12,7 @@ import com.erv.app.heatcold.HeatColdRepository
 import com.erv.app.heatcold.HeatColdSync
 import com.erv.app.lighttherapy.LightSync
 import com.erv.app.lighttherapy.LightTherapyRepository
+import com.erv.app.local.ErvData
 import com.erv.app.nostr.EventSigner
 import com.erv.app.nostr.FitnessEquipmentSync
 import com.erv.app.nostr.TrainingProfileSync
@@ -22,6 +23,8 @@ import com.erv.app.nostr.RelayPayloadDigestStore
 import com.erv.app.nostr.RelayPool
 import com.erv.app.nostr.RelayPublishOutbox
 import com.erv.app.nostr.SettingsSync
+import com.erv.app.fasting.FastingRepository
+import com.erv.app.workouts.WorkoutRepository
 import com.erv.app.nostr.StandardsSync
 import com.erv.app.programs.ProgramRepository
 import com.erv.app.programs.ProgramSync
@@ -31,6 +34,7 @@ import com.erv.app.standards.emptyStandardResultsJson
 import com.erv.app.stretching.StretchingRepository
 import com.erv.app.stretching.StretchingSync
 import com.erv.app.supplements.SupplementRepository
+import com.erv.app.sync.ServerSync
 import com.erv.app.supplements.SupplementSync
 import com.erv.app.unifiedroutines.UnifiedRoutineRepository
 import com.erv.app.weighttraining.WeightRepository
@@ -70,7 +74,8 @@ class DataDeletionManager(
         relayPool: RelayPool?,
         signer: EventSigner?,
     ): Result = withContext(Dispatchers.IO) {
-        val relayEntries = buildRelayClearEntriesForSection(section)
+        val connected = ServerSync.connected.value
+        val relayEntries = if (connected) emptyList() else buildRelayClearEntriesForSection(section)
         clearLocalSection(section)
         val relayOutcome = relaySummary(
             entries = relayEntries,
@@ -80,6 +85,10 @@ class DataDeletionManager(
         Result(
             message = buildString {
                 append("Deleted ${section.label.lowercase()} from this device.")
+                if (connected) append(" Your server deletes it too when ERV reaches it.")
+                if (ErvData.keepsOldCopy(appContext)) {
+                    append(" The copy from before the update still has it. Deleting all data removes that copy too.")
+                }
                 relayOutcome.message?.let {
                     append(' ')
                     append(it)
@@ -92,7 +101,10 @@ class DataDeletionManager(
         relayPool: RelayPool?,
         signer: EventSigner?,
     ): Result = withContext(Dispatchers.IO) {
-        val relayEntries = buildRelayClearEntriesForAllData()
+        val connected = ServerSync.connected.value
+        val relayEntries = if (connected) emptyList() else buildRelayClearEntriesForAllData()
+        ErvData.startClearing(appContext)
+        ServerSync.forget(appContext)
         clearAllLocalData()
         val relayOutcome = relaySummary(
             entries = relayEntries,
@@ -106,6 +118,7 @@ class DataDeletionManager(
         Result(
             message = buildString {
                 append("Deleted all local data from this device and signed out.")
+                if (connected) append(" Your server still has everything it had.")
                 relayOutcome.message?.let {
                     append(' ')
                     append(it)
@@ -152,8 +165,11 @@ class DataDeletionManager(
         unifiedRoutineRepository.clearAllData()
         bodyTrackerRepository.clearAllData()
         reminderRepository.clearAllData()
+        WorkoutRepository(appContext).clearAllData()
+        FastingRepository(appContext).clearAllData()
         userPreferences.clearAllData()
         MediaLibraryBackup.clearCachedManifest(appContext)
+        ErvData.removeOldCopy(appContext)
     }
 
     private suspend fun buildRelayClearEntriesForSection(section: UserDataSection): List<Pair<String, String>> =

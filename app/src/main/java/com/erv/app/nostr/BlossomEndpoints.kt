@@ -60,10 +60,12 @@ object BlossomEndpoints {
         return host.takeIf { it.isNotEmpty() }
     }
 
+    /** Null when there is nowhere, and when the person's server has taken this over. */
     fun resolvePrivateBackupOrigin(
         explicitPrivateOrigin: String,
         dataRelayUrls: List<String>,
     ): String? {
+        if (PrivateRelays.off) return null
         val explicit = normalizePrivateOrigin(explicitPrivateOrigin)
         if (explicit.isNotBlank()) return explicit
         return dataRelayUrls.firstNotNullOfOrNull(::originFromRelayUrl)

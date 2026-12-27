@@ -25,6 +25,7 @@ apps/web/web/dist-server/
 *.tsbuildinfo
 packages/start9/node_modules/
 packages/start9/javascript/
+packages/start9/.pack/
 *.s9pk
 
 # StartOS signing keys (CI writes these during a Start9 release; never commit them)

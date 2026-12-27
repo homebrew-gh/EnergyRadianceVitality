@@ -6,7 +6,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import com.erv.app.local.ervDataStore
 import com.erv.app.nostr.CatalogStore
 import com.erv.app.stretching.StretchCatalogEntry
 import com.erv.app.unifiedroutines.UnifiedSessionLink
@@ -19,7 +19,7 @@ import kotlinx.serialization.json.Json
 import java.time.LocalDate
 import java.util.UUID
 
-private val Context.stretchingDataStore: DataStore<Preferences> by preferencesDataStore(name = "erv_stretching")
+private val Context.stretchingDataStore: DataStore<Preferences> by ervDataStore("erv_stretching")
 
 class StretchingRepository(context: Context) {
 

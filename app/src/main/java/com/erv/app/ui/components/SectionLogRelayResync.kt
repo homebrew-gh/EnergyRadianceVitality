@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.erv.app.nostr.CurrentRelayDataSync
 import com.erv.app.nostr.EventSigner
+import com.erv.app.nostr.PrivateRelays
 import com.erv.app.nostr.RelayPool
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +38,7 @@ fun SectionLogRelayResyncIconButton(
     contentColor: Color = LocalContentColor.current,
     modifier: Modifier = Modifier,
 ) {
+    if (PrivateRelays.off) return
     var syncing by remember { mutableStateOf(false) }
     val canSync = relayPool != null &&
         signer != null &&

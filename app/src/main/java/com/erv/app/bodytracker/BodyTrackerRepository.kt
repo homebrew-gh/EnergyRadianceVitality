@@ -7,7 +7,8 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import com.erv.app.local.ErvData
+import com.erv.app.local.ervDataStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -19,7 +20,7 @@ import java.io.File
 import java.time.LocalDate
 import java.util.UUID
 
-private val Context.bodyTrackerDataStore: DataStore<Preferences> by preferencesDataStore(name = "erv_body_tracker")
+private val Context.bodyTrackerDataStore: DataStore<Preferences> by ervDataStore("erv_body_tracker")
 
 class BodyTrackerRepository(context: Context) {
 
@@ -33,10 +34,6 @@ class BodyTrackerRepository(context: Context) {
         ignoreUnknownKeys = true
         encodeDefaults = true
         prettyPrint = false
-    }
-
-    private val photosDir: File by lazy {
-        File(appContext.filesDir, "body_tracker_photos").apply { mkdirs() }
     }
 
     val state: Flow<BodyTrackerLibraryState> = appContext.bodyTrackerDataStore.data.map { prefs ->
@@ -70,9 +67,9 @@ class BodyTrackerRepository(context: Context) {
      * replace older data on Nostr. Photo-only adds use false.
      */
     suspend fun saveDayLog(log: BodyTrackerDayLog, fromMeasurementFormSave: Boolean = false) {
+        if (log.isEffectivelyEmpty()) photos().delete(log.photos.map { it.id })
         updateState { current ->
             if (log.isEffectivelyEmpty()) {
-                log.photos.forEach { deletePhotoFileIfExists(it.id) }
                 current.copy(logs = current.logs.filter { it.date != log.date })
             } else {
                 val parsedDate = runCatching { LocalDate.parse(log.date) }.getOrNull()
@@ -98,30 +95,22 @@ class BodyTrackerRepository(context: Context) {
     }
 
     suspend fun clearAllData() {
-        withContext(Dispatchers.IO) {
-            photosDir.listFiles()?.forEach { file ->
-                if (file.isFile) file.delete()
-            }
-        }
+        withContext(Dispatchers.IO) { photos().clear() }
         replaceAll(BodyTrackerLibraryState())
     }
 
     suspend fun addPhotoFromUri(date: LocalDate, uri: Uri) {
         val id = UUID.randomUUID().toString()
-        val dest = File(photosDir, "$id.jpg")
         val success = withContext(Dispatchers.IO) {
             try {
-                appContext.contentResolver.openInputStream(uri)?.use { input ->
-                    dest.outputStream().use { output -> input.copyTo(output) }
-                }
-                dest.exists() && dest.length() > 0L
+                appContext.contentResolver.openInputStream(uri)?.use { input -> photos().add(id, input) }
+                photoFile(id).length() > 0L
             } catch (_: Exception) {
-                if (dest.exists()) dest.delete()
                 false
             }
         }
         if (!success) {
-            if (dest.exists()) dest.delete()
+            photos().delete(listOf(id))
             return
         }
         updateState { current ->
@@ -133,15 +122,15 @@ class BodyTrackerRepository(context: Context) {
     }
 
     suspend fun deleteDayLog(date: LocalDate) {
-        updateState { current ->
-            val log = current.logFor(date) ?: return@updateState current
-            log.photos.forEach { deletePhotoFileIfExists(it.id) }
-            current.copy(logs = current.logs.filter { it.date != date.toString() })
+        ErvData.atomically(appContext) {
+            val log = currentState().logFor(date) ?: return@atomically
+            updateState { current -> current.copy(logs = current.logs.filter { it.date != date.toString() }) }
+            photos().delete(log.photos.map { it.id })
         }
     }
 
     suspend fun removePhoto(date: LocalDate, photoId: String) {
-        deletePhotoFileIfExists(photoId)
+        photos().delete(listOf(photoId))
         updateState { current ->
             val existing = current.logFor(date) ?: return@updateState current
             val nextPhotos = existing.photos.filterNot { it.id == photoId }
@@ -154,12 +143,13 @@ class BodyTrackerRepository(context: Context) {
         }
     }
 
-    fun photoFile(photoId: String): File = File(photosDir, "$photoId.jpg")
+    fun photoFile(photoId: String): File = ErvData.placeNow(appContext).photos.file(photoId)
 
-    private fun deletePhotoFileIfExists(photoId: String) {
-        val f = photoFile(photoId)
-        if (f.exists()) f.delete()
-    }
+    /** Files a photo that came from a backup; the day that lists it is saved separately. */
+    suspend fun restorePhoto(photoId: String, bytes: ByteArray) =
+        withContext(Dispatchers.IO) { photos().add(photoId, bytes.inputStream()) }
+
+    private suspend fun photos() = ErvData.place(appContext).photos
 
     private suspend fun updateState(transform: (BodyTrackerLibraryState) -> BodyTrackerLibraryState) {
         appContext.bodyTrackerDataStore.edit { prefs ->

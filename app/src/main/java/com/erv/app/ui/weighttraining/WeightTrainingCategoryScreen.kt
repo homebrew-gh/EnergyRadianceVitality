@@ -101,6 +101,8 @@ import com.erv.app.weighttraining.isLogged
 import com.erv.app.ui.theme.ErvLightTherapyRedDark
 import com.erv.app.ui.theme.ErvLightTherapyRedGlow
 import com.erv.app.ui.theme.ErvLightTherapyRedMid
+import com.erv.app.ui.workouts.saveFinishedWorkout
+import com.erv.app.hr.HeartRateRecording
 import com.erv.app.hr.LocalHeartRateBle
 import com.erv.app.ui.cardio.CardioLiveWorkoutViewModel
 import com.erv.app.weighttraining.WeightCalorieEstimator
@@ -111,6 +113,7 @@ import com.erv.app.weighttraining.WeightLibraryState
 import com.erv.app.weighttraining.WeightPushPull
 import com.erv.app.weighttraining.WeightRepository
 import com.erv.app.weighttraining.WeightRoutine
+import com.erv.app.weighttraining.WeightWorkoutDraft
 import com.erv.app.weighttraining.WeightWorkoutSession
 import com.erv.app.weighttraining.WeightSync
 import com.erv.app.weighttraining.displayLabel
@@ -382,9 +385,8 @@ fun WeightTrainingCategoryScreen(
                 }
                 else -> false
             }
-            suspend fun persistFinishedLiveDraft() {
-                val current = liveWorkoutViewModel.activeDraft.value
-                if (current == null) return
+            /** Saves the finished draft and returns what to show next; null when there is nothing to finish. */
+            suspend fun saveFinishedDraft(current: WeightWorkoutDraft): (() -> Unit)? {
                 val workoutLaunch = workoutRepository.currentState().activeWorkoutWeightLaunch()
                     ?: expandedDraft.circuitRun?.let { circuit ->
                         com.erv.app.workouts.ActiveWorkoutItemLaunch(
@@ -434,10 +436,10 @@ fun WeightTrainingCategoryScreen(
                         workoutRepository.currentState().activeRun != null
                     ) {
                         workoutRepository.skipLaunchedSection()
-                        liveWorkoutViewModel.clearDraft()
-                        onReturnToWorkoutRun(workoutLaunch.workoutId)
+                        userPreferences.setLiveWeightWorkoutDraftJson(null)
+                        return { onReturnToWorkoutRun(workoutLaunch.workoutId) }
                     }
-                    return
+                    return null
                 }
                 val estimatedKcal = WeightCalorieEstimator.estimateKcal(session, fallbackBodyWeightKg)
                 val today = LocalDate.now()
@@ -455,7 +457,8 @@ fun WeightTrainingCategoryScreen(
                     else -> session.copy(estimatedKcal = estimatedKcal)
                 }
                 repository.addWorkout(today, storedSession)
-                try {
+                userPreferences.setLiveWeightWorkoutDraftJson(null)
+                return try {
                     when {
                         linkToComposedRun && workoutLaunch != null -> {
                             workoutRepository.completeLaunchedItem(
@@ -464,22 +467,25 @@ fun WeightTrainingCategoryScreen(
                                 kind = WorkoutLoggedItemKind.WEIGHT,
                                 skippedExerciseIds = current.skippedExerciseIds,
                             )
-                            liveWorkoutViewModel.clearDraft()
-                            onReturnToWorkoutRun(workoutLaunch.workoutId)
+                            ({ onReturnToWorkoutRun(workoutLaunch.workoutId) })
                         }
-                        else -> {
-                            liveWorkoutViewModel.clearDraft()
-                            completedSessionForSummary = storedSession
-                        }
+                        else -> ({ completedSessionForSummary = storedSession })
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     // The session is already in the log. Leave the live screen either way so
                     // Finish cannot strand the athlete on Discard.
-                    liveWorkoutViewModel.clearDraft()
-                    completedSessionForSummary = storedSession
+                    ({ completedSessionForSummary = storedSession })
                 }
+            }
+            suspend fun persistFinishedLiveDraft() {
+                val current = liveWorkoutViewModel.activeDraft.value ?: return
+                val next = saveFinishedWorkout(appContext, heartRateBle, setOf(HeartRateRecording.SECTION)) {
+                    saveFinishedDraft(current)
+                } ?: return
+                liveWorkoutViewModel.clearDraft()
+                next()
             }
             val composedRun = activeWorkoutRun?.takeIf {
                 activeWorkoutWeightLaunch != null || expandedDraft.circuitRun != null

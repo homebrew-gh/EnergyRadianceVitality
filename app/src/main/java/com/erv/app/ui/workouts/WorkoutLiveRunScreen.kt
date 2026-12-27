@@ -29,6 +29,9 @@ import com.erv.app.workouts.WorkoutSessionGps
 import com.erv.app.ui.components.FieldLabel
 import com.erv.app.ui.theme.ervTopAppBarColors
 import com.erv.app.ui.theme.ervSessionTopAppBarColors
+import com.erv.app.cardio.GPS_LIVE_LOG
+import com.erv.app.hr.HeartRateRecording
+import com.erv.app.local.ErvData
 import com.erv.app.hr.HeartRatePill
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -433,12 +436,10 @@ fun WorkoutLiveRunScreen(
         CardioGpsSplits.splitMeters(autoSplitQuarterMiles, distanceUnit)
     }
 
-    /**
-     * Saves what the session has finished to the silo logs: a weight entry per lifting section, a
-     * cardio entry per cardio item, a stretch entry per stretching section.
-     */
-    suspend fun logFinishedSections() = liftLogMutex.withLock {
-        val run = repository.currentState().activeRun?.takeIf { it.workoutId == workoutId } ?: return@withLock
+    suspend fun saveFinishedSections(taken: MutableList<() -> Unit>, afterwards: MutableList<() -> Unit>) {
+        val run = repository.currentState().activeRun?.takeIf { it.workoutId == workoutId } ?: return
+        // After a restart the recording may not have been picked up again yet.
+        heartRateBle.beginWorkoutRecording("run:${run.sessionId}")
         val runPlan = run.sessionPlan()
         for (item in run.sessionCardioItemsToLog(runPlan)) {
             val today = LocalDate.now()
@@ -463,14 +464,16 @@ fun WorkoutLiveRunScreen(
             // Take both erg and cycling summaries to clear their buffers; prefer the erg's, as the
             // cardio screen does.
             val ergSummary = if (base.activity.isErgMonitorActivity()) concept2Ble.takeWorkoutSummary() else null
-            val cscDistance = if (base.activity.isCyclingActivity()) {
-                cyclingCscBle.takeWorkoutSummary()?.distanceMeters
-            } else {
-                null
-            }
+            val cscSummary = if (base.activity.isCyclingActivity()) cyclingCscBle.takeWorkoutSummary() else null
+            val cscDistance = cscSummary?.distanceMeters
             // A smart trainer or treadmill (FTMS) comes next: its distance beats a wheel sensor's,
             // and indoors it is the only distance there is.
             val ftmsSummary = ftmsBle.takeWorkoutSummary()
+            taken += {
+                concept2Ble.giveBack(ergSummary)
+                cyclingCscBle.giveBack(cscSummary)
+                ftmsBle.giveBack(ftmsSummary)
+            }
             val withSensors = base.copy(
                 distanceMeters = ergSummary?.distanceMeters
                     ?: ftmsSummary?.distanceMeters?.takeIf { gpsPoints.size < 2 }
@@ -498,6 +501,10 @@ fun WorkoutLiveRunScreen(
             // addSession uploads the day log in the background.
             cardioRepository.addSession(today, stored)
             repository.recordSessionCardioLog(item, today.toString(), stored.id)
+            ErvData.place(appContext).stores?.write { db ->
+                db.deleteLive(HeartRateRecording.SECTION)
+                db.deleteLive(GPS_LIVE_LOG)
+            }
         }
         for (section in run.sessionStretchSectionsToLog(runPlan)) {
             val today = LocalDate.now()
@@ -513,15 +520,17 @@ fun WorkoutLiveRunScreen(
             repository.recordSessionStretchLog(section, today.toString(), saved.id)
             if (relayPool != null && signer != null) {
                 // Off the save path, so the relays never hold up the workout.
-                scope.launch {
-                    runCatching {
-                        StretchingSync.publishDailyLog(
-                            appContext,
-                            relayPool,
-                            signer,
-                            log,
-                            runKeyManager.relayUrlsForKind30078Publish(),
-                        )
+                afterwards += {
+                    scope.launch {
+                        runCatching {
+                            StretchingSync.publishDailyLog(
+                                appContext,
+                                relayPool,
+                                signer,
+                                log,
+                                runKeyManager.relayUrlsForKind30078Publish(),
+                            )
+                        }
                     }
                 }
             }
@@ -535,6 +544,19 @@ fun WorkoutLiveRunScreen(
             // up the finish summary.
             repository.recordSessionLiftLog(section, today.toString(), stored.id)
         }
+    }
+
+    /**
+     * Saves what the session has finished to the silo logs: a weight entry per lifting section, a
+     * cardio entry per cardio item, a stretch entry per stretching section.
+     */
+    suspend fun logFinishedSections() = liftLogMutex.withLock {
+        val taken = ArrayList<() -> Unit>()
+        val afterwards = ArrayList<() -> Unit>()
+        saveFinishedWorkout(appContext, heartRateBle, emptySet(), giveBack = { taken.forEach { it() } }) {
+            saveFinishedSections(taken, afterwards)
+        }
+        afterwards.forEach { it() }
     }
 
     /** Sends [event] for the step on screen; ignored if the session has already moved on. */
@@ -675,7 +697,7 @@ fun WorkoutLiveRunScreen(
 
     LaunchedEffect(activeRun?.startedAtEpochSeconds, workoutId) {
         if (activeRun?.workoutId == workoutId && activeRun.isStarted()) {
-            heartRateBle.startComposedWorkoutRunRecording()
+            heartRateBle.startComposedWorkoutRunRecording(activeRun.sessionId)
             heartRateBle.tryPreferredDeviceReconnectOnce()
         }
     }
@@ -798,18 +820,22 @@ fun WorkoutLiveRunScreen(
             return@LaunchedEffect
         }
         val run: WorkoutActiveRun = finished
+        heartRateBle.startComposedWorkoutRunRecording(run.sessionId)
         val wholeRunHeartRate = heartRateBle.takeComposedWorkoutRunHeartRateSummary()
         if (wholeRunHeartRate != null) {
-            runCatching {
-                attachComposedWorkoutHeartRateToLinkedLogs(
-                    run = run,
-                    heartRate = wholeRunHeartRate,
-                    cardioRepository = cardioRepository,
-                    weightRepository = weightRepository,
-                    stretchingRepository = stretchingRepository,
-                )
+            // The recording itself is dropped with the run, when the person leaves the summary.
+            saveFinishedWorkout(appContext, heartRateBle, emptySet()) {
+                runCatching {
+                    attachComposedWorkoutHeartRateToLinkedLogs(
+                        run = run,
+                        heartRate = wholeRunHeartRate,
+                        cardioRepository = cardioRepository,
+                        weightRepository = weightRepository,
+                        stretchingRepository = stretchingRepository,
+                    )
+                }
+                runCatching { attachSectionHeartRateToLiftLogs(run, wholeRunHeartRate, weightRepository) }
             }
-            runCatching { attachSectionHeartRateToLiftLogs(run, wholeRunHeartRate, weightRepository) }
         }
         runCatching {
             backupComposedWorkoutSessionMedia(

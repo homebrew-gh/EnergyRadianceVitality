@@ -132,8 +132,10 @@ fun CardioSessionDetailScreen(
                 )
             }
         } else {
+            val shown = com.erv.app.ui.server.shownCardio(session)
             CardioSessionDetailBody(
-                session = session,
+                session = shown.session,
+                detailNote = shown.note,
                 distanceUnit = distanceUnit,
                 zoneInputs = heartRateZoneInputs,
                 modifier = Modifier.padding(padding)
@@ -148,6 +150,7 @@ private fun CardioSessionDetailBody(
     distanceUnit: CardioDistanceUnit,
     zoneInputs: HeartRateZoneInputs,
     modifier: Modifier = Modifier,
+    detailNote: String? = null,
 ) {
     val elapsedGuess = session.durationMinutes * 60
     LazyColumn(
@@ -165,6 +168,9 @@ private fun CardioSessionDetailBody(
         }
         item {
             Text(session.summaryLine(distanceUnit), style = MaterialTheme.typography.bodyMedium)
+        }
+        detailNote?.let {
+            item { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         item {
             DetailLine("Modality", session.modality.label())
@@ -277,7 +283,7 @@ private fun CardioSessionDetailBody(
                                 modifier = Modifier.padding(top = 8.dp)
                             )
                         }
-                        altSamples < 2 -> {
+                        altSamples < 2 && detailNote == null -> {
                             Text(
                                 stringResource(R.string.cardio_summary_elevation_unavailable),
                                 style = MaterialTheme.typography.bodySmall,

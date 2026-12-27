@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
+import com.erv.app.local.ErvData
 import com.erv.app.nostr.KeyManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -14,7 +15,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.io.IOException
 import java.time.Instant
@@ -35,6 +38,9 @@ private class AndroidFullExportSource(private val context: Context, private val 
     override fun sharedPreferences(name: String): Map<String, Any?> =
         context.getSharedPreferences(name, Context.MODE_PRIVATE).all
     override fun secureSettings(): SecureSettings = keyManager.settingsForFullExport()
+    override val database: MovedData? = runBlocking { ErvData.place(context) }.stores?.let { stores ->
+        MovedData(stores.db, ErvData.storeNames) { name -> runBlocking { stores.store(name).data.first() } }
+    }
 }
 
 sealed class FullExportState {
