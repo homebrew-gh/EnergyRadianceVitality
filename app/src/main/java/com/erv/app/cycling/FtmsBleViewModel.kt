@@ -167,6 +167,7 @@ class FtmsBleViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun resetWorkoutRecordingOnLiveStart() {
+        handedBack = null
         synchronized(lock) {
             liveWorkoutRecording = true
             recordingPaused = false
@@ -181,6 +182,7 @@ class FtmsBleViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun discardWorkoutRecording() {
+        handedBack = null
         synchronized(lock) {
             liveWorkoutRecording = false
             clearTotals()
@@ -188,7 +190,17 @@ class FtmsBleViewModel(application: Application) : AndroidViewModel(application)
         _workoutDistanceMeters.value = null
     }
 
-    fun takeWorkoutSummary(): FtmsWorkoutSummary? {
+    /** A summary that was taken and could not be saved. */
+    private var handedBack: FtmsWorkoutSummary? = null
+
+    /** What was taken could not be saved: the next take returns it again. */
+    fun giveBack(summary: FtmsWorkoutSummary?) {
+        handedBack = summary
+    }
+
+    fun takeWorkoutSummary(): FtmsWorkoutSummary? = (takeTotals() ?: handedBack).also { handedBack = null }
+
+    private fun takeTotals(): FtmsWorkoutSummary? {
         val summary = synchronized(lock) {
             liveWorkoutRecording = false
             val result = FtmsWorkoutSummary(

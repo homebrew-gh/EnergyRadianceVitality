@@ -2664,9 +2664,6 @@ private fun CardioGpsRetentionSettingsSection(
     onRetainChange: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
-    val cardioDatastoreFile = remember(context) {
-        File(context.applicationContext.filesDir, "datastore/erv_cardio.preferences_pb")
-    }
     SectionHeader(
         text = stringResource(R.string.settings_cardio_gps_retention_title),
         modifier = Modifier.padding(bottom = 8.dp)
@@ -2695,11 +2692,6 @@ private fun CardioGpsRetentionSettingsSection(
                     stringResource(R.string.settings_cardio_gps_retention_storage_intro),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    cardioDatastoreFile.absolutePath,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     stringResource(R.string.settings_cardio_gps_retention_backup),

@@ -55,7 +55,7 @@ class ServerGoldenExportTest {
     /** The same data as the app would send it to relays: address to plaintext. */
     private val published = linkedMapOf<String, String>()
 
-    private fun stores(files: File) {
+    internal fun stores(files: File) {
         fun <T> put(store: String, key: String, serializer: kotlinx.serialization.KSerializer<T>, value: T, publish: (T) -> List<Pair<String, String>> = { emptyList() }) {
             writeDataStore(files, store, stringPreferencesKey(key) to json.encodeToString(serializer, value))
             published += publish(value)

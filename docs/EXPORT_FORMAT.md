@@ -41,8 +41,18 @@ those apps had no data that lived only on a phone.
 | `stores/<store>/<key>.json` | Stored JSON, byte for byte as it is on disk. Long text that is not JSON gets `.txt` |
 | `raw/<store>.preferences_pb` | Only when a store's file is damaged: the file itself |
 | `app/<file>` | Files the app keeps beside its stores: the cardio session being recorded, its GPS points, and the list of files backed up to Blossom |
+| `before_update/…` | Only once the phone's data has moved to its database: the stores and photos as they were before that, in the same layout. A photo that is under `files/` isn't there twice |
 | `files/<sha256>` | Body photos, named by their SHA-256 |
 | `manifest.json` | What was read, what is in the zip and what is missing |
+
+**After the move to the database** (SCHEMA §9.1) `stores/` is read from the database, in the same layout, and an importer
+needs nothing new for it. Three things are added:
+
+- `before_update/`, which an importer ignores. It is not counted, and what is wrong with it is a warning.
+- `app/live_heart_rate.csv` and `app/live_run_heart_rate.csv`: heart rate of a workout in progress. A first line
+  `workout=<which>`, then `epoch seconds,bpm`.
+- `app/deleted_records.json`: what was deleted since the move, as list, id and time. An importer ignores it; the phone
+  tells its server itself.
 
 The stored JSON is not re-encoded through the app's models, so fields the app doesn't know survive.
 The only change ever made to it is a `[REDACTED]` for a secret.
@@ -57,8 +67,8 @@ the reason. `StorageInventoryTest` reads the app's source and fails when a store
 Anything else found on disk during an export is named under `problems`, not copied, and makes the
 export incomplete.
 
-Two caches are left out: notification icons and temporary copies of shared files. Heart rate of a live
-workout is only in memory until the workout is saved, so it cannot be exported. The export takes what
+Two caches are left out: notification icons and temporary copies of shared files. Until the data has moved to the
+database, heart rate of a live workout is only in memory and cannot be exported. The export takes what
 is stored of a workout in progress and warns to finish it and export again.
 
 ### Manifest

@@ -1,6 +1,10 @@
 package com.erv.app.fullexport
 
+import androidx.datastore.preferences.core.Preferences
+import com.erv.app.cardio.GPS_LIVE_LOG
 import com.erv.app.data.UNREADABLE_STATE_BACKUP_SUFFIX
+import com.erv.app.hr.HeartRateRecording
+import com.erv.app.local.LocalDb
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -42,7 +46,13 @@ interface FullExportSource {
     val databasesDir: File
     fun sharedPreferences(name: String): Map<String, Any?>
     fun secureSettings(): SecureSettings
+
+    /** The phone's database, once the data has moved there; the stores it came from are then the old copy. */
+    val database: MovedData? get() = null
 }
+
+/** [stores] are the names of the stores that moved, and [read] gives one of them as it is now. */
+class MovedData(val db: LocalDb, val stores: Set<String>, val read: (String) -> Preferences)
 
 data class FullExportSummary(
     val complete: Boolean,
@@ -84,6 +94,13 @@ class FullExporter(
         private var publicKey: String? = null
         private var livePoints = 0L
         private var photoReport: JsonObject = buildJsonObject { }
+        private val database = source.database
+        private val writtenFiles = mutableSetOf<String>()
+
+        /** Set while the stores from before the database are copied. They are not counted, and what is wrong with them is a warning. */
+        private var oldCopy = false
+        private val wrong get() = if (oldCopy) warnings else problems
+        private val folder get() = if (oldCopy) "before_update/" else ""
 
         fun run(): FullExportSummary {
             ExportMetrics.byKey.values.flatten().forEach {
@@ -96,13 +113,16 @@ class FullExporter(
                 if (!store.exported) { leftOut += store.name to store.note; continue }
                 onProgress(store.note)
                 when (store.kind) {
-                    StoreKind.DATASTORE -> exportDataStore(store)
+                    StoreKind.DATASTORE ->
+                        if (database != null && store.name in database.stores) exportMovedStore(store, database) else exportDataStore(store)
                     StoreKind.SHARED_PREFERENCES -> exportSharedPreferences(store)
                     StoreKind.FILE -> { exportAppFile(store, store.name); exportAppFile(store, store.name + ".tmp") }
-                    StoreKind.DIRECTORY -> exportPhotos(store)
+                    StoreKind.DIRECTORY -> if (store.name == PHOTOS) exportPhotos(store)
+                    StoreKind.DATABASE -> if (database != null) exportRestOfDatabase(store, database) else report(store, "not on this phone")
                     StoreKind.ENCRYPTED_PREFERENCES, StoreKind.CACHE_DIRECTORY -> Unit
                 }
             }
+            if (database != null) exportOldCopy(database)
             findUnlistedFiles()
             noteWorkoutInProgress()
             for ((kind, places) in redactions) {
@@ -118,6 +138,70 @@ class FullExporter(
 
         // --- stores ---
 
+        private fun exportMovedStore(store: AppStore, from: MovedData) {
+            attempt(store.name) {
+                val values = sortedMapOf<String, JsonElement>()
+                for ((k, value) in from.read(store.name).asMap()) {
+                    val key = k.name
+                    values[key] = if (value is String) {
+                        val bytes = value.toByteArray()
+                        exportString(store.name, key, bytes.size.toLong(), bytes.inputStream())
+                    } else {
+                        typed(value, "${store.name}/$key")
+                    }
+                }
+                writeJson("stores/${store.name}/values.json", JsonObject(values))
+                report(store, "exported", values.size)
+            }
+        }
+
+        /** What the database holds beside the stores: a workout in progress, and what was deleted since it was made. */
+        private fun exportRestOfDatabase(store: AppStore, from: MovedData) {
+            val ok = attempt(store.name) {
+                val db = from.db
+                db.live(LocalDb.CARDIO_TIMER)?.let { text ->
+                    writeText("app/cardio_live_session.json", "cardio_live_session.json", text.byteInputStream(), ExportMetrics.byKey.getValue("cardio_live_session.json"))
+                }
+                for (id in listOf(GPS_LIVE_LOG, HeartRateRecording.SECTION, HeartRateRecording.WHOLE_RUN)) {
+                    val key = db.live(id) ?: continue
+                    val lines = db.samples(id)
+                    if (id == GPS_LIVE_LOG) livePoints += lines.size
+                    val head = if (id == GPS_LIVE_LOG) "epoch=$key" else "workout=$key"
+                    val text = (listOf(head) + lines).joinToString("\n", postfix = "\n")
+                    val name = if (id == GPS_LIVE_LOG) "cardio_live_gps.csv" else "live_$id.csv"
+                    writeText("app/$name", id, text.byteInputStream()) { _, _, _ -> }
+                }
+                val deleted = db.deletedHere()
+                if (deleted.isNotEmpty()) {
+                    writeJson("app/deleted_records.json", buildJsonObject {
+                        put("deleted", buildJsonArray {
+                            for ((part, id, at) in deleted) add(buildJsonObject { put("list", part); put("id", id); put("deleted_at", at) })
+                        })
+                    })
+                }
+                for (d in db.allDetails()) {
+                    if (d.onPhone && d.role != LocalDb.PHOTO && !db.details.has(d.hash)) {
+                        problems += "${d.part.substringBefore('/')}: the ${d.role.replace('_', ' ')} of one record is missing from the phone"
+                    }
+                }
+            }
+            report(store, if (ok) "exported" else "failed")
+        }
+
+        /** The stores as they were when the data moved, kept until the person's own server has everything. */
+        private fun exportOldCopy(from: MovedData) {
+            onProgress("The copy from before the update")
+            oldCopy = true
+            for (store in StorageInventory.stores) if (store.kind == StoreKind.DATASTORE && store.name in from.stores) exportDataStore(store)
+            for (file in File(source.filesDir, PHOTOS).listFiles().orEmpty().filter { it.isFile }.sortedBy { it.name }) {
+                attempt("old copy of body photo ${file.name}") {
+                    val hash = FileInputStream(file).use { sha256(it) }
+                    if (writtenFiles.add(hash)) FileInputStream(file).use { input -> writeEntry("before_update/files/$hash") { input.copyTo(it, BUFFER) } }
+                }
+            }
+            oldCopy = false
+        }
+
         private fun exportDataStore(store: AppStore) {
             val file = File(source.filesDir, "datastore/${store.name}.preferences_pb")
             if (!file.exists()) return report(store, "not on this phone")
@@ -127,7 +211,7 @@ class FullExporter(
                     val readable = attempt(store.name) { readPreferencesFile(input.buffered(BUFFER), SkipAll) }
                     input.channel.position(0)
                     if (!readable) {
-                        writeText("raw/${file.name}", store.name, input)
+                        writeText("${folder}raw/${file.name}", store.name, input)
                         return@use report(store, "damaged, raw copy kept")
                     }
                     val values = sortedMapOf<String, JsonElement>()
@@ -137,7 +221,7 @@ class FullExporter(
                             values[key] = exportString(store.name, key, byteCount, content)
                         }
                     })
-                    writeJson("stores/${store.name}/values.json", JsonObject(values))
+                    writeJson("${folder}stores/${store.name}/values.json", JsonObject(values))
                     report(store, "exported", values.size)
                 }
             }
@@ -155,9 +239,11 @@ class FullExporter(
             if (!ownFile) return typed(head.toString(Charsets.UTF_8), origin)
 
             val extension = if (looksJson || isCopy || metrics != null) "json" else "txt"
-            val path = "stores/$store/${fileName(key)}.$extension"
-            val scan = writeText(path, origin, SequenceInputStream(ByteArrayInputStream(head), content), metrics.orEmpty())
-            if (isCopy) {
+            val path = "${folder}stores/$store/${fileName(key)}.$extension"
+            val scan = writeText(path, origin, SequenceInputStream(ByteArrayInputStream(head), content), if (oldCopy) emptyList() else metrics.orEmpty())
+            if (oldCopy) {
+                // Counted and checked where the data is now.
+            } else if (isCopy) {
                 unreadable += buildJsonObject {
                     put("store", store)
                     put("key", key)
@@ -230,29 +316,33 @@ class FullExporter(
 
         private fun exportPhotos(store: AppStore) {
             val dir = File(source.filesDir, store.name)
-            val files = if (dir.exists()) dir.listFiles() else emptyArray()
+            val files: List<Pair<String, File>>? = if (database != null) {
+                database.db.photos().map { (id, hash) -> "$id.jpg" to database.db.details.file(hash) }
+            } else {
+                (if (dir.exists()) dir.listFiles() else emptyArray())?.map { it.name to it }
+            }
             if (files == null) problems += "${store.name}: the folder could not be read"
             val items = mutableListOf<JsonObject>()
-            val written = mutableSetOf<String>()
             val seen = mutableSetOf<String>()
             var bytes = 0L
-            for ((n, file) in files.orEmpty().sortedBy { it.name }.withIndex()) {
+            for ((n, entry) in files.orEmpty().sortedBy { it.first }.withIndex()) {
+                val (fileName, file) = entry
                 onProgress("Body photo ${n + 1} of ${files!!.size}")
-                val id = file.name.removeSuffix(".jpg")
+                val id = fileName.removeSuffix(".jpg")
                 seen += id
                 attempt("body photo $id") {
                     // Hash first: it proves the file is readable before anything goes in the zip.
                     val hash = FileInputStream(file).use { sha256(it) }
                     if (file.length() == 0L) throw IOException("the file is empty")
                     val path = "files/$hash"
-                    if (written.add(hash)) {
+                    if (writtenFiles.add(hash)) {
                         val copied = FileInputStream(file).use { input -> writeEntry(path) { input.copyTo(it, BUFFER) } }
                         if (copied != hash) throw IOException("the file changed while it was read")
                     }
                     bytes += file.length()
                     items += buildJsonObject {
                         put("photo_id", id)
-                        put("file_name", file.name)
+                        put("file_name", fileName)
                         put("path", path)
                         put("sha256", hash)
                         put("bytes", file.length())
@@ -300,11 +390,18 @@ class FullExporter(
                 val name = it.removeSuffix(".bak").removeSuffix(".xml")
                 listed(StoreKind.SHARED_PREFERENCES, name) || listed(StoreKind.ENCRYPTED_PREFERENCES, name)
             }
-            check(source.databasesDir, "databases") { false }
+            check(source.databasesDir, "databases") { name ->
+                // A damaged database that was set aside is told of, below.
+                StorageInventory.stores.any { it.kind == StoreKind.DATABASE && (name == it.name || name in DATABASE_SIDE_FILES.map { end -> it.name + end }) }
+            }
         }
 
         private fun noteWorkoutInProgress() {
             if (livePoints == 0L && ExportMetrics.workoutsInProgress.all { (counts[it] ?: 0) == 0L }) return
+            if (database != null) {
+                warnings += "A workout is in progress. What is saved so far is included. Finish it and export again to get everything."
+                return
+            }
             leftOut += "heart rate of the workout in progress" to "Kept only in memory until the workout is finished"
             warnings += "A workout is in progress. What is saved so far is included, but its heart rate stays in memory " +
                 "until you finish. Finish it and export again to get everything."
@@ -361,7 +458,7 @@ class FullExporter(
 
         private fun report(store: AppStore, status: String, values: Int? = null) {
             storeReports += buildJsonObject {
-                put("name", store.name)
+                put("name", if (oldCopy) "${store.name} (before the update)" else store.name)
                 put("kind", store.kind.name.lowercase())
                 put("status", status)
                 put("holds", store.note)
@@ -378,12 +475,12 @@ class FullExporter(
         } catch (e: ExportWriteException) {
             throw e
         } catch (e: PreferencesFileException) {
-            problems += "$what: ${e.message}"
+            wrong += "$what: ${e.message}"
             false
         } catch (e: Exception) {
             if (e is java.util.concurrent.CancellationException || e is InterruptedException) throw e
             // Only the kind of error: a message from elsewhere could quote what was being read.
-            problems += "$what: could not be read (${e.javaClass.simpleName})"
+            wrong += "$what: could not be read (${e.javaClass.simpleName})"
             false
         }
 
@@ -465,6 +562,8 @@ class FullExporter(
 
     private companion object {
         const val MAX_INLINE = 4096
+        const val PHOTOS = "body_tracker_photos"
+        val DATABASE_SIDE_FILES = listOf("-wal", "-shm", "-journal")
         val WHITESPACE = setOf(0x20, 0x09, 0x0A, 0x0D)
         val PRETTY = Json { prettyPrint = true }
         val REDACTION_REASONS = mapOf(

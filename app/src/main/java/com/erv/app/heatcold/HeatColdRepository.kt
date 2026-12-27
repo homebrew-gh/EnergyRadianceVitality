@@ -7,7 +7,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import com.erv.app.local.ervDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -16,7 +16,7 @@ import kotlinx.serialization.json.Json
 import java.time.LocalDate
 import java.util.UUID
 
-private val Context.heatColdDataStore: DataStore<Preferences> by preferencesDataStore(name = "erv_heat_cold")
+private val Context.heatColdDataStore: DataStore<Preferences> by ervDataStore("erv_heat_cold")
 
 class HeatColdRepository(context: Context) {
 

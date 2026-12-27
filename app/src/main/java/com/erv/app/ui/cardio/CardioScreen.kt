@@ -238,6 +238,7 @@ import com.erv.app.data.displayName
 import com.erv.app.hr.HeartRatePill
 import com.erv.app.ui.theme.ErvStatusBarColor
 import com.erv.app.hr.HeartRateSessionAnalyticsSection
+import com.erv.app.hr.HeartRateBleViewModel
 import com.erv.app.hr.LocalHeartRateBle
 import com.erv.app.hr.requiredBlePermissionsForHeartRate
 import com.erv.app.ui.weighttraining.WeightLiveWorkoutFgsDisclosureDialog
@@ -248,6 +249,8 @@ import com.erv.app.ui.theme.ErvDarkTherapyRedMid
 import com.erv.app.ui.theme.ErvLightTherapyRedDark
 import com.erv.app.ui.theme.ErvLightTherapyRedGlow
 import com.erv.app.ui.theme.ErvLightTherapyRedMid
+import com.erv.app.ui.workouts.CARDIO_TIMER_LIVE
+import com.erv.app.ui.workouts.saveFinishedWorkout
 import com.erv.app.workouts.ActiveWorkoutItemLaunch
 import com.erv.app.workouts.WorkoutActiveRun
 import com.erv.app.workouts.WorkoutLibraryState
@@ -289,6 +292,9 @@ private fun CardioSession.withParentRunLink(ctx: CardioParentRunContext): Cardio
     }
 
 private suspend fun persistCardioSessionAfterLiveTimer(
+    appContext: Context,
+    heartRateBle: HeartRateBleViewModel,
+    giveBack: () -> Unit,
     session: CardioSession,
     elapsedSeconds: Int?,
     ctx: CardioParentRunContext,
@@ -300,24 +306,23 @@ private suspend fun persistCardioSessionAfterLiveTimer(
     clearCardioSession: () -> Unit,
     showStandaloneSummary: (CardioTimerCompletionResult) -> Unit,
 ) {
-    cardioRepository.addSession(today, session)
-    when {
-        ctx.workoutLaunch != null -> {
+    saveFinishedWorkout(appContext, heartRateBle, CARDIO_TIMER_LIVE, giveBack) {
+        cardioRepository.addSession(today, session)
+        if (ctx.workoutLaunch != null) {
             workoutRepository.completeLaunchedItem(
                 logDate = today.toString(),
                 entryId = session.id,
                 kind = WorkoutLoggedItemKind.CARDIO,
             )
-            cardioRepository.currentState().logFor(today)?.let { syncDailyLog(it) }
-            clearCardioSession()
-            onReturnToWorkoutRun(ctx.workoutLaunch.workoutId)
-        }
-        else -> {
-            cardioRepository.currentState().logFor(today)?.let { syncDailyLog(it) }
-            clearCardioSession()
-            showStandaloneSummary(CardioTimerCompletionResult(session, elapsedSeconds))
         }
     }
+    clearCardioSession()
+    if (ctx.workoutLaunch != null) {
+        onReturnToWorkoutRun(ctx.workoutLaunch.workoutId)
+    } else {
+        showStandaloneSummary(CardioTimerCompletionResult(session, elapsedSeconds))
+    }
+    cardioRepository.currentState().logFor(today)?.let { syncDailyLog(it) }
 }
 
 private fun CardioParentRunContext.returnToParentRun(onReturnToWorkoutRun: (String) -> Unit): Boolean =
@@ -788,11 +793,8 @@ fun CardioCategoryScreen(
                             val end = nowEpochSeconds()
                             // Take both erg and CSC summaries to clear their buffers; prefer the erg.
                             val ergSummary = if (isErg) concept2Ble.takeWorkoutSummary() else null
-                            val cscDistance = if (isCycling) {
-                                cyclingCscBle.takeWorkoutSummary()?.distanceMeters
-                            } else {
-                                null
-                            }
+                            val cscSummary = if (isCycling) cyclingCscBle.takeWorkoutSummary() else null
+                            val cscDistance = cscSummary?.distanceMeters
                             val ergMetrics = ergSummary?.let { s ->
                                 CardioErgMetrics(
                                     avgPowerWatts = s.avgPowerWatts,
@@ -828,6 +830,12 @@ fun CardioCategoryScreen(
                             val storedSession = session.withParentRunLink(completionCtx)
                             scope.launch {
                                 persistCardioSessionAfterLiveTimer(
+                                    appContext = timerAppContext,
+                                    heartRateBle = heartRateBle,
+                                    giveBack = {
+                                        concept2Ble.giveBack(ergSummary)
+                                        cyclingCscBle.giveBack(cscSummary)
+                                    },
                                     session = storedSession,
                                     elapsedSeconds = elapsedSeconds,
                                     ctx = completionCtx,
@@ -912,6 +920,9 @@ fun CardioCategoryScreen(
                                     )
                                     val storedSession = finalSession.withParentRunLink(completionCtx)
                                     persistCardioSessionAfterLiveTimer(
+                                        appContext = timerAppContext,
+                                        heartRateBle = heartRateBle,
+                                        giveBack = { concept2Ble.giveBack(ergSummary) },
                                         session = storedSession,
                                         elapsedSeconds = null,
                                         ctx = completionCtx,

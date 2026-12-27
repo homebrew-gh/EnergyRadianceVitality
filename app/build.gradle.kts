@@ -197,4 +197,6 @@ dependencies {
     implementation("androidx.security:security-crypto:1.0.0")
 
     testImplementation("junit:junit:4.13.2")
+    // Real SQLite for the tests of the app's own database (com.erv.app.local.Sql)
+    testImplementation("org.xerial:sqlite-jdbc:3.41.2.2")
 }

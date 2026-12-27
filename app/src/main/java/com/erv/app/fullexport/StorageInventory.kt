@@ -1,6 +1,6 @@
 package com.erv.app.fullexport
 
-enum class StoreKind { DATASTORE, SHARED_PREFERENCES, ENCRYPTED_PREFERENCES, FILE, DIRECTORY, CACHE_DIRECTORY }
+enum class StoreKind { DATASTORE, SHARED_PREFERENCES, ENCRYPTED_PREFERENCES, FILE, DIRECTORY, CACHE_DIRECTORY, DATABASE }
 
 /** One place the app keeps data. [note] says what it holds or, when it isn't exported, why not. */
 data class AppStore(
@@ -39,6 +39,9 @@ object StorageInventory {
         AppStore(StoreKind.FILE, "cardio_live_gps.csv", true, "GPS points of the cardio session being recorded"),
         AppStore(StoreKind.FILE, "media_library_manifest.json", true, "List of files backed up to Blossom, without their encryption keys"),
         AppStore(StoreKind.DIRECTORY, "body_tracker_photos", true, "Body photos"),
+        AppStore(StoreKind.DATABASE, "erv_local.db", true, "The phone's database: everything above, a workout in progress and what was deleted"),
+        AppStore(StoreKind.DIRECTORY, "details", true, "GPS routes, heart rate and body photos of the records in the database, filed by content"),
+        AppStore(StoreKind.FILE, "erv_local_moved", false, "An empty file that says the data has moved to the database"),
         AppStore(StoreKind.CACHE_DIRECTORY, "bubble_icons", false, "Notification icons the app draws again when needed"),
         AppStore(StoreKind.CACHE_DIRECTORY, "share", false, "Temporary copies of files that were shared"),
     )

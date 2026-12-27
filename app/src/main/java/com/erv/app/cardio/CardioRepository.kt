@@ -7,17 +7,22 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import com.erv.app.local.ErvData
+import com.erv.app.local.ervDataStore
 import com.erv.app.nostr.SessionMediaBackupRuntime
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import com.erv.app.cardio.CardioSync
 import java.time.LocalDate
 
-private val Context.cardioDataStore: DataStore<Preferences> by preferencesDataStore(name = "erv_cardio")
+private val Context.cardioDataStore: DataStore<Preferences> by ervDataStore("erv_cardio")
 
 class CardioRepository(
     context: Context,
@@ -25,6 +30,8 @@ class CardioRepository(
 ) {
 
     private val appContext = context.applicationContext
+
+    private val relaySyncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private object Keys {
         val STATE = stringPreferencesKey("cardio_state")
@@ -161,9 +168,14 @@ class CardioRepository(
         if (changed) syncDayLogToRelay(date)
     }
 
-    private suspend fun syncDayLogToRelay(date: LocalDate) {
-        currentState().logFor(date)?.let { log ->
-            CardioSync.queueDayLogForRelay(appContext, log)
+    /** Queues the day log after the save, in the background: saving a workout never waits for a relay. */
+    private fun syncDayLogToRelay(date: LocalDate) {
+        relaySyncScope.launch {
+            runCatching {
+                // Waits for the save this may be part of.
+                ErvData.atomically(appContext) { }
+                currentState().logFor(date)?.let { log -> CardioSync.queueDayLogForRelay(appContext, log) }
+            }
         }
     }
 

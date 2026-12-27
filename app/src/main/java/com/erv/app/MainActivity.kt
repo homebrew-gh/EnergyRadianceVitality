@@ -171,6 +171,7 @@ class MainActivity : AppCompatActivity() {
             com.erv.app.ui.wellness.WellnessTimerController.requestOpen()
         }
 
+        com.erv.app.local.ErvData.open(this)
         setContent {
             val userPreferences = remember { UserPreferences(this@MainActivity) }
             val themeMode by userPreferences.themeMode.collectAsState(initial = ThemeMode.SYSTEM)
@@ -183,6 +184,7 @@ class MainActivity : AppCompatActivity() {
                 }
             ) {
                 Surface(modifier = Modifier.fillMaxSize()) {
+                  com.erv.app.ui.local.DataGate {
                     ErvApp(
                         keyManager = keyManager,
                         amberHost = amberHost,
@@ -195,6 +197,7 @@ class MainActivity : AppCompatActivity() {
                         navigateToWorkoutRun = navigateToWorkoutRun,
                         pendingCardioImport = pendingCardioImport,
                     )
+                  }
                 }
             }
         }
@@ -994,9 +997,9 @@ private fun MainAppShell(
         var sensorTotalsLiveWorkoutKey by rememberSaveable { mutableStateOf<String?>(null) }
         LaunchedEffect(liveWorkoutKey) {
             val key = liveWorkoutKey ?: return@LaunchedEffect
+            heartRateBleViewModel.beginWorkoutRecording(key)
             if (key == sensorTotalsLiveWorkoutKey) return@LaunchedEffect
             sensorTotalsLiveWorkoutKey = key
-            heartRateBleViewModel.resetWorkoutRecordingOnLiveStart()
             cyclingCscBleViewModel.resetWorkoutRecordingOnLiveStart()
             concept2BleViewModel.resetWorkoutRecordingOnLiveStart()
             ftmsBleViewModel.resetWorkoutRecordingOnLiveStart()

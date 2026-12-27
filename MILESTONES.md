@@ -16,7 +16,7 @@ have nothing to do with the AI coach's own M0–M5 in `docs/architecture/`.
 | M2 | Importer, on synthetic exports | `server/` | **Complete** (closed by Sam, 26 Dec 2026) |
 | M3 | Sam's real import | Sam's machine, then the box | Practice run passed 26 Dec 2026; the real run comes with M7's package |
 | M4 | Web app on the server | `apps/web/web`, `server/` | Built, waiting for Sam |
-| M5 | The phone's new database, with no server | `app/` | Not started |
+| M5 | The phone's new database, with no server | `app/` | **In progress.** Built, and walked on an emulator; Sam's phone is open |
 | M6 | The phone and the server | `app/` | Not started |
 | M7 | Start9 package and switch-over | `packages/start9` | Package 1.0.0 is on the box (26 Dec 2026); its checks there and the switch-over remain |
 | M8 | Equipment shown in CypherLog | `server/`, `apps/web/web`, `app/`, CypherLog | Not started |
@@ -111,6 +111,24 @@ Sam runs it. The files stay on Sam's machines. What Claude needs from it, Sam re
 - The storage list test covers the new database and folder.
 - **On Sam's phone:** Sam exports everything, installs the signed update over the current app, and compares the counts it shows with
   that export. The old stores are still there. Sam uses it for at least a week, with workouts, before M6 is installed.
+
+**Checklist on the emulator**, 26 Dec 2026: Android 14, made-up data (82 cardio sessions, 96,050 GPS points, 192,075 heart rate
+samples), debug builds, aeroplane mode on throughout.
+
+| Step | Result |
+|---|---|
+| Export everything in today's app, then install the update over it | Installs; data moves once |
+| Compare the counts in Settings and a new export with the export from before | Same counts and the same records; only the order of days differs |
+| Old stores and photos after the move | Byte for byte the same (SHA-256) |
+| Import both exports into two empty test servers | Same report; importing again adds nothing |
+| Run with GPS, the app killed twice | Comes back at the right time with its points; saved with route and heart rate (samples put in the live log by hand: the emulator has no sensor) |
+| Weight workout, killed right after a set was ticked | Set is there; finishing saves it once |
+| Fast finished; supplement, light session, body weight logged; photo added and removed; Activity shows the day | Works |
+| Update while a weight workout is open | Opens on the old stores and says so; finished, then moved at the next start |
+| App killed twice during the move | Next start does it again, complete |
+| New database overwritten with noise | Set aside under another name, old copy moved again, and ERV says so |
+
+Not walked on the emulator, only in tests: a full disk. For Sam's phone: a real heart rate strap and Bluetooth equipment.
 
 ## M6. The phone and the server
 

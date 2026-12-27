@@ -93,12 +93,17 @@ if [[ -z "$version_name" || -z "$version_code" ]]; then
   exit 1
 fi
 
+# The version of the last release built here; this one may not be older.
+last_code="$(sed -n 's/.*"versionCode": *\([0-9]*\).*/\1/p' "$(dirname "$APK_PATH")/output-metadata.json" 2>/dev/null | head -1)"
+
 ./gradlew assembleRelease --no-daemon
 
 if [[ ! -f "$APK_PATH" ]]; then
   echo "Expected APK not found at $APK_PATH" >&2
   exit 1
 fi
+
+"$REPO_ROOT/scripts/check-release-apk.sh" "$APK_PATH" ${last_code:+"$last_code"}
 
 apk_sha256="$(sha256sum "$APK_PATH" | awk '{print $1}')"
 printf '%s\n' "$apk_sha256" > "$CHECKSUM_FILE"

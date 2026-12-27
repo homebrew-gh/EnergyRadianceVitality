@@ -2,6 +2,8 @@ package com.erv.app.cardio
 
 import android.content.Context
 import android.util.Log
+import com.erv.app.local.ErvData
+import com.erv.app.local.LocalDb
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -15,7 +17,8 @@ data class CardioSavedLiveSession(
 )
 
 /**
- * Keeps the live cardio timer in a small file in app storage. Written on every change (start,
+ * Keeps the live cardio timer in the database, or in a small file in app storage while the phone's
+ * data hasn't moved there yet. Written on every change (start,
  * split, finished leg) on one background thread, so writes land in order; read once at startup.
  */
 object CardioLiveSessionStore {
@@ -41,14 +44,26 @@ object CardioLiveSessionStore {
             .getOrNull()
 
     fun read(context: Context): CardioSavedLiveSession? {
+        ErvData.placeNow(context).stores?.let { stores -> return stores.db.live(LocalDb.CARDIO_TIMER)?.let(::decode) }
         val f = file(context)
         if (!f.isFile) return null
         val raw = runCatching { f.readText() }.getOrNull() ?: return null
         return decode(raw)
     }
 
-    /** Saves [saved], or removes the file when it is null. */
+    /** Saves [saved], or removes what is saved when it is null. */
     fun write(context: Context, saved: CardioSavedLiveSession?) {
+        ErvData.placeNow(context).stores?.db?.let { db ->
+            val state = saved?.let { encode(it) }
+            io.execute {
+                try {
+                    if (state == null) db.deleteLive(LocalDb.CARDIO_TIMER) else db.putLive(LocalDb.CARDIO_TIMER, "cardio_timer", state)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not save cardio session (${e.javaClass.simpleName})")
+                }
+            }
+            return
+        }
         val f = file(context)
         val text = saved?.let { encode(it) }
         io.execute {

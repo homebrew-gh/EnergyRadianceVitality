@@ -513,6 +513,7 @@ fun SettingsDataImportExportScreen(
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             FullExportSection(keyManager = keyManager)
+            PhoneDatabaseSection()
             HorizontalDivider(modifier = Modifier.padding(top = 16.dp))
             ImportSectionTitle("Data Interchange")
             Text(

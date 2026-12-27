@@ -858,42 +858,67 @@ CREATE TABLE import_items (
 
 ### 9.1 What the phone keeps
 
-One SQLite database, `erv_local.db` (Room, as FiatLife's phone app), and a folder `details/` with recordings and
-photos named by hash. It replaces the single large JSON values in today's stores, which are rewritten whole on every
-change. Room and WorkManager are new to ERV. The sign-in token is kept as in the other two apps, encrypted
-with a key in Android's keystore. The database is protected as today's stores are: private to the app, and never
-in Android's cloud backup.
+One SQLite database, `erv_local.db`, and a folder `details/` with recordings and photos named by hash. It replaces the
+single large JSON values in the stores ERV had before (`DataStore`), which were rewritten whole on every change. The
+sign-in token is kept as in the other two apps, encrypted with a key in Android's keystore. The database is protected as
+those stores are: private to the app, and never in Android's cloud backup.
 
 ```sql
+CREATE TABLE facts (key TEXT PRIMARY KEY, value TEXT NOT NULL);   -- when the data moved here, and the counts
+CREATE TABLE settings (                -- a value that isn't a list of records, and what is left of one that is
+  store TEXT NOT NULL, key TEXT NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL,
+  PRIMARY KEY (store, key)
+);
 CREATE TABLE records (
-  type TEXT NOT NULL, app_id TEXT NOT NULL,
-  date TEXT,
-  json TEXT NOT NULL,                  -- the record as the screens show it
+  part TEXT NOT NULL,                  -- which list of the app it belongs to
+  app_id TEXT NOT NULL,
+  type TEXT NOT NULL,                  -- the server's record type
+  date TEXT, position INTEGER NOT NULL, map_key TEXT,
+  json TEXT NOT NULL,                  -- the record as the screens show it, without its recordings
   server_id TEXT, server_version INTEGER,
   base_json TEXT,                      -- what the server had when this was changed here; NULL if unchanged
   state TEXT NOT NULL,                 -- 'phone_only', 'same', 'changed', 'deleted_here', 'needs_choice'
   sent_json TEXT,                      -- what was last put on the wire, until it is answered
   changed_at INTEGER NOT NULL, confirmed_at INTEGER,
-  PRIMARY KEY (type, app_id)
+  PRIMARY KEY (part, app_id)
 );
 CREATE TABLE details (
-  type TEXT NOT NULL, app_id TEXT NOT NULL, role TEXT NOT NULL,
+  part TEXT NOT NULL, app_id TEXT NOT NULL, role TEXT NOT NULL,
   content_sha256 TEXT NOT NULL, item_count INTEGER NOT NULL,
+  item_id TEXT NOT NULL DEFAULT '',    -- the photo's id
   on_phone INTEGER NOT NULL, confirmed_at INTEGER,   -- when the server last said it holds it
-  PRIMARY KEY (type, app_id, role, content_sha256)
+  PRIMARY KEY (part, app_id, role, content_sha256, item_id)
 );
-CREATE TABLE live (                    -- a workout in progress
+CREATE TABLE live (                    -- the cardio timer, and which workout each recording belongs to
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, state_json TEXT NOT NULL, updated_at INTEGER NOT NULL
 );
 CREATE TABLE live_samples (            -- GPS points and heart rate, as they arrive
-  live_id TEXT NOT NULL, role TEXT NOT NULL, seq INTEGER NOT NULL, json TEXT NOT NULL,
-  PRIMARY KEY (live_id, role, seq)
+  live_id TEXT NOT NULL, seq INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY (live_id, seq)
 );
-CREATE TABLE kept_versions (           -- the copy not chosen in a clash
+CREATE TABLE kept_versions (           -- the copy not chosen in a clash (added in M6)
   id INTEGER PRIMARY KEY, type TEXT NOT NULL, app_id TEXT NOT NULL,
   json TEXT NOT NULL, side TEXT NOT NULL, at INTEGER NOT NULL
 );
 ```
+
+**How the app uses it.** The screens and repositories didn't change. Each still reads and writes a store with named
+values, through the same interface as before. Under it, a value that holds lists is taken apart into one row per record,
+as text and not through the app's models, and only the rows that differ are written. A recording is taken out of its
+record and filed by hash. What was stored comes back character for character, except that the days of one log are in
+date order.
+
+- **`date`** is the day of the day log a record came from, and empty where the app keeps no day logs.
+- **`part`** is finer than the type: saunas and cold plunges are one type and two lists.
+- **A field this version doesn't know** is kept when it edits the record.
+- **A value that can't be taken apart** (damaged, or not what ERV expects) is kept whole in `settings`, and the app
+  treats it as before: it sets a `__unreadable_` copy aside. Its records don't count as deleted.
+- **A deleted record** leaves its row with state `deleted_here` and no content, for the server to be told of.
+- **Not moved:** the four stores about relays (catalogs, outbox, its status, digests), the encrypted settings, and the
+  list of files on Blossom. They end with relay sync in M6.
+
+**No Room.** FiatLife's phone uses it. ERV writes its few statements itself, behind a small interface, so the tests
+that stop the app at every write run on real SQLite on any computer instead of needing a phone. Android's own SQLite is
+used with a write-ahead log and `synchronous = FULL`: a save that has returned is on disk.
 
 Plus one row with the server address, whose data this is, and the feed cursor.
 
@@ -903,15 +928,17 @@ no server, everything is `phone_only`, and connecting one later is ordinary send
 
 ### 9.2 Recording a workout
 
-1. **Start** writes a `live` row. Nothing on this path touches the network or waits for sync.
+1. **Start** saves the workout in progress: a `live` row for the cardio timer, and the run or the open weight workout
+   in the store it always was in. Nothing on this path touches the network or waits for sync.
 2. **Every set, lap, pause and step** is saved before the screen moves on. GPS points and heart rate samples are
-   appended as they arrive, at most 5 seconds behind. **This is new for heart rate**, which today is only in
-   memory until the workout is saved (PROPOSALS, Findings 1).
+   appended as they arrive, at most 5 seconds behind. **This is new for heart rate**, which was only in
+   memory until the workout was saved (PROPOSALS, Findings 1).
 3. If the app is killed or the phone restarts, ERV opens on the workout where it was.
 4. **Finish** writes the detail files and syncs them to disk, then in one database transaction adds the records
-   (a run and its parts, or a single session), their `details` rows, and removes the `live` row. A crash before
+   (a run and its parts, or a single session), their `details` rows, and removes the workout in progress. A crash before
    that transaction leaves the workout in progress. A crash after it leaves it finished. There is no third state.
-5. If the phone's storage is full, ERV says so at once and keeps the workout in progress open.
+5. If the phone's storage is full, ERV says so at once and keeps the workout in progress open, with the heart rate, route
+   and sensor totals that were about to be saved.
 
 Editing a finished workout is one transaction on the phone, online or not.
 
@@ -1005,13 +1032,17 @@ The new version installs over the old one: same package id (`com.erv.app`), same
 Sam never uninstalls, clears data or restores a backup.
 
 1. **Before:** the server is installed and both exports are imported and compared (M3).
-2. **First start of the new version.** If a workout is in progress, ERV opens it as before and moves nothing until it is
-   finished or discarded. Then it copies the old stores into `erv_local.db`, reading the stored text and not the app's
+2. **First start of the new version.** If a workout is in progress, ERV opens it as before, on the old stores, and moves
+   nothing until the first start after it is finished or discarded. Then it copies the old stores into `erv_local.db`, reading the stored text and not the app's
    models, so unknown fields survive. Photos that are in no log, and `__unreadable_` copies, move too and are listed.
 3. **It checks before switching:** per type the counts, GPS points, heart rate samples and photo hashes in the new
-   database must equal the old stores'. Only then does ERV start using the new one. If anything differs or fails, it goes on using the
+   database must equal the old stores'. Every value is also read back and compared with the old
+   one. Only then does ERV start using the new one. It is all one transaction, so a move that is stopped begins again at the
+   next start. If anything differs or fails, it goes on using the
    old stores, fully working, and shows what went wrong.
-4. **The old stores stay on the phone, unchanged.** Nothing writes to them again.
+4. **The old stores stay on the phone, unchanged.** Nothing writes to them again. Settings shows the counts of what moved,
+   next to "Export everything". The one thing that removes them earlier than step 8 is the person deleting all their data.
+   Deleting one section, or one record, changes only the database; the app says that the old copy still has it.
 5. **ERV works with no server at this point**, on the new database. Relay sync goes on as before until a server is
    connected.
 6. **Sam connects the server.** §9.6 finds the imported records and sends whatever was logged after the export.
