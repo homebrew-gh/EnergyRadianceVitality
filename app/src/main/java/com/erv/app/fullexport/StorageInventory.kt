@@ -35,6 +35,7 @@ object StorageInventory {
         dataStore("erv_relay_payload_digests_v1", "Hashes of what relays already have"),
         AppStore(StoreKind.SHARED_PREFERENCES, "erv_catalog_sync", true, "Which built-in stretch catalog was last offered"),
         AppStore(StoreKind.ENCRYPTED_PREFERENCES, "erv_secure_prefs", true, "Public key, sign-in method and relay list. The private key (nsec) is left out"),
+        AppStore(StoreKind.ENCRYPTED_PREFERENCES, "erv_server_account", false, "Your server's address and this phone's sign-in to it. Signing in again is all it takes"),
         AppStore(StoreKind.FILE, "cardio_live_session.json", true, "The cardio session being recorded"),
         AppStore(StoreKind.FILE, "cardio_live_gps.csv", true, "GPS points of the cardio session being recorded"),
         AppStore(StoreKind.FILE, "media_library_manifest.json", true, "List of files backed up to Blossom, without their encryption keys"),

@@ -1,6 +1,6 @@
 # ERV Privacy Policy
 
-Last updated: 2026-07-05
+Last updated: 2026-12-27
 
 Energy Radiance Vitality (ERV) is designed to help you track health and wellness data without requiring a first-party cloud account. This policy explains what ERV can promise, what it cannot promise, and where your data may go when you choose to use optional network features.
 
@@ -8,7 +8,8 @@ Energy Radiance Vitality (ERV) is designed to help you track health and wellness
 
 - ERV is **local first**. Your data is stored on your device.
 - ERV does **not** operate its own cloud account system or hosted health database.
-- ERV can optionally sync encrypted data to Nostr relays that you choose.
+- ERV can optionally keep your data on **your own ERV server**, which you run yourself.
+- Without such a server, ERV can optionally sync encrypted data to Nostr relays that you choose.
 - ERV can export your data to files that you control before destructive actions.
 - ERV cannot guarantee that third-party relays, media hosts, signers, or AI tools will delete or protect data the same way ERV does.
 
@@ -45,6 +46,16 @@ This policy is intentional for privacy. If you want an ERV copy outside the app,
 ERV does not require you to create an account with us. There is no ERV-operated cloud service that stores your health logs for normal use.
 
 If you do not enable Nostr sync, your data stays local to your device unless you export it or share it yourself.
+
+## Optional: your own ERV server
+
+You can connect ERV to a server that you run, for example on a Start9. Nothing is sent before you sign in and confirm.
+
+- Once connected, ERV sends everything it holds to that server: workouts with full GPS routes and heart rate, body photos, logs, plans, equipment and most settings. It keeps a copy on the phone.
+- The connection is encrypted (HTTPS). The server stores your data so that it can show it to you, so whoever runs that server or can open its disk can read it.
+- Detailed routes and heart rate older than 12 months may be removed from the phone after the server has confirmed its copy. They load again when you open the workout.
+- From then on ERV no longer sends private data to Nostr relays, also after you sign out. Sharing a workout publicly still works when you choose to. Copies already on relays stay there.
+- "Delete all data" on the phone doesn't delete anything on your server. Deleting a record or one section does.
 
 ## Optional Nostr sync
 
@@ -97,6 +108,7 @@ If you need stronger protection for exported files, encrypt them with a tool you
 Depending on the features you use, your data may live in more than one place:
 
 - on your device inside ERV's local storage
+- on your own ERV server, if you connect one
 - on the Nostr relays you configure for encrypted sync
 - on optional media servers if you choose media features that publish or upload files
 - in plaintext export files if you create them

@@ -4435,7 +4435,9 @@ fun CardioWorkoutSummaryFullScreen(
                     )
                 }
             }
-            session.gpsTrack?.points?.takeIf { it.isNotEmpty() }?.let { pts ->
+            val shown = com.erv.app.ui.server.shownCardio(session)
+            shown.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.8f)) }
+            shown.session.gpsTrack?.points?.takeIf { it.isNotEmpty() }?.let { pts ->
                 Text(
                     stringResource(R.string.cardio_summary_gps_track_title),
                     style = MaterialTheme.typography.titleMedium,
@@ -4451,7 +4453,7 @@ fun CardioWorkoutSummaryFullScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.68f)
                 )
-                if (logged && relayPool != null && signer != null) {
+                if (logged && relayPool != null && signer != null && !com.erv.app.nostr.PrivateRelays.off) {
                     val backupRelayPool = relayPool
                     val backupSigner = signer
                     OutlinedButton(
@@ -4528,7 +4530,7 @@ fun CardioWorkoutSummaryFullScreen(
                     }
                 }
             }
-            val hr = session.heartRate
+            val hr = shown.session.heartRate
             when {
                 hr != null && (hr.samples.size >= 2 || hr.avgBpm != null || hr.maxBpm != null || hr.minBpm != null) -> {
                     HeartRateSessionAnalyticsSection(
@@ -4759,7 +4761,7 @@ private data class WorkoutPublishOutcome(
     val uploadedRouteImageUrl: String?
 )
 
-private fun buildCardioWorkoutKind1Draft(
+internal fun buildCardioWorkoutKind1Draft(
     session: CardioSession,
     distanceUnit: CardioDistanceUnit,
     routeImageUrl: String? = null,

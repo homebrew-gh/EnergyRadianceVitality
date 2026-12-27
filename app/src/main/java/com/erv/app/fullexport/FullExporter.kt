@@ -179,6 +179,10 @@ class FullExporter(
                         })
                     })
                 }
+                val kept = db.keptVersions()
+                if (kept.isNotEmpty()) writeJson("app/kept_versions.json", buildJsonObject { put("kept", JsonArray(kept)) })
+                val away = db.allDetails().count { !it.onPhone }
+                if (away > 0) warnings += "$away older route, heart rate or photo files are only on your server, not in this export"
                 for (d in db.allDetails()) {
                     if (d.onPhone && d.role != LocalDb.PHOTO && !db.details.has(d.hash)) {
                         problems += "${d.part.substringBefore('/')}: the ${d.role.replace('_', ' ')} of one record is missing from the phone"
@@ -269,7 +273,7 @@ class FullExporter(
         }
 
         private fun exportSecureSettings() {
-            val store = StorageInventory.stores.single { it.kind == StoreKind.ENCRYPTED_PREFERENCES }
+            val store = StorageInventory.stores.single { it.kind == StoreKind.ENCRYPTED_PREFERENCES && it.exported }
             onProgress(store.note)
             leftOut += "${store.name}/nsec" to "Your private key never leaves the phone"
             attempt(store.name) {

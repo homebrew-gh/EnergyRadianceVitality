@@ -131,7 +131,8 @@ nobody edits someone else's health data. Agents only draft (B §8).
 - `date` can change (a workout logged on the wrong day), except a body day's (§1.3). The app id never can.
 - **An edit can't lose detail by leaving it out.** `files` in an edit only adds. Removing a GPS route,
   heart rate recording or photo takes an explicit `remove_files: [<file id>]`.
-- `unified_session` and `unified_routine` can only be deleted, never made or edited.
+- `unified_session` and `unified_routine` can only be deleted, never made or edited. A phone brings the ones it has through
+  `/sync/history` (§3.2).
 
 ### 1.6 Who sees what
 
@@ -533,6 +534,9 @@ The crate's per-person preferences hold what applies to a person on any device: 
 program strategy, the fasting schedule, tracked measurements, exercise packs, saved sensors, wheel size,
 gym membership, bar per exercise, launch pad order, local profile, coach settings.
 
+The phone compares each key with what the server last had, as it does fields (§9.4). Changed on both sides, the phone's
+goes on and the server's is kept in Kept Versions, without asking.
+
 Theme, sounds, notification choices and "seen this" flags stay on each device. Relay lists, media server
 addresses and upload settings aren't kept on the server.
 
@@ -569,6 +573,8 @@ never the full points.
 | `GET …/<plural>/{id}/series?role=&points=` | `read` | `{role, item_count, items}`: a `gps` or `heart_rate` recording as JSON, thinned to at most `points` (default 1,000, highest 5,000). For the web app's maps and graphs |
 | `POST …/sync/match` | session | `{type, app_ids: […]}`, at most 500. For each: `here` (with id, version, and whether anyone edited it since the import), `deleted`, or `unknown`. Only the caller's own records (§9.6) |
 | `POST …/sync/held` | session | `{files: [{record_id, content_sha256}]}`, at most 100. The server **reads each file from disk**, checks its hash, and answers which it really holds (§9.5) |
+| `GET …/sync/counts` | session | `{counts: {type: number}}`: the caller's own live records, for the phone to compare with |
+| `POST …/sync/history` | session | `{type, record}`: takes an old unified session or routine from the phone, which nobody can make any other way |
 | `POST …/share` | session, owner | As FL §3.2: changes the visibility of many own records at once, all or none. Refuses never-shareable types |
 | `GET /link-targets?type=equipment&q=` | `peer` | `{targets: [{ref, type, name}]}`: the caller's equipment that is switched on for CypherLog, by name (§4.1). The same shape CypherLog answers with |
 | `GET /ai/settings`, `GET /ai/models`, `GET /ai/status`, `POST /ai/complete`, `POST /ai/stream`, `POST /ai/cancel` | session | Maple (§11.2). One request at a time for each person. The settings never hold the key, and only an admin sees the address |
@@ -877,9 +883,17 @@ CREATE TABLE records (
   json TEXT NOT NULL,                  -- the record as the screens show it, without its recordings
   server_id TEXT, server_version INTEGER,
   base_json TEXT,                      -- what the server had when this was changed here; NULL if unchanged
-  state TEXT NOT NULL,                 -- 'phone_only', 'same', 'changed', 'deleted_here', 'needs_choice'
+  state TEXT NOT NULL,                 -- see below
   sent_json TEXT,                      -- what was last put on the wire, until it is answered
   changed_at INTEGER NOT NULL, confirmed_at INTEGER,
+  -- added in M6 (user_version 2):
+  run_id TEXT,                         -- the workout it was part of
+  note TEXT,                           -- why it needs the person
+  server_json TEXT,                    -- the server's version while a choice is open
+  files_json TEXT, derived_json TEXT,  -- the server's files of it; what a run was last worked out as
+  ask INTEGER NOT NULL DEFAULT 0,      -- how far /sync/match got with it
+  seen INTEGER NOT NULL DEFAULT 0,     -- listed since the server went back in time (§9.7)
+  came_at INTEGER,                     -- when a change made elsewhere was last put in here
   PRIMARY KEY (part, app_id)
 );
 CREATE TABLE details (
@@ -887,6 +901,7 @@ CREATE TABLE details (
   content_sha256 TEXT NOT NULL, item_count INTEGER NOT NULL,
   item_id TEXT NOT NULL DEFAULT '',    -- the photo's id
   on_phone INTEGER NOT NULL, confirmed_at INTEGER,   -- when the server last said it holds it
+  loaded_at INTEGER,                   -- when old detail was loaded again (M6)
   PRIMARY KEY (part, app_id, role, content_sha256, item_id)
 );
 CREATE TABLE live (                    -- the cardio timer, and which workout each recording belongs to
@@ -896,10 +911,17 @@ CREATE TABLE live_samples (            -- GPS points and heart rate, as they arr
   live_id TEXT NOT NULL, seq INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY (live_id, seq)
 );
 CREATE TABLE kept_versions (           -- the copy not chosen in a clash (added in M6)
-  id INTEGER PRIMARY KEY, type TEXT NOT NULL, app_id TEXT NOT NULL,
-  json TEXT NOT NULL, side TEXT NOT NULL, at INTEGER NOT NULL
+  id INTEGER PRIMARY KEY, type TEXT NOT NULL, app_id TEXT NOT NULL, part TEXT NOT NULL, date TEXT, map_key TEXT,
+  json TEXT NOT NULL, side TEXT NOT NULL, why TEXT NOT NULL, at INTEGER NOT NULL
 );
 ```
+
+**States:** `phone_only`, `same`, `changed`, `deleted_here`, `needs_choice`, `refused` (with the server's reason), `deleted_there`
+(deleted on the server before this phone connected), `built_in` (an untouched catalog entry, never sent), `copy` (a second
+place the app lists the same record) and `unreadable`.
+
+**Hidden rows** under `erv_sync/` hold what the app has no list for: the runs, worked out from the workouts that name one, catalog
+stretches and cardio activities, and older coach reviews.
 
 **How the app uses it.** The screens and repositories didn't change. Each still reads and writes a store with named
 values, through the same interface as before. Under it, a value that holds lists is taken apart into one row per record,
@@ -950,7 +972,8 @@ not be reachable for days. Each failed try waits longer, up to an hour, and it n
 priority and never reads or writes `live`.
 
 **Order in one round:**
-1. Fetch the change feed page by page, saving each page and its cursor in one transaction.
+1. Ask `/sync/match` for every record the server was never asked about, then fetch the change feed page by page, saving
+   each page and its cursor in one transaction. A record that was matched but isn't in the feed is asked about again.
 2. Send deletions and changes with `expected_version`, new records with their `external_id`.
 3. For each record with detail: upload its files, then send the record naming them.
 4. Fetch again, for what sending changed.
@@ -960,8 +983,8 @@ by its hash; an edit carries the version it was made from. If an answer was lost
 that the values now on the server are its own. Before re-sending a **new** record whose answer was lost, the
 phone asks `/sync/match`, so one that was deleted elsewhere meanwhile isn't made again.
 
-**One bad record doesn't hold up the rest.** If the server refuses a record it is marked `needs_choice` with the
-reason and sending goes on. If the sign-in has ended (30 days unused), everything stays, recording goes on, and ERV
+**One bad record doesn't hold up the rest.** If the server refuses a record it is marked `refused` with the
+reason, shown under **Not Accepted**, and sending goes on. If the sign-in has ended (30 days unused), everything stays, recording goes on, and ERV
 asks to sign in.
 
 ### 9.4 When both sides changed
@@ -975,6 +998,12 @@ asks to sign in.
 - **Deleted on one side, changed on the other:** asked the same way. Nothing is deleted until answered.
 - The copy not chosen goes to `kept_versions` and can be looked at and put back. It is removed after a year.
 - Until a choice is made, new edits still work and the rest still syncs.
+- **Everything is compared as the server's body for it,** field by field. Times stamped by the app never clash. With nothing to compare
+  with, a blank gives way to a value and anything else is asked.
+- **A form that was open when a change came in** saves over it without knowing. The first edit within a day of such a change therefore
+  puts the server's version into `kept_versions`.
+- An exercise nobody changed from the built-in catalog never clashes; the server's is taken.
+- A record deleted on the server that was `same` here goes from the phone too, and stays in `kept_versions` for a year.
 
 ### 9.5 What the phone may drop
 
@@ -1008,7 +1037,15 @@ Today's setting that turns off keeping GPS routes stays as it is: a route it lea
 3. Then it fetches everything the phone doesn't have.
 4. This can stop at any point and carries on where it was. Recording works throughout.
 
-**Signing out** keeps everything on the phone and says how much hasn't been sent. ERV is then in no-server mode.
+**Signing out** keeps everything on the phone and says how much hasn't been sent. New workouts wait there. Private data does not go back
+to the relays: once a phone has connected, they stay off for it, also when the sign-in has ended.
+
+**A new server for the same person** (the same Nostr key, another account id) is asked about first, and then met as in the table
+above. The sign-in is never shown to a new address.
+
+**Delete all data** on a connected phone deletes only the phone's copy, signs out and tells the server nothing. The marks of
+what was deleted go too, also when ERV was stopped half way, so connecting later brings everything back. Deleting **one section** is an
+ordinary deletion and reaches the server; the dialog says so.
 
 **Signing in as someone else.** The phone's data has an owner. If the account is a different person, ERV uploads
 nothing and shows nothing of theirs, and says that this phone holds another person's data. A second person uses their

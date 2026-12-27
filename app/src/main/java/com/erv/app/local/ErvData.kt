@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStore
+import com.erv.app.sync.ServerSync
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -117,9 +118,13 @@ object ErvData {
     internal fun useInTest(context: Context, stores: LocalStores?) {
         started = true
         place = CompletableDeferred(Place(context, stores))
+        synchronized(inTest) { inTest[context] = Place(context, stores) }
     }
+    /** Several made-up phones at once. Empty in the app. */
+    private val inTest = java.util.IdentityHashMap<Context, Place>()
 
     suspend fun place(context: Context): Place {
+        synchronized(inTest) { inTest[context] }?.let { return it }
         open(context)
         return place.await()
     }
@@ -140,6 +145,15 @@ object ErvData {
         return place(context).stores != null && oldStoreFiles(files).any { it.isFile }
     }
 
+    /** Deletes only the stores from before the database, once the person's server has everything. */
+    suspend fun removeOldFiles(context: Context) {
+        if (place(context).stores == null) return
+        val files = context.applicationContext.filesDir
+        oldStoreFiles(files).forEach { it.delete() }
+        OldStores(files).photosDir.deleteRecursively()
+        File(files, "cardio_live_gps.csv").delete()
+    }
+
     private fun oldStoreFiles(files: File) = oldStores.keys.map { File(files, "datastore/$it.preferences_pb") }
 
     /**
@@ -155,11 +169,16 @@ object ErvData {
         stores.write { it.forgetDeleted() }
     }
 
+    /** To be called before everything is deleted, which [removeOldCopy] ends. */
+    suspend fun startClearing(context: Context) { place(context).stores?.write { it.startClearing() } }
+
     private fun decide(app: Context) {
         val file = app.getDatabasePath(DB_NAME)
         val mark = File(app.filesDir, "erv_local_moved")
         var notice: String? = null
         try {
+            // Before anything can be sent anywhere: whether the person's data belongs on their own server now.
+            ServerSync.opening(app)
             var db = try {
                 openDb(app, file)
             } catch (e: SQLiteDatabaseCorruptException) {
@@ -196,9 +215,12 @@ object ErvData {
             } else {
                 db.sweepFiles()
                 db.dropFinishedSamples()
+                db.finishClearing()
             }
             if (!mark.exists()) mark.createNewFile()
+            ServerSync.opened(db)
             val stores = LocalStores(db, isFull = AndroidSql::isFull, onFull = { _full.value = true })
+            stores.onSaved = { ServerSync.of(app).syncer.changed() }
             ready(Place(app, stores), notice)
         } catch (e: Throwable) {
             Log.e(TAG, "The database could not be opened (${e.javaClass.simpleName})")

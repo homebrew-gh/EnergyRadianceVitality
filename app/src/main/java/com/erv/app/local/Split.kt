@@ -158,6 +158,7 @@ internal object Recordings {
     private val withHeartRate = setOf("weight_workout", "cardio_session", "unified_session")
     private val withLink = setOf("weight_workout", "cardio_session", "stretch_session")
 
+    fun linked(type: String): Boolean = type in withLink
     fun holds(type: String): Boolean = type in withHeartRate || type in withLink
 
     /** Takes the recordings out of [entry], or with [keep] false drops them. */

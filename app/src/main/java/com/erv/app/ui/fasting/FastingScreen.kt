@@ -899,7 +899,7 @@ fun FastingLogScreen(
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text("Delete this fast?") },
-            text = { Text("It is removed from your log on this phone and from your relays.") },
+            text = { Text("It is removed from your log on this phone and from your ${if (com.erv.app.nostr.PrivateRelays.off) "server" else "relays"}.") },
             confirmButton = {
                 TextButton(onClick = {
                     pendingDelete = null

@@ -18,7 +18,7 @@ path = "src/main.rs"
 drills = ["homebrew-server/drills"]
 
 [dependencies]
-homebrew-server = { git = "https://github.com/homebrew-gh/homebrew-server.git", rev = "932cee071fcfee5ffb6d57331d89ebc0d3efecbe" }
+homebrew-server = { git = "https://github.com/homebrew-gh/homebrew-server.git", rev = "ba2d424dcafe1b80da7042c2c7894758d887192b" }
 axum = { version = "0.7", features = ["json", "macros"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
@@ -38,7 +38,7 @@ nostr = { version = "0.44", default-features = false, features = ["std"] }
 [dev-dependencies]
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
-homebrew-server = { git = "https://github.com/homebrew-gh/homebrew-server.git", rev = "932cee071fcfee5ffb6d57331d89ebc0d3efecbe", features = ["testkit"] }
+homebrew-server = { git = "https://github.com/homebrew-gh/homebrew-server.git", rev = "ba2d424dcafe1b80da7042c2c7894758d887192b", features = ["testkit"] }
 
 # Tests hash, unpack and parse hours of recordings, so what does that is optimized in them too.
 # ERV's own code only a little: it stays quick to build, and overflow checks stay on.

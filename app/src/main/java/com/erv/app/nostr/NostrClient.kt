@@ -219,6 +219,8 @@ class NostrClient(
     }
 
     suspend fun publishDetailed(event: NostrEvent): ClientPublishResult {
+        // The last place before the wire: whatever asked, the person's own data doesn't go out.
+        if (PrivateRelays.off && event.kind == PrivateRelays.KIND) return ClientPublishResult.Rejected("ERV is connected to your server")
         val ws = webSocket ?: return ClientPublishResult.NoSocket
         val pending = PendingPublish(
             event = event,

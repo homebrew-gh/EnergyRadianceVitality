@@ -110,6 +110,20 @@ class MovedExportTest {
         assertEquals(1L, summary.counts["cardio_session_in_progress"])
     }
 
+    /** With a server, some of it is only there, and some versions were put aside. */
+    @Test
+    fun the_export_of_a_connected_phone_says_what_is_only_on_the_server() {
+        val db = movedPhone()
+        db.sql.exec("INSERT INTO kept_versions (type, app_id, part, json, side, why, at) VALUES ('goal', 'g', 'erv_prefs/goals_json_v1', '{\"id\":\"g\",\"title\":\"Old\"}', 'server', 'not_chosen', 5)")
+        val d = db.allDetails().first { it.role != LocalDb.PHOTO }
+        db.sql.exec("UPDATE details SET on_phone = 0 WHERE content_sha256 = ?", d.hash)
+        db.details.file(d.hash).delete()
+        val (summary, zip) = export(db)
+        assertTrue(summary.problems.toString(), summary.complete)
+        assertTrue(summary.warnings.toString(), summary.warnings.any { "only on your server" in it })
+        assertTrue("Old" in zip.getValue("app/kept_versions.json"))
+    }
+
     @Test
     fun a_secret_is_scrubbed_from_the_new_database_and_the_old_copy() {
         val db = movedPhone()

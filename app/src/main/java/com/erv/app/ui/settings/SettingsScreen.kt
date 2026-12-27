@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Description
@@ -123,6 +124,7 @@ import com.erv.app.nostr.RelayOutboxItemFailure
 import com.erv.app.nostr.RelayOutboxStatusStore
 import com.erv.app.nostr.OutboxPause
 import com.erv.app.nostr.RelayPublishOutbox
+import com.erv.app.sync.ServerSync
 import com.erv.app.nostr.RelayPublishOutbox.PendingItemStatus
 import com.erv.app.nostr.RelayRejectionKind
 import com.erv.app.nostr.ResyncPlan
@@ -205,8 +207,10 @@ fun SettingsScreen(
     onRequestNostrLogin: () -> Unit = {},
     onLogout: () -> Unit,
     onAllDataDeleted: () -> Unit,
+    onOpenServer: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val onServer by ServerSync.connected.collectAsState()
     val pendingRelayUploadCount by remember(context.applicationContext) {
         RelayPublishOutbox.get(context.applicationContext).pendingCountFlow()
     }.collectAsState(initial = 0)
@@ -355,7 +359,9 @@ fun SettingsScreen(
                 SettingsHomeScreen(
                     onBack = onBack,
                     onOpenSection = { nestedNav.navigate(it) },
-                    pendingRelayUploadCount = pendingRelayUploadCount,
+                    pendingRelayUploadCount = if (onServer) 0 else pendingRelayUploadCount,
+                    onServer = onServer,
+                    onOpenServer = onOpenServer,
                     showDeferNostrLoginEntry = showDeferNostrLoginEntry,
                     onRequestNostrLogin = onRequestNostrLogin,
                 )
@@ -650,7 +656,7 @@ fun SettingsScreen(
             }
             composable(SettingsRoutes.RELAYS) {
                 LaunchedEffect(relayRevision, dataRelayUrls, signer, trustSelfSignedLanTls) {
-                    if (signer == null || !keyManager.isLoggedIn) {
+                    if (signer == null || !keyManager.isLoggedIn || onServer) {
                         relayCoverage = null
                         relayCoverageLoading = false
                         return@LaunchedEffect
@@ -876,7 +882,7 @@ fun SettingsScreen(
                         modifier = Modifier.padding(bottom = 12.dp),
                     )
 
-                    if (signer != null && relayPool != null) {
+                    if (signer != null && relayPool != null && !onServer) {
                         SettingsHubSectionLabel("Sync")
                         val coverageText = when {
                             relayCoverageLoading -> "Checking coverage on connected data relays…"
@@ -1222,6 +1228,8 @@ private fun SettingsHomeScreen(
     onBack: () -> Unit,
     onOpenSection: (String) -> Unit,
     pendingRelayUploadCount: Int,
+    onServer: Boolean,
+    onOpenServer: () -> Unit,
     showDeferNostrLoginEntry: Boolean,
     onRequestNostrLogin: () -> Unit,
 ) {
@@ -1258,7 +1266,8 @@ private fun SettingsHomeScreen(
                     Text("Login or Create NOSTR Identity")
                 }
                 Text(
-                    "Sign in to encrypt and sync health data to your relays. You can keep using the app locally until then.",
+                    if (onServer) "Only needed to share workouts publicly, or to sign in to your server with your key."
+                    else "Sign in to encrypt and sync health data to your relays. You can keep using the app locally until then.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 8.dp)
@@ -1323,6 +1332,12 @@ private fun SettingsHomeScreen(
             )
             SettingsHubSectionLabel("Account & Data")
             SettingsHubRow(
+                title = "Your Server",
+                subtitle = if (onServer) "Connected. Sync, choices, and kept versions" else "Keep your data on your own Start9",
+                icon = Icons.Default.Dns,
+                onClick = onOpenServer
+            )
+            SettingsHubRow(
                 title = "Account",
                 subtitle = "Keys and logout",
                 icon = Icons.Default.Person,
@@ -1330,7 +1345,7 @@ private fun SettingsHomeScreen(
             )
             SettingsHubRow(
                 title = "Relays",
-                subtitle = relaySettingsSubtitle(pendingRelayUploadCount),
+                subtitle = if (onServer) "Only for sharing workouts publicly" else relaySettingsSubtitle(pendingRelayUploadCount),
                 icon = Icons.Default.Cloud,
                 pendingBadgeCount = pendingRelayUploadCount,
                 onClick = { onOpenSection(SettingsRoutes.RELAYS) }

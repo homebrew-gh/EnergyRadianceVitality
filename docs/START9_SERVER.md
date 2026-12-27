@@ -35,11 +35,19 @@ RELEASE_NOTES="ERV on its own server." ./packages/start9/build.sh
 4. Import the same two files once more. Nothing should be added.
 5. Make a StartOS backup.
 
-## Until the phone connects (M6)
+## 4. Connect the phone (M6)
 
-The phone records and keeps workouts as today. They reach this server when the new Android version connects, or sooner by importing a
-fresh phone export the same way: nothing is doubled, and anything changed on the web since is kept and listed. What is made on the web
-isn't on the phone until then.
+The server has to be updated first: the phone asks it for things an older package doesn't know.
+
+1. On the phone, **Export everything** and keep the zip. Then install the new Android version over the current one.
+2. If the phone doesn't have the box's certificate yet, install StartOS's Root CA in Android's settings. ERV shows the steps when it is
+   missing.
+3. **Settings**, **Your Server**: enter the `https://` address you open the web app at, and sign in with the same key or password.
+4. ERV shows whose account it is and the counts on both sides. Nothing is sent before **Connect**.
+5. Wait for **Everything Is On Your Server**. **Compare counts** lists each type on both sides.
+
+What was recorded since the import is sent; what the server already has is recognised and not doubled. From then on private data no
+longer goes to the relays. Until the phone connects, it records and keeps workouts as before.
 
 ## Going back
 

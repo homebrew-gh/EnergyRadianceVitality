@@ -27,6 +27,8 @@ object EncryptedKind30078Publish {
         require(plaintextPayload.isNotBlank()) {
             "refusing to publish empty kind-30078 payload for $dTag"
         }
+        // It is saved on the phone, and the server gets it from there: nothing failed.
+        if (PrivateRelays.off) return RelayPool.PublishReport(ok = true, message = "")
         val encrypted = signer.encryptToSelf(plaintextPayload)
         val unsigned = UnsignedEvent(
             pubkey = signer.publicKey,

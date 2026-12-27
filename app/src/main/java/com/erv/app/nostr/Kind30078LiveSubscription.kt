@@ -31,6 +31,7 @@ suspend fun runLiveKind30078Subscription(
     signer: EventSigner,
     onBatch: suspend (Map<String, NostrEvent>) -> Unit,
 ) {
+    if (PrivateRelays.off) return
     coroutineScope {
         val subscriptionId = "erv-kind30078-live-${System.currentTimeMillis()}"
         val incoming = Channel<NostrEvent>(Channel.UNLIMITED)

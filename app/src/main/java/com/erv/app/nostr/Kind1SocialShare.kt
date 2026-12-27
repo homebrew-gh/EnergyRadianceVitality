@@ -25,8 +25,18 @@ object Kind1SocialShare {
         noSocialRelaysMessage: String =
             "No social relays configured. Open Settings → Relays and enable Social on at least one relay.",
         failureMessage: String = "Failed to share — check social relay connections.",
+    ): Kind1PublishResult = publishTo(relayPool, keyManager.relayUrlsForKind1Publish(), signer, draft, successMessage, noSocialRelaysMessage, failureMessage)
+
+    /** Sends the draft as it is: nothing is added to what the preview was made from. */
+    internal suspend fun publishTo(
+        relayPool: RelayPool,
+        dest: List<String>,
+        signer: EventSigner,
+        draft: Kind1ShareDraft,
+        successMessage: String,
+        noSocialRelaysMessage: String,
+        failureMessage: String,
     ): Kind1PublishResult {
-        val dest = keyManager.relayUrlsForKind1Publish()
         if (dest.isEmpty()) {
             return Kind1PublishResult(ok = false, userMessage = noSocialRelaysMessage)
         }

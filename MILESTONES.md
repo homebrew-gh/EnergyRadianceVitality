@@ -16,8 +16,8 @@ have nothing to do with the AI coach's own M0–M5 in `docs/architecture/`.
 | M2 | Importer, on synthetic exports | `server/` | **Complete** (closed by Sam, 26 Dec 2026) |
 | M3 | Sam's real import | Sam's machine, then the box | Practice run passed 26 Dec 2026; the real run comes with M7's package |
 | M4 | Web app on the server | `apps/web/web`, `server/` | Built, waiting for Sam |
-| M5 | The phone's new database, with no server | `app/` | **In progress.** Built, and walked on an emulator; Sam's phone is open |
-| M6 | The phone and the server | `app/` | Not started |
+| M5 | The phone's new database, with no server | `app/` | **In progress.** On Sam's phone since 27 Dec 2026, with all counts; its week of use is running |
+| M6 | The phone and the server | `app/`, `server/`, plus crate changes | **In progress.** Built, and walked on an emulator; Sam's phone is open |
 | M7 | Start9 package and switch-over | `packages/start9` | Package 1.0.0 is on the box (26 Dec 2026); its checks there and the switch-over remain |
 | M8 | Equipment shown in CypherLog | `server/`, `apps/web/web`, `app/`, CypherLog | Not started |
 
@@ -145,6 +145,25 @@ Not walked on the emulator, only in tests: a full disk. For Sam's phone: a real 
 - **On a real phone:** a workout recorded in aeroplane mode, one with the connection lost half way, one finished and then the phone restarted
   before the connection returns. Each arrives once, complete.
 - With a server connected nothing private goes to a relay. Sharing publicly still works.
+
+**Checklist on the emulator**, 27 Dec 2026: Android 14, made-up data (120 records, 82 of them cardio sessions with routes and heart
+rate), a server on this computer with a certificate of its own.
+
+| Step | Result |
+|---|---|
+| Update from M5's version | All 120 records kept |
+| Address with a certificate the phone doesn't trust | Says so, with the steps; works once the certificate is installed |
+| Sign in with a password, a wrong one, and the phone's own key | Works; the wrong one is explained |
+| Connect to a server that holds the import | Counts shown first; no copies; **Everything Is On Your Server** after about 14 seconds |
+| Two records deleted on the server before connecting | Listed under **Deleted On The Server**; one sent again, one deleted here |
+| Run in aeroplane mode, phone restarted before the connection returned, ERV not opened | Arrived once, complete, after 24 seconds |
+| Run with the connection lost half way | Arrived once, complete |
+| One supplement changed on the phone and on the web | Only the field both changed is asked; the one not chosen is in **Kept Versions** |
+| Sign out | Everything stays; says who has to sign in |
+| Old recordings | The five from 2024 left the phone after 31 simulated days; a workout without its recordings opens offline with its short version, and the full one loads when the connection returns |
+
+Not walked on the emulator, only in tests with a made-up relay and signer: a bunker. Not tested by anything here: Amber. For Sam's phone: the three workouts of
+the bar, Amber, and the box's own certificate.
 
 ## M7. Start9 package and switch-over
 

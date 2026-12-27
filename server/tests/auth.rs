@@ -66,7 +66,7 @@ async fn inv_every_route_classified() {
         assert_eq!(class(&format!("GET /api/v1/households/{{slug}}/{pl}/{{id}}/series")), d.filter(|d| d.1).and(read), "[B7] {t} series");
     }
     // A person's acts: no token reaches them.
-    for r in ["POST /api/v1/households/{slug}/sync/match", "POST /api/v1/households/{slug}/sync/held", "POST /api/v1/households/{slug}/share"] {
+    for r in ["POST /api/v1/households/{slug}/sync/match", "GET /api/v1/households/{slug}/sync/counts", "POST /api/v1/households/{slug}/sync/held", "POST /api/v1/households/{slug}/sync/history", "POST /api/v1/households/{slug}/share"] {
         assert_eq!(class(r), Some(Access::Session), "[B7] {r}");
     }
     assert_eq!(class("GET /api/v1/link-targets"), Some(Access::Token(Scope::Peer)), "[B7] another app's key only");
@@ -177,6 +177,7 @@ async fn inv_cookie_writes_need_origin() {
     routes.push(("POST", format!("{API}/share"), json!({"visibility": "private", "types": ["workout"]})));
     routes.push(("POST", format!("{API}/sync/match"), json!({"type": "goal", "app_ids": []})));
     routes.push(("POST", format!("{API}/sync/held"), json!({"files": []})));
+    routes.push(("POST", format!("{API}/sync/history"), json!({"type": "unified_routine", "record": {}})));
     for p in ["import/files", "import/runs", "import/items/accept"] {
         routes.push(("POST", format!("{API}/{p}"), json!({})));
     }

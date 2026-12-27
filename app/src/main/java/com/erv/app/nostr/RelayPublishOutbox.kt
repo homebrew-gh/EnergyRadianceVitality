@@ -72,7 +72,8 @@ class RelayPublishOutbox private constructor(private val appContext: Context) {
         data class Publish(val item: OutboxItem) : DrainStep()
     }
 
-    suspend fun pendingCount(): Int = queueMutex.withLock { loadQueueUnlocked().size }
+    /** What waited for relays when a server was connected stays where it is, and never goes out. */
+    suspend fun pendingCount(): Int = if (PrivateRelays.off) 0 else queueMutex.withLock { loadQueueUnlocked().size }
 
     /** Observes the durable queue size for UI (e.g. settings). Emits when enqueue/drain updates DataStore. */
     fun pendingCountFlow(): Flow<Int> =
@@ -132,7 +133,7 @@ class RelayPublishOutbox private constructor(private val appContext: Context) {
      * Batch enqueue like [enqueueAll], skipping rows whose digest already matches (import / bulk sync).
      */
     suspend fun enqueueAllDigestsAware(appContext: Context, entries: List<Pair<String, String>>) {
-        if (entries.isEmpty()) return
+        if (entries.isEmpty() || PrivateRelays.off) return
         queueMutex.withLock {
             var cur = loadQueueUnlocked()
             val base = System.currentTimeMillis()
@@ -162,6 +163,7 @@ class RelayPublishOutbox private constructor(private val appContext: Context) {
         require(plaintextPayload.isNotBlank()) {
             "refusing to enqueue empty kind-30078 payload for $dTag"
         }
+        if (PrivateRelays.off) return
         queueMutex.withLock {
             val cur = loadQueueUnlocked()
             val filtered = cur.filter { it.dTag != dTag }
@@ -182,7 +184,7 @@ class RelayPublishOutbox private constructor(private val appContext: Context) {
      * Staggered timestamps keep batch ordering when values collide.
      */
     suspend fun enqueueAll(entries: List<Pair<String, String>>) {
-        if (entries.isEmpty()) return
+        if (entries.isEmpty() || PrivateRelays.off) return
         queueMutex.withLock {
             var cur = loadQueueUnlocked()
             val base = System.currentTimeMillis()
@@ -207,6 +209,7 @@ class RelayPublishOutbox private constructor(private val appContext: Context) {
      * Useful when one logical payload falls back from a day tag to split session tags.
      */
     suspend fun replaceMany(removeDTags: Collection<String>, entries: List<Pair<String, String>>) {
+        if (PrivateRelays.off) return
         queueMutex.withLock {
             val remove = removeDTags.toSet() + entries.map { it.first }
             var cur = loadQueueUnlocked().filterNot { it.dTag in remove }
@@ -259,7 +262,7 @@ class RelayPublishOutbox private constructor(private val appContext: Context) {
         dataRelayUrls: List<String>,
         maxPublishesThisCall: Int = 20_000,
         interPublishDelayMs: Long = 150L,
-    ): KickDrainResult = drainMutex.withLock {
+    ): KickDrainResult = if (PrivateRelays.off) KickDrainResult(0, 0, 0, stoppedBecauseQueueEmpty = true) else drainMutex.withLock {
         val relayKey = relayPauseKey(dataRelayUrls)
         var publishedOk = 0
         var publishedFail = 0

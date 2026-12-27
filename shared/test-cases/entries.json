@@ -1,5 +1,5 @@
 {
-  "about": "What each entry of the phone's becomes on the server, and back (SCHEMA 8.4). Made-up data. Read by server/tests/import_map.rs and the web app's entries.test.ts.",
+  "about": "What each entry of the phone's becomes on the server, and back (SCHEMA 8.4). Made-up data. Read by server/tests/import_map.rs, the web app's entries.test.ts and the phone's MappingTest.",
   "cases": [
     {"type":"exercise","entry":{"id":"x-1","name":"Moon Press","muscleGroup":"chest","pushOrPull":"push","equipment":"barbell","exercisePackId":"p","hiitCapable":true,"timePerSetCapable":true,"repPerSetCapable":false},"body":{"name":"Moon Press","muscle_group":"chest","push_or_pull":"push","equipment":"barbell","exercise_pack_id":"p","hiit_capable":true,"time_per_set_capable":true,"rep_per_set_capable":false}},
     {"type":"stretch","entry":{"id":"x-1","name":"Comet Reach","category":"hips","requiresBothSides":true,"targetBodyParts":["hips"],"procedure":"Reach.","muscleGroups":["glutes"],"defaultHoldSeconds":40},"body":{"name":"Comet Reach","category":"hips","requires_both_sides":true,"target_body_parts":["hips"],"procedure":"Reach.","muscle_groups":["glutes"],"default_hold_seconds":40}},

@@ -90,7 +90,7 @@ heart rate sample, and the phone has nothing left to send.
 - Randomized: 10,000 made-up runs of edits, deletions, cuts and restarts on two sides. At the end every value ever typed is in the
   record, in a kept version, or was replaced by a later value on the same side.
 - Tests: `clash_shows_both`, `different_fields_combine`, `delete_against_edit_asks`, `loser_can_be_put_back`,
-  `random_histories_lose_nothing`.
+  `random_histories_lose_nothing`, `a_form_opened_before_a_change_came_in_loses_nothing`, `matched_then_cut_then_deleted_elsewhere`.
 
 ### O7. The phone drops only what the server really has
 - Only detail, only past 12 months, and only when every condition of SCHEMA §9.5 holds. Each condition has a test that
@@ -115,6 +115,8 @@ heart rate sample, and the phone has nothing left to send.
 - After a server restore, what the server lost and the phone still has goes back, and what was deleted on record stays deleted.
 - Tests: `phone_is_never_cleared_by_the_server_side`, `other_account_uploads_nothing`, `restored_server_is_refilled`,
   `damaged_local_db_is_set_aside`.
+- **Delete all data** is that person's own choice about the phone. The server is told nothing, then or when the phone connects again:
+  `deleting_everything_on_the_phone_deletes_nothing_on_the_server`.
 
 ### O10. The move happens in place
 - The new version installs over the current one: same package id, same certificate, higher version code. The build check fails

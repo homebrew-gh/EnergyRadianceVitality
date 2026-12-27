@@ -199,4 +199,28 @@ class WorkoutPathTest {
         assertTrue("$slowest ms", slowest < 15_000)
         sync.cancel(); another.cancel()
     }
+
+    /** The same with the real sync, against a server that takes the request and never answers. */
+    @Test
+    fun workout_steps_not_slowed_by_a_stalled_server() = runBlocking {
+        val phone = Phone("stalled-server")
+        phone.begin()
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        val never = object : com.erv.app.sync.Net {
+            suspend fun hang(): Nothing { asked.incrementAndGet(); CompletableDeferred<Nothing>().await() }
+            override suspend fun send(method: String, path: String, body: kotlinx.serialization.json.JsonElement?) = hang()
+            override suspend fun upload(path: String, bytes: ByteArray) = hang()
+            override suspend fun download(path: String) = hang()
+        }
+        phone.stores.sync { db, _ -> db.setFact("sync_owner", "someone") }
+        val catalog = object : com.erv.app.sync.Engine.Catalog { override fun has(type: String, id: String) = false; override fun builtIn(type: String, id: String): String? = null }
+        val sync = launch(Dispatchers.IO) { com.erv.app.sync.Engine(phone.stores, never, "someone", "home", catalog).round() }
+        withTimeout(10_000) { while (asked.get() == 0) delay(10) }
+        val started = System.nanoTime()
+        withTimeout(20_000) { phone.finishAll() }
+        val slowest = (System.nanoTime() - started) / 1_000_000
+        assertTrue("[O1] $slowest ms", slowest < 15_000)
+        assertTrue("[O1] the sync ended, so nothing was tested", sync.isActive)
+        sync.cancel()
+    }
 }

@@ -259,7 +259,7 @@ fun TrainingCategoryScreen(
                                 }
                             }
                             TrainingTab.Workouts -> {
-                                IconButton(
+                                if (!com.erv.app.nostr.PrivateRelays.off) IconButton(
                                     onClick = {
                                         scope.launch {
                                             syncingWorkouts = true
@@ -647,7 +647,7 @@ private fun WorkoutHeroCard(
         )
         if (workout == null) {
             Text(
-                text = "This planned workout is not in the local workout library yet. Sync workouts from the relay or assign a different workout.",
+                text = "This planned workout is not in the local workout library yet. Wait for it to sync, or assign a different workout.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = onHeroMuted,
             )

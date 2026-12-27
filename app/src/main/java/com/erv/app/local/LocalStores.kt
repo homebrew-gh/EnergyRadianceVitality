@@ -33,6 +33,9 @@ class LocalStores(
     private val onFull: () -> Unit = {},
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    /** Called after each change the app saved, for sync to send it. Never waited for. */
+    @Volatile var onSaved: () -> Unit = {}
+
     private val loaded = HashMap<String, MutableStateFlow<Preferences>>()
     private val loading = Mutex()
     private val writing = Mutex()
@@ -87,7 +90,41 @@ class LocalStores(
             }
             for ((_, was, new) in changes) was.value = new
         }
+        onSaved()
     }
+
+    /** What sync changed, so the screens can be shown it. */
+    class Touched {
+        internal val records = HashSet<Pair<String, String>>()
+        internal val stores = HashSet<String>()
+        internal fun record(part: String, id: String) {
+            if (part in Shapes.byName) { records += part to id; stores += part.substringBefore('/') }
+        }
+        internal fun store(name: String) { stores += name }
+    }
+
+    /**
+     * One step of sync, written in one transaction and then shown. It waits for a save that is under
+     * way and a save waits for it, so [change] does no network request and never takes long.
+     */
+    internal suspend fun <R> sync(change: (LocalDb, Touched) -> R): R = writing.withLock { loading.withLock { synced(change) } }
+
+    private suspend fun <R> synced(change: (LocalDb, Touched) -> R): R =
+        withContext(NonCancellable + io) {
+            val touched = Touched()
+            val result = try {
+                db.sql.transaction { change(db, touched) }
+            } catch (e: Exception) {
+                if (!isFull(e)) throw e
+                onFull()
+                throw StorageFullException(e)
+            }
+            for (name in touched.stores) {
+                val shown = synchronized(loaded) { loaded[name] } ?: continue
+                shown.value = db.load(name, shown.value, touched.records)
+            }
+            result
+        }
 
     fun store(name: String): DataStore<Preferences> = object : DataStore<Preferences> {
         override val data: Flow<Preferences> = flow {

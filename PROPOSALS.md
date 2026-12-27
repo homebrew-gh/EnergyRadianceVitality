@@ -6,7 +6,7 @@ with a suggested fix. Choices that touch only ERV are in
 CypherLog's `P`, FiatLife's `F` and NoMoXcel's `N`.
 
 Status: **E1 to E7 accepted by Sam (24 Dec 2026).** E1, E2, E4 and E7 are built and merged in homebrew-server. E5 is
-built there with M4. E3 and E6 come with the milestone that needs them. **E8 and E9 are new and wait for Sam.** Each is made in its own repo first.
+built there with M4. E3 and E6 come with the milestone that needs them. E8 and E9 are built for M6, in homebrew-server pull request 12 (27 Dec 2026).
 
 | # | Proposal | Changes | Needed by |
 |---|---|---|---|

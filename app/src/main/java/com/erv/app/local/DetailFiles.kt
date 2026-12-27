@@ -30,6 +30,19 @@ class DetailFiles(val dir: File) {
         null
     }
 
+    /** Files what the server keeps for [hash], a gzipped recording or a photo. False when it isn't that. */
+    @Synchronized
+    fun putStored(hash: String, bytes: ByteArray, gzipped: Boolean): Boolean {
+        val content = try {
+            if (gzipped) GZIPInputStream(bytes.inputStream()).use { it.readBytes() } else bytes
+        } catch (_: IOException) {
+            return false
+        }
+        if (sha256(content) != hash) return false
+        if (!has(hash)) write(hash) { it.write(bytes) }
+        return true
+    }
+
     /** Files [input] and returns its hash. */
     @Synchronized
     fun copyIn(input: InputStream): String {

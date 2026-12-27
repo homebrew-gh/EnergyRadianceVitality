@@ -46,13 +46,18 @@ those apps had no data that lived only on a phone.
 | `manifest.json` | What was read, what is in the zip and what is missing |
 
 **After the move to the database** (SCHEMA §9.1) `stores/` is read from the database, in the same layout, and an importer
-needs nothing new for it. Three things are added:
+needs nothing new for it. These are added:
 
 - `before_update/`, which an importer ignores. It is not counted, and what is wrong with it is a warning.
 - `app/live_heart_rate.csv` and `app/live_run_heart_rate.csv`: heart rate of a workout in progress. A first line
   `workout=<which>`, then `epoch seconds,bpm`.
 - `app/deleted_records.json`: what was deleted since the move, as list, id and time. An importer ignores it; the phone
   tells its server itself.
+- `app/kept_versions.json`: once connected to a server, the versions put aside when the two differed (SCHEMA §9.4). An
+  importer ignores it.
+
+Once connected, the full detail of a workout more than 12 months old can be on the server only. The export then has the
+workout and says as a warning how many recordings it leaves out.
 
 The stored JSON is not re-encoded through the app's models, so fields the app doesn't know survive.
 The only change ever made to it is a `[REDACTED]` for a secret.

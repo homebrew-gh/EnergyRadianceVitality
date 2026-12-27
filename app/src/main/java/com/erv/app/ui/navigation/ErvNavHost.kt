@@ -86,6 +86,7 @@ import kotlinx.coroutines.flow.StateFlow
 object Routes {
     const val DASHBOARD = "dashboard"
     const val SETTINGS = "settings"
+    const val SERVER = "server"
     fun category(id: String) = "category/$id"
     fun supplementDetail(id: String) = "category/supplements/detail/$id"
     const val supplementLog = "category/supplements/log"
@@ -345,6 +346,17 @@ fun ErvNavHost(
                 onRequestNostrLogin = onRequestNostrLogin,
                 onLogout = onLogout,
                 onAllDataDeleted = onAllDataDeleted,
+                onOpenServer = { navController.navigate(Routes.SERVER) { launchSingleTop = true } },
+            )
+        }
+
+        composable(Routes.SERVER) {
+            val unit by userPreferences.weightTrainingLoadUnit.collectAsState(initial = com.erv.app.data.BodyWeightUnit.LB)
+            com.erv.app.ui.server.ServerScreen(
+                signer = signer,
+                weightUnit = unit,
+                onRequestNostrLogin = onRequestNostrLogin,
+                onBack = { navController.popBackStack() },
             )
         }
 

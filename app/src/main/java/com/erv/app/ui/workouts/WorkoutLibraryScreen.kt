@@ -177,7 +177,7 @@ fun WorkoutLibraryScreen(
                     }
                 },
                 actions = {
-                    IconButton(
+                    if (!com.erv.app.nostr.PrivateRelays.off) IconButton(
                         onClick = {
                             scope.launch {
                                 syncing = true

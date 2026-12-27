@@ -5273,10 +5273,44 @@
         ]
       }
     },
+    "/api/v1/households/{slug}/sync/counts": {
+      "get": {
+        "operationId": "get_households_slug_sync_counts",
+        "summary": "How many of the caller's own records of each type the server has",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/households/{slug}/sync/held": {
       "post": {
         "operationId": "post_households_slug_sync_held",
         "summary": "Which of the caller's own recordings and photos are whole on the server's disk, read now (at most 100)",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/sync/history": {
+      "post": {
+        "operationId": "post_households_slug_sync_history",
+        "summary": "Add an old unified workout or routine from the owner's phone. Sending it again changes nothing",
         "x-access": "session",
         "parameters": [
           {

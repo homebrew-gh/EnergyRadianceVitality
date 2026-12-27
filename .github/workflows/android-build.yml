@@ -34,6 +34,11 @@ jobs:
       - name: Build debug APK
         run: ./gradlew assembleDebug --no-daemon
 
+      # The sync tests run the phone's code against ERV's real server.
+      - name: Build the server
+        run: cargo build --locked
+        working-directory: server
+
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --no-daemon
 

@@ -259,6 +259,8 @@ impl<'a> Reader<'a> {
                 // What was deleted on the phone since its data moved to the database. The phone itself
                 // tells the server when it connects.
                 ["app", "deleted_records.json"] => self.keep(name.clone(), "dropped", None),
+                // Versions the phone put aside when it and a server differed: none of them is the current one.
+                ["app", "kept_versions.json"] => self.keep(name.clone(), "dropped", None),
                 // The stores as they were before that move. All of it is in `stores/` too, as it is now.
                 ["before_update", ..] => {}
                 ["app", file] => {

@@ -184,6 +184,9 @@ dependencies {
     // Nostr WebSocket (OkHttp)
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
+    // Sends what is waiting for the server once there is a network, also with the app closed
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+
     // JSON serialization
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
 
@@ -197,6 +200,10 @@ dependencies {
     implementation("androidx.security:security-crypto:1.0.0")
 
     testImplementation("junit:junit:4.13.2")
+    // Signs with a made-up key on the computer that runs the tests
+    testImplementation("fr.acinq.secp256k1:secp256k1-kmp-jni-jvm:0.15.0")
+    // Relays that hear everything the app would send
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     // Real SQLite for the tests of the app's own database (com.erv.app.local.Sql)
     testImplementation("org.xerial:sqlite-jdbc:3.41.2.2")
 }

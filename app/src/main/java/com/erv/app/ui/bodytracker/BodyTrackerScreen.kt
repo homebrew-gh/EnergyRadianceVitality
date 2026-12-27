@@ -495,7 +495,7 @@ fun BodyTrackerLogScreen(
             title = { Text("Remove this entry?") },
             text = {
                 Text(
-                    "Removes this day from Body Tracker, deletes on-device photos for that day, and updates your relay copy.",
+                    "Removes this day from Body Tracker, deletes on-device photos for that day, and updates your ${if (com.erv.app.nostr.PrivateRelays.off) "server" else "relay copy"}.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
@@ -1015,7 +1015,7 @@ private fun BodyTrackerEditorScaffold(
                     onOpenFullscreen = { fullscreenPhotoId = it }
                 )
                 Spacer(Modifier.height(16.dp))
-                BodyTrackerPhotoBackupCard(
+                if (!com.erv.app.nostr.PrivateRelays.off) BodyTrackerPhotoBackupCard(
                     photoCount = photoCount,
                     backingUp = backingUpPhotos,
                     onBackUp = {

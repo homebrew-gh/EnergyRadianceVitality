@@ -34,6 +34,7 @@ import com.erv.app.standards.emptyStandardResultsJson
 import com.erv.app.stretching.StretchingRepository
 import com.erv.app.stretching.StretchingSync
 import com.erv.app.supplements.SupplementRepository
+import com.erv.app.sync.ServerSync
 import com.erv.app.supplements.SupplementSync
 import com.erv.app.unifiedroutines.UnifiedRoutineRepository
 import com.erv.app.weighttraining.WeightRepository
@@ -73,7 +74,8 @@ class DataDeletionManager(
         relayPool: RelayPool?,
         signer: EventSigner?,
     ): Result = withContext(Dispatchers.IO) {
-        val relayEntries = buildRelayClearEntriesForSection(section)
+        val connected = ServerSync.connected.value
+        val relayEntries = if (connected) emptyList() else buildRelayClearEntriesForSection(section)
         clearLocalSection(section)
         val relayOutcome = relaySummary(
             entries = relayEntries,
@@ -83,6 +85,7 @@ class DataDeletionManager(
         Result(
             message = buildString {
                 append("Deleted ${section.label.lowercase()} from this device.")
+                if (connected) append(" Your server deletes it too when ERV reaches it.")
                 if (ErvData.keepsOldCopy(appContext)) {
                     append(" The copy from before the update still has it. Deleting all data removes that copy too.")
                 }
@@ -98,7 +101,10 @@ class DataDeletionManager(
         relayPool: RelayPool?,
         signer: EventSigner?,
     ): Result = withContext(Dispatchers.IO) {
-        val relayEntries = buildRelayClearEntriesForAllData()
+        val connected = ServerSync.connected.value
+        val relayEntries = if (connected) emptyList() else buildRelayClearEntriesForAllData()
+        ErvData.startClearing(appContext)
+        ServerSync.forget(appContext)
         clearAllLocalData()
         val relayOutcome = relaySummary(
             entries = relayEntries,
@@ -112,6 +118,7 @@ class DataDeletionManager(
         Result(
             message = buildString {
                 append("Deleted all local data from this device and signed out.")
+                if (connected) append(" Your server still has everything it had.")
                 relayOutcome.message?.let {
                     append(' ')
                     append(it)
