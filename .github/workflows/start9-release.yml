@@ -3,7 +3,7 @@
 # Run it from the Actions tab: Start9 release > Run workflow. It does what
 # `RELEASE_NOTES="..." ./packages/start9/build.sh` does on your PC:
 #   1. builds the web app and the Rust server,
-#   2. bumps the package version (0.1.2:30 -> 0.1.2:31) and commits that bump to the branch,
+#   2. bumps the package version (1.0.0:1 -> 1.0.0:2) and commits that bump to the branch,
 #   3. packs and signs erv-web_x86_64.s9pk with your StartOS developer key,
 #   4. publishes it as release start9-v<version> (never marked Latest, so Obtainium's Android
 #      releases are unaffected).
@@ -117,8 +117,9 @@ jobs:
           RELEASE_NOTES: ${{ inputs.notes }}
         run: |
           chmod +x packages/start9/build.sh packages/start9/scripts/*.sh
-          # The version released last: build.sh goes past it.
-          BUILT="$(git tag -l 'start9-v*' --sort=-v:refname | head -1 | sed -E 's/^start9-v(.*)\.([0-9]+)$/\1:\2/')"
+          # The version in the repo was already built, here or on a PC: build.sh goes past it.
+          current="$(sed -nE "s/.*current: v_([0-9_]+),.*/v\1/p" packages/start9/startos/versions/index.ts | tr _ .)"
+          BUILT="$(sed -nE "s/^ *version: '([^']+)'.*/\1/p" "packages/start9/startos/versions/$current.ts")"
           export BUILT
           ./packages/start9/build.sh
 

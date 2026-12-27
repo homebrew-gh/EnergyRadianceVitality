@@ -101,6 +101,11 @@ jobs:
             exit 1
           }
 
+      # The sync tests run the phone's code against ERV's real server.
+      - name: Build the server
+        run: cargo build --locked
+        working-directory: server
+
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --no-daemon
 
@@ -121,7 +126,7 @@ jobs:
           fi
           apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
           "$apksigner" verify --print-certs "$src" | tee "$RUNNER_TEMP/certs.txt"
-          cert_sha256="$(awk -F': ' '/certificate SHA-256 digest/{print $2; exit}' "$RUNNER_TEMP/certs.txt")"
+          cert_sha256="$(awk -F': ' '/certificate SHA-256 digest/{print $NF; exit}' "$RUNNER_TEMP/certs.txt")"
           mkdir -p dist
           apk="dist/erv-${{ steps.version.outputs.tag }}.apk"
           cp "$src" "$apk"
