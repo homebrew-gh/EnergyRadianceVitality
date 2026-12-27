@@ -86,25 +86,28 @@ If a secret is missing, the workflow stops at its first step and names the missi
 Android only installs an update signed with the same key as the installed app. Each release lists
 its **signing certificate SHA-256**. If the ERV already on a device was a debug build, or was signed
 with another key, the first Obtainium update fails with a signature or "package conflicts" error.
-In that case export your data or sync it to a relay first, uninstall ERV, then install from
-Obtainium. Later updates install normally.
+**Don't uninstall ERV to get past it:** that deletes everything the phone hasn't sent to a server.
+Stop there and find out which key the installed app was signed with. A release signed with the
+keystore in the secrets installs over every earlier release signed with it.
 
 ## Relationship to the local scripts
 
 `prepare-zapstore-release.sh` and `create-github-release.sh` still work for local releases and
 Zapstore. The workflow picks the next free version from the tags on GitHub, so a release made with
 `create-github-release.sh` (which pushes its tag) is counted. A local release whose tag was never
-pushed is not, and could share a version with a later workflow release.
+pushed is not, and could share a version with a later workflow release or be ahead of it. Android
+refuses a lower version, so after installing a local build, make the next GitHub release on a later
+UTC date.
 
 ## StartOS releases
 
 **Actions > Start9 release > Run workflow** does what `RELEASE_NOTES="..." ./packages/start9/build.sh`
 does locally, then publishes the result:
 
-1. Builds the web app and Rust server, and bumps the package version (`0.1.2:30` to `0.1.2:31`).
-2. Commits the bump to the branch it ran on (`Bump StartOS package to 0.1.2:31`), so the next
+1. Builds the web app and Rust server, and bumps the package version (`1.0.0:1` to `1.0.0:2`).
+2. Commits the bump to the branch it ran on (`Bump StartOS package to 1.0.0:2`), so the next
    build, local or on GitHub, counts up from there.
-3. Packs and signs `erv-web_x86_64.s9pk` and publishes it as release `start9-v0.1.2.31` with its
+3. Packs and signs `erv-web_x86_64.s9pk` and publishes it as release `start9-v1.0.0.2` with its
    SHA-256. These releases are never marked Latest.
 4. You download the `.s9pk` from the release and sideload it in StartOS as before.
 
@@ -139,5 +142,5 @@ Obtainium, tap the settings (gear) icon, and set **Filter release titles by regu
 ^ERV [0-9]
 ```
 
-That matches `ERV 2026.11.24` and skips `ERV Start9 0.1.2:31`.
+That matches `ERV 2026.11.24` and skips `ERV Start9 1.0.0:2`.
 
