@@ -109,6 +109,30 @@ fun WorkoutActiveRun.sessionCountdownEndsAtEpochSeconds(plan: WorkoutSessionPlan
     return started + seconds
 }
 
+/**
+ * Shifts the running countdown by [deltaSeconds] (positive adds time, negative shortens it).
+ * If shortening pushes a rest to or past zero, the rest completes immediately.
+ */
+fun WorkoutActiveRun.withSessionCountdownAdjusted(
+    deltaSeconds: Int,
+    nowEpochSeconds: Long,
+): WorkoutActiveRun {
+    if (deltaSeconds == 0) return this
+    val plan = sessionPlan()
+    val state = session ?: return this
+    val countdownEnd = sessionCountdownEndsAtEpochSeconds(plan) ?: return this
+    val started = sessionStepStartedAtEpochSeconds ?: return this
+    if (countdownEnd + deltaSeconds <= nowEpochSeconds) {
+        val current = WorkoutSessionEngine.currentStep(plan, state)
+        return if (current is WorkoutSessionStep.Rest) {
+            applyingSessionEvent(WorkoutSessionEvent.StepDone, nowEpochSeconds)
+        } else {
+            this
+        }
+    }
+    return copy(sessionStepStartedAtEpochSeconds = started + deltaSeconds)
+}
+
 /** Names the notification needs; the screen looks them up in the weight and stretch catalogs. */
 fun interface WorkoutSessionNames {
     /** Display name for a weight exercise or a stretch catalog id, or null to fall back. */
@@ -223,6 +247,14 @@ fun sessionProgressLabel(plan: WorkoutSessionPlan, state: WorkoutSessionState): 
     if (work.isEmpty()) return null
     val current = work.count { it < state.stepIndex } + 1
     return "Step ${current.coerceAtMost(work.size)} of ${work.size}"
+}
+
+/** Fraction (0f..1f) of work steps completed or skipped, or null when there are no work steps. */
+fun sessionProgressFraction(plan: WorkoutSessionPlan, state: WorkoutSessionState): Float? {
+    val work = plan.steps.indices.filter { plan.steps[it].isWork() }
+    if (work.isEmpty()) return null
+    val finished = work.count { state.recordFor(it) != null }
+    return (finished.toFloat() / work.size.toFloat()).coerceIn(0f, 1f)
 }
 
 private fun describe(

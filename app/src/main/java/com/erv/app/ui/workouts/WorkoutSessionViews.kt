@@ -50,9 +50,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -67,8 +71,11 @@ import com.erv.app.weighttraining.WeightExerciseHistoryRow
 import com.erv.app.weighttraining.WeightHiitIntervalPlan
 import com.erv.app.weighttraining.WeightSet
 import com.erv.app.weighttraining.isWarmup
+import com.erv.app.weighttraining.formatDecimalForField
 import com.erv.app.weighttraining.formatRpeFieldForSets
 import com.erv.app.weighttraining.formatWeightLoadNumber
+import com.erv.app.weighttraining.nominalWeight
+import com.erv.app.weighttraining.nominalWeightToKg
 import com.erv.app.weighttraining.parseDecimalInput
 import com.erv.app.weighttraining.parseWeightInputToKg
 import com.erv.app.weighttraining.weightLoadUnitSuffix
@@ -78,6 +85,7 @@ import com.erv.app.workouts.formatStepSeconds
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 /** A lift set already logged for the item on screen, with the session step it belongs to. */
@@ -261,8 +269,29 @@ private fun setSuggestions(rows: List<WorkoutSessionSetRow>, timed: Boolean, las
     }
 }
 
-private val SetNumberWidth = 24.dp
-private val SetButtonSize = 40.dp
+private val SetNumberWidth = 30.dp
+private val SetButtonSize = 44.dp
+
+internal fun weightQuickStepDisplay(unit: BodyWeightUnit): Double =
+    if (unit == BodyWeightUnit.LB) 5.0 else 2.5
+
+internal fun adjustQuickInt(
+    current: Int?,
+    delta: Int,
+    minValue: Int = 1,
+    maxValue: Int = 9999,
+): Int = ((current ?: 0) + delta).coerceIn(minValue, maxValue)
+
+internal fun adjustQuickWeightKg(
+    currentKg: Double?,
+    unit: BodyWeightUnit,
+    stepSign: Int,
+): Double {
+    val currentDisplay = currentKg?.takeIf { it > 0.0 }?.let { nominalWeight(it, unit) } ?: 0.0
+    val step = weightQuickStepDisplay(unit)
+    val nextDisplay = ((currentDisplay + stepSign * step).coerceAtLeast(0.0) * 2.0).roundToInt() / 2.0
+    return if (nextDisplay <= 0.0) 0.0 else nominalWeightToKg(nextDisplay, unit)
+}
 private const val RepsColumnWeight = 1f
 private const val WeightColumnWeight = 1.3f
 private const val RpeColumnWeight = 0.85f
@@ -505,6 +534,9 @@ private fun SessionSetRow(
     rpeLogsSet: Boolean,
 ) {
     val logged = row.logged
+    val haptic = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     // Fields for a set still to come start blank, with the suggestion greyed in; a logged set's
     // fields hold what was logged.
     val inputs = remember(row.stepIndex, logged != null) {
@@ -526,8 +558,14 @@ private fun SessionSetRow(
             row.step.target.copy(reps = it, weightKg = weightKg, rpe = effort, done = null, warmup = warmupFlag)
         }
     }
+    fun commitLog(set: WeightSet) {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        focusManager.clearFocus()
+        keyboardController?.hide()
+        onLog(set)
+    }
     val toLog = if (inputs.rpeValid) setWith(parseSessionRpe(inputs.rpe)) else null
-    // With RPE chips on, the chips log the next set; the timer still does for a timed hold.
+    // With RPE chips on, the chips log the next working set too; the timer still does for a timed hold.
     val chipsLog = rpeLogsSet && row.isNext && logged == null && !(timed && onStartTimer != null)
     // A logged set fixed by typing over it saves itself once the typing stops.
     if (logged != null) {
@@ -545,23 +583,46 @@ private fun SessionSetRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        // Tap the number to mark the set as a warm-up ("W"); warm-ups stay out of records and volume.
-        Text(
-            if (warmup) "W" else "$number",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = if (row.isNext) FontWeight.Bold else FontWeight.Normal,
-            color = if (warmup) MaterialTheme.colorScheme.tertiary else numberColor,
-            textAlign = TextAlign.Center,
+        // Tap the badge to mark the set as a warm-up ("W"); warm-ups stay out of records and volume.
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .width(SetNumberWidth)
+                .size(width = SetNumberWidth, height = SetButtonSize)
                 .clickable(
                     enabled = !row.skipped,
                     onClickLabel = if (warmup) "Count set $number as a working set" else "Mark set $number as a warm-up",
                 ) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     warmup = !warmup
                     logged?.let { onEdit(it.copy(warmup = if (warmup) true else null)) }
                 },
-        )
+        ) {
+            if (warmup) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    modifier = Modifier.size(28.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            "W",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    "$number",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = if (row.isNext) FontWeight.Bold else FontWeight.Normal,
+                    color = numberColor,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
         if (row.skipped) {
             Text(
                 "Skipped",
@@ -613,9 +674,15 @@ private fun SessionSetRow(
             ) {
                 Icon(Icons.Default.Timer, contentDescription = "Start timer for set $number")
             }
-            chipsLog -> Spacer(Modifier.width(SetButtonSize))
+            row.isNext && (warmup || !chipsLog) -> FilledIconButton(
+                onClick = { toLog?.let(::commitLog) },
+                enabled = toLog != null,
+                modifier = Modifier.size(SetButtonSize),
+            ) {
+                Icon(Icons.Default.Check, contentDescription = "Log set $number")
+            }
             else -> OutlinedIconButton(
-                onClick = { toLog?.let(onLog) },
+                onClick = { toLog?.let(::commitLog) },
                 enabled = row.isNext && toLog != null,
                 modifier = Modifier.size(SetButtonSize),
             ) {
@@ -626,16 +693,35 @@ private fun SessionSetRow(
             Icon(Icons.Default.Close, contentDescription = "Remove set $number")
         }
     }
-    if (chipsLog) {
+    if (row.isNext && logged == null && !row.skipped) {
+        ActiveSetQuickAdjustRow(
+            timed = timed,
+            loadUnit = loadUnit,
+            onAdjustAmount = { delta ->
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                touched = true
+                val next = adjustQuickInt(amount, delta, minValue = if (timed) 5 else 1)
+                inputs.amount = next.toString()
+            },
+            onAdjustWeight = { stepSign ->
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                touched = true
+                val nextKg = adjustQuickWeightKg(weightKg, loadUnit, stepSign)
+                inputs.load = if (nextKg <= 0.0) "" else formatWeightLoadNumber(nextKg, loadUnit)
+            },
+            modifier = Modifier.padding(start = SetNumberWidth + 6.dp),
+        )
+    }
+    if (chipsLog && !warmup) {
         RpeChipStrip(
             enabled = amount != null,
-            onPick = { effort -> setWith(effort)?.let(onLog) },
+            onPick = { effort -> setWith(effort)?.let(::commitLog) },
             modifier = Modifier.padding(start = SetNumberWidth + 6.dp),
         )
     }
     if (row.isNext && timed && onStartTimer != null && toLog != null) {
         // The hold timer counts the time; this logs a hold done without it.
-        TextButton(onClick = { onLog(toLog) }, modifier = Modifier.padding(start = SetNumberWidth)) {
+        TextButton(onClick = { commitLog(toLog) }, modifier = Modifier.padding(start = SetNumberWidth)) {
             Text("Log Without Timer")
         }
     }
@@ -653,6 +739,71 @@ private fun SessionSetRow(
     }
 }
 
+@Composable
+private fun ActiveSetQuickAdjustRow(
+    timed: Boolean,
+    loadUnit: BodyWeightUnit,
+    onAdjustAmount: (Int) -> Unit,
+    onAdjustWeight: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val amountDelta = if (timed) 5 else 1
+    val amountDown = if (timed) "-5s" else "-1"
+    val amountUp = if (timed) "+5s" else "+1"
+    val amountLabel = if (timed) "Sec" else "Reps"
+    val stepText = formatDecimalForField(weightQuickStepDisplay(loadUnit))
+    val unitSuffix = weightLoadUnitSuffix(loadUnit)
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f),
+        ) {
+            FilterChip(
+                selected = false,
+                onClick = { onAdjustAmount(-amountDelta) },
+                label = { Text(amountDown, maxLines = 1) },
+            )
+            Text(
+                amountLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+            FilterChip(
+                selected = false,
+                onClick = { onAdjustAmount(amountDelta) },
+                label = { Text(amountUp, maxLines = 1) },
+            )
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilterChip(
+                selected = false,
+                onClick = { onAdjustWeight(-1) },
+                label = { Text("-$stepText", maxLines = 1) },
+            )
+            Text(
+                unitSuffix,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+            FilterChip(
+                selected = false,
+                onClick = { onAdjustWeight(1) },
+                label = { Text("+$stepText", maxLines = 1) },
+            )
+        }
+    }
+}
+
 private val RPE_CHOICES = listOf(6.0, 7.0, 7.5, 8.0, 8.5, 9.0, 9.5, 10.0)
 
 /** RPE choices under the next set: tapping one logs the set with it, and the rest starts. */
@@ -660,7 +811,7 @@ private val RPE_CHOICES = listOf(6.0, 7.0, 7.5, 8.0, 8.5, 9.0, 9.5, 10.0)
 private fun RpeChipStrip(enabled: Boolean, onPick: (Double?) -> Unit, modifier: Modifier = Modifier) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
-            if (enabled) "Pick RPE to log the set" else "Enter reps to log the set",
+            if (enabled) "Tap ✓ to log, or pick RPE" else "Enter reps to log the set",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -816,7 +967,7 @@ private fun clockText(seconds: Int): String {
 
 /**
  * The rest, as a bar over the workout instead of a screen of its own: the clock, what is next,
- * and +30 s or Skip. With the rest timer on Manual it waits at full length until [onStart].
+ * and -15 s, +30 s or Skip. With the rest timer on Manual it waits at full length until [onStart].
  */
 @Composable
 internal fun WorkoutSessionRestBar(
@@ -827,16 +978,21 @@ internal fun WorkoutSessionRestBar(
     onSkip: () -> Unit,
     onAddTime: () -> Unit,
     modifier: Modifier = Modifier,
+    onSubtractTime: () -> Unit = {},
     awaitingStart: Boolean = false,
     onStart: () -> Unit = {},
 ) {
+    val haptic = LocalHapticFeedback.current
     Surface(
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         shadowElevation = 2.dp,
         modifier = modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -853,22 +1009,54 @@ internal fun WorkoutSessionRestBar(
                     clockText(secondsRemaining),
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 8.dp),
+                    modifier = Modifier.padding(start = 12.dp),
                 )
-                if (awaitingStart) {
-                    TextButton(onClick = onStart) { Text("Start") }
-                } else {
-                    TextButton(onClick = onAddTime) { Text("+30 s") }
-                }
-                TextButton(onClick = onSkip) { Text("Skip") }
             }
             if (!awaitingStart && totalSeconds > 0) {
                 LinearProgressIndicator(
                     progress = { (secondsRemaining.toFloat() / totalSeconds).coerceIn(0f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(end = 8.dp, top = 4.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                if (awaitingStart) {
+                    FilledTonalButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onStart()
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Start Rest") }
+                    OutlinedButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSkip()
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Skip") }
+                } else {
+                    OutlinedButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSubtractTime()
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("-15 s") }
+                    OutlinedButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onAddTime()
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("+30 s") }
+                    FilledTonalButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSkip()
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Skip") }
+                }
             }
         }
     }
@@ -995,6 +1183,7 @@ internal fun WorkoutSessionCardioCard(
     legProgress: Float = 0f,
 ) {
     val timed = (step.targetSeconds ?: 0) > 0
+    val haptic = LocalHapticFeedback.current
     // Landscape on a bike or rower: numbers on the left, the picture on the right.
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     Card(
@@ -1033,7 +1222,13 @@ internal fun WorkoutSessionCardioCard(
             sensors()
             if (awaitingStart) {
                 gpsControls()
-                Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) { Text("Start") }
+                Button(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onStart()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Start") }
                 TextButton(onClick = onOpenCardioScreen, modifier = Modifier.fillMaxWidth()) {
                     Text("Use Cardio Screen")
                 }
@@ -1095,16 +1290,35 @@ internal fun WorkoutSessionCardioCard(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     if (onPauseChange != null) {
-                        OutlinedButton(onClick = { onPauseChange(!paused) }, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPauseChange(!paused)
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
                             Text(if (paused) "Resume" else "Pause")
                         }
                     }
                     if (onLap != null) {
-                        OutlinedButton(onClick = onLap, enabled = !paused, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onLap()
+                            },
+                            enabled = !paused,
+                            modifier = Modifier.weight(1f),
+                        ) {
                             Text("Lap")
                         }
                     }
-                    Button(onClick = onFinish, modifier = Modifier.weight(1f)) {
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onFinish()
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
                         Text(if (timed) "Finish Leg Now" else "Finish")
                     }
                 }

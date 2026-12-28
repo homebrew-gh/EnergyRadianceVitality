@@ -79,25 +79,26 @@ class StretchingRepository(context: Context) {
         totalMinutes: Int,
         unifiedLink: UnifiedSessionLink? = null,
         workoutLink: WorkoutSessionLink? = null
-    ) {
+    ): StretchSession {
+        val session = StretchSession(
+            routineId = routineId,
+            routineName = routineName,
+            stretchIds = stretchIds,
+            totalMinutes = totalMinutes.coerceAtLeast(0),
+            loggedAtEpochSeconds = nowEpochSeconds(),
+            id = UUID.randomUUID().toString(),
+            unifiedLink = unifiedLink,
+            workoutLink = workoutLink,
+        )
         updateState { current ->
             val log = current.logFor(date) ?: StretchDayLog(date = date.toString())
-            val session = StretchSession(
-                routineId = routineId,
-                routineName = routineName,
-                stretchIds = stretchIds,
-                totalMinutes = totalMinutes.coerceAtLeast(0),
-                loggedAtEpochSeconds = nowEpochSeconds(),
-                id = UUID.randomUUID().toString(),
-                unifiedLink = unifiedLink,
-                workoutLink = workoutLink,
-            )
             current.copy(
                 logs = current.logs.upsert(
                     log.copy(sessions = log.sessions + session)
                 )
             )
         }
+        return session
     }
 
     suspend fun deleteSession(date: LocalDate, sessionId: String) {

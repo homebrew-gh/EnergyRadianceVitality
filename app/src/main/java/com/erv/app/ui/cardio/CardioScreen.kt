@@ -17,8 +17,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.erv.app.ui.workouts.PendingWorkoutSummary
+import com.erv.app.ui.workouts.WorkoutSummaryViewModel
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -278,9 +281,17 @@ private data class CardioParentRunContext(
     val workoutRun: WorkoutActiveRun?,
 )
 
-private fun resolveCardioParentRunContext(workoutState: WorkoutLibraryState): CardioParentRunContext {
-    val workoutLaunch = workoutState.activeWorkoutCardioLaunch()
-    val workoutRun = workoutState.activeRun?.takeIf { workoutLaunch != null }
+private fun resolveCardioParentRunContext(
+    workoutState: WorkoutLibraryState,
+    launchedForWorkoutId: String?,
+): CardioParentRunContext {
+    val activeRun = workoutState.activeRun
+    val isLaunchedForThisRun = activeRun != null && (
+        (launchedForWorkoutId != null && activeRun.workoutId == launchedForWorkoutId) ||
+            (activeRun.lastLaunchedSegmentId != null && activeRun.lastLaunchedItemId != null)
+        )
+    val workoutLaunch = if (isLaunchedForThisRun) workoutState.activeWorkoutCardioLaunch() else null
+    val workoutRun = activeRun?.takeIf { workoutLaunch != null }
     return CardioParentRunContext(workoutLaunch = workoutLaunch, workoutRun = workoutRun)
 }
 
@@ -368,6 +379,7 @@ fun CardioCategoryScreen(
     userPreferences: UserPreferences,
     cardioLiveWorkoutViewModel: CardioLiveWorkoutViewModel,
     weightLiveWorkoutViewModel: WeightLiveWorkoutViewModel,
+    workoutSummaryViewModel: WorkoutSummaryViewModel,
     relayPool: RelayPool?,
     signer: EventSigner?,
     onBack: () -> Unit,
@@ -449,8 +461,6 @@ fun CardioCategoryScreen(
     val fgsDisclosureSeen by userPreferences.weightLiveWorkoutFgsDisclosureSeen.collectAsState(initial = false)
     var showCardioFgsDialog by remember { mutableStateOf(false) }
     var pendingCardioSession by remember { mutableStateOf<CardioActiveTimerSession?>(null) }
-    var completedWorkoutSummary by remember { mutableStateOf<CardioTimerCompletionResult?>(null) }
-    var completedWorkoutSummaryLogged by remember { mutableStateOf(true) }
     var showCardioStatsSheet by remember { mutableStateOf(false) }
     val allTimeCardioLogEntries = remember(state) {
         state.datedCardioSessionsForSectionLog(SectionLogDateFilter.AllHistory)
@@ -538,44 +548,6 @@ fun CardioCategoryScreen(
                 repository.currentState().logFor(date)?.let { syncDailyLog(it) }
             }
         }
-    }
-
-    val summary = completedWorkoutSummary
-    if (summary != null) {
-        CardioWorkoutSummaryFullScreen(
-            session = summary.session,
-            logDate = today,
-            repository = repository,
-            elapsedSeconds = summary.elapsedSeconds,
-            distanceUnit = distanceUnit,
-            dark = therapyRedDark,
-            mid = therapyRedMid,
-            glow = therapyRedGlow,
-            relayPool = relayPool,
-            signer = signer,
-            userPreferences = userPreferences,
-            logged = completedWorkoutSummaryLogged,
-            onLogWorkout = if (!completedWorkoutSummaryLogged) {
-                {
-                    scope.launch {
-                        repository.addSession(today, summary.session)
-                        // Update UI before relay push: kickDrain can block when relays are down.
-                        completedWorkoutSummaryLogged = true
-                        snackbarHostState.showSnackbar("Workout logged")
-                        launch {
-                            repository.currentState().logFor(today)?.let { syncDailyLog(it) }
-                        }
-                    }
-                }
-            } else {
-                null
-            },
-            onDone = {
-                completedWorkoutSummary = null
-                completedWorkoutSummaryLogged = true
-            }
-        )
-        return
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -745,7 +717,10 @@ fun CardioCategoryScreen(
                         draft.eligibleForPhoneGps() && cardioGpsPreferred && locationFineGranted && !paceOnlyTimer
                     val showGpsPermissionHint =
                         draft.eligibleForPhoneGps() && cardioGpsPreferred && !locationFineGranted && !paceOnlyTimer
-                    val parentRunCtx = resolveCardioParentRunContext(workoutState)
+                    val parentRunCtx = resolveCardioParentRunContext(
+                        workoutState,
+                        cardioLiveWorkoutViewModel.launchedForWorkoutId,
+                    )
                     val cardioFinishLabel = parentRunCtx.workoutRun
                         ?.takeIf { parentRunCtx.workoutLaunch != null }
                         ?.let { if (it.isFinalLoggableStep()) "Finish workout" else "Next section" }
@@ -791,6 +766,7 @@ fun CardioCategoryScreen(
                             val gpsPoints = drainCardioGpsIfNeeded(recordGps, timerAppContext)
                             val durationMinutes = max(1, (elapsedSeconds + 59) / 60)
                             val end = nowEpochSeconds()
+                            val launchedForId = cardioLiveWorkoutViewModel.launchedForWorkoutId
                             // Take both erg and CSC summaries to clear their buffers; prefer the erg.
                             val ergSummary = if (isErg) concept2Ble.takeWorkoutSummary() else null
                             val cscSummary = if (isCycling) cyclingCscBle.takeWorkoutSummary() else null
@@ -816,7 +792,6 @@ fun CardioCategoryScreen(
                                 splits = splits,
                                 ergMetrics = ergMetrics
                             )
-                            val completionCtx = resolveCardioParentRunContext(workoutState)
                             // Per-section HR snapshot: always capture for this leg/section. The
                             // continuous whole-workout HR is recorded separately and attached when
                             // the composed run finishes.
@@ -827,8 +802,13 @@ fun CardioCategoryScreen(
                                 state,
                                 weightKg
                             )
-                            val storedSession = session.withParentRunLink(completionCtx)
                             scope.launch {
+                                val completionCtx = resolveCardioParentRunContext(
+                                    workoutRepository.currentState(),
+                                    launchedForId,
+                                )
+                                val storedSession = session.withParentRunLink(completionCtx)
+                                val finishDate = LocalDate.now()
                                 persistCardioSessionAfterLiveTimer(
                                     appContext = timerAppContext,
                                     heartRateBle = heartRateBle,
@@ -839,15 +819,23 @@ fun CardioCategoryScreen(
                                     session = storedSession,
                                     elapsedSeconds = elapsedSeconds,
                                     ctx = completionCtx,
-                                    today = today,
+                                    today = finishDate,
                                     cardioRepository = repository,
                                     workoutRepository = workoutRepository,
                                     syncDailyLog = { log -> syncDailyLog(log) },
                                     onReturnToWorkoutRun = onReturnToWorkoutRun,
                                     clearCardioSession = { cardioLiveWorkoutViewModel.clearSession() },
                                     showStandaloneSummary = { result ->
-                                        completedWorkoutSummary = result
-                                        completedWorkoutSummaryLogged = true
+                                        workoutSummaryViewModel.show(
+                                            PendingWorkoutSummary.Cardio(
+                                                key = result.session.id,
+                                                session = result.session,
+                                                logDate = finishDate,
+                                                elapsedSeconds = result.elapsedSeconds,
+                                                logged = true,
+                                                fromWorkoutRun = false,
+                                            ),
+                                        )
                                     },
                                 )
                             }
@@ -865,7 +853,10 @@ fun CardioCategoryScreen(
             }
             is CardioActiveTimerSession.Multi -> {
                 if (cardioLiveUiExpanded) {
-                    val parentRunCtx = resolveCardioParentRunContext(workoutState)
+                    val parentRunCtx = resolveCardioParentRunContext(
+                        workoutState,
+                        cardioLiveWorkoutViewModel.launchedForWorkoutId,
+                    )
                     val multiKey = Triple(
                         timer.state.workoutStartEpoch,
                         timer.state.currentLegIndex,
@@ -884,6 +875,7 @@ fun CardioCategoryScreen(
                         },
                         onBeginWorkout = { cardioLiveWorkoutViewModel.beginTimer() },
                         onFinishLeg = { elapsedSeconds ->
+                            val launchedForId = cardioLiveWorkoutViewModel.launchedForWorkoutId
                             scope.launch {
                                 val durationMinutes = max(1, (elapsedSeconds + 59) / 60)
                                 val end = nowEpochSeconds()
@@ -896,7 +888,10 @@ fun CardioCategoryScreen(
                                     legDurationSeconds = elapsedSeconds,
                                 )
                                 if (session != null) {
-                                    val completionCtx = resolveCardioParentRunContext(workoutState)
+                                    val completionCtx = resolveCardioParentRunContext(
+                                        workoutRepository.currentState(),
+                                        launchedForId,
+                                    )
                                     val isErg = timer.state.legs.any { it.activity.isErgMonitorActivity() }
                                     val ergSummary = if (isErg) concept2Ble.takeWorkoutSummary() else null
                                     // Per-section HR snapshot for this interval block.
@@ -919,6 +914,7 @@ fun CardioCategoryScreen(
                                         weightKg
                                     )
                                     val storedSession = finalSession.withParentRunLink(completionCtx)
+                                    val finishDate = LocalDate.now()
                                     persistCardioSessionAfterLiveTimer(
                                         appContext = timerAppContext,
                                         heartRateBle = heartRateBle,
@@ -926,14 +922,23 @@ fun CardioCategoryScreen(
                                         session = storedSession,
                                         elapsedSeconds = null,
                                         ctx = completionCtx,
-                                        today = today,
+                                        today = finishDate,
                                         cardioRepository = repository,
                                         workoutRepository = workoutRepository,
                                         syncDailyLog = { log -> syncDailyLog(log) },
                                         onReturnToWorkoutRun = onReturnToWorkoutRun,
                                         clearCardioSession = { cardioLiveWorkoutViewModel.clearSession() },
                                         showStandaloneSummary = { result ->
-                                            completedWorkoutSummary = result
+                                            workoutSummaryViewModel.show(
+                                                PendingWorkoutSummary.Cardio(
+                                                    key = result.session.id,
+                                                    session = result.session,
+                                                    logDate = finishDate,
+                                                    elapsedSeconds = result.elapsedSeconds,
+                                                    logged = true,
+                                                    fromWorkoutRun = false,
+                                                ),
+                                            )
                                         },
                                     )
                                 } else if (next != null) {
@@ -3299,26 +3304,26 @@ fun CardioElapsedTimerFullScreen(
     }
 
     LaunchedEffect(tickKey, running, finished) {
-        while (true) {
-            if (!running || finished) break
-            delay(1000)
-            tick++
+        while (running && !finished) {
             val current = latestDraft
-            if (current.isPaused()) continue
-            val elapsed = current.activeElapsedSeconds()
-            val tCap = timeCountdownCap
-            if (tCap != null && elapsed >= tCap) {
-                complete(tCap)
-                break
-            }
-            val dTarget = distanceCountdownTarget
-            if (dTarget != null) {
-                val covered = draft.liveDistanceMeters(elapsed, preferredLiveDistanceMeters) ?: 0.0
-                if (covered >= dTarget) {
-                    complete(elapsed)
+            if (!current.isPaused()) {
+                val elapsed = current.activeElapsedSeconds()
+                val tCap = timeCountdownCap
+                if (tCap != null && elapsed >= tCap) {
+                    complete(tCap)
                     break
                 }
+                val dTarget = distanceCountdownTarget
+                if (dTarget != null) {
+                    val covered = current.liveDistanceMeters(elapsed, preferredLiveDistanceMeters) ?: 0.0
+                    if (covered >= dTarget) {
+                        complete(elapsed)
+                        break
+                    }
+                }
             }
+            delay(1000)
+            tick++
         }
     }
 
@@ -4243,6 +4248,8 @@ fun CardioWorkoutSummaryFullScreen(
     val kind1NoSocialMsg = stringResource(R.string.kind1_share_no_social_relays)
     val kind1FailureMsg = stringResource(R.string.kind1_share_failed)
 
+    BackHandler(enabled = !showSharePreview) { onDone() }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -4999,6 +5006,7 @@ fun CardioMultiLegTimerFullScreen(
             )
         }
         var guidedInPrep by remember(stateKey) { mutableStateOf(initialPrep) }
+        var legFinished by remember(stateKey) { mutableStateOf(false) }
 
         if (guided) {
             LaunchedEffect(stateKey) {
@@ -5008,29 +5016,42 @@ fun CardioMultiLegTimerFullScreen(
                 if (prepFirst) {
                     guidedInPrep = true
                     playHiitSoftSegmentStartCue(context)
-                    var p = CardioIntervalWorkoutPrepSeconds
-                    while (p > 0) {
-                        guidedRemainingSec = p
-                        if (p in 1..min(5, CardioIntervalWorkoutPrepSeconds)) {
+                    val prepEnd = nowEpochSeconds() + CardioIntervalWorkoutPrepSeconds
+                    var lastPrepTick = -1
+                    while (true) {
+                        val left = (prepEnd - nowEpochSeconds()).coerceAtLeast(0L).toInt()
+                        guidedRemainingSec = left
+                        if (left <= 0) break
+                        if (left != lastPrepTick && left in 1..min(5, CardioIntervalWorkoutPrepSeconds)) {
                             playHiitWorkCountdownTickCue(context)
+                            lastPrepTick = left
                         }
-                        delay(1_000L)
-                        p--
+                        delay(250L)
                     }
                     guidedInPrep = false
                 }
                 playHiitWorkSegmentStartCue(context)
-                var s = targetSec
-                while (s > 0) {
-                    guidedRemainingSec = s
-                    if (s in 1..min(5, targetSec)) {
-                        playHiitWorkCountdownTickCue(context)
-                    }
-                    delay(1_000L)
-                    s--
+                val legEnd = if (prepFirst) {
+                    nowEpochSeconds() + targetSec
+                } else {
+                    state.legStartedEpoch + targetSec
                 }
-                playHiitWorkSegmentEndCue(context)
-                onFinishLeg(targetSec)
+                var lastLegTick = -1
+                while (true) {
+                    val left = (legEnd - nowEpochSeconds()).coerceAtLeast(0L).toInt()
+                    guidedRemainingSec = left
+                    if (left <= 0) break
+                    if (left != lastLegTick && left in 1..min(5, targetSec)) {
+                        playHiitWorkCountdownTickCue(context)
+                        lastLegTick = left
+                    }
+                    delay(250L)
+                }
+                if (!legFinished) {
+                    legFinished = true
+                    playHiitWorkSegmentEndCue(context)
+                    onFinishLeg(targetSec)
+                }
             }
         } else {
             LaunchedEffect(stateKey, running) {

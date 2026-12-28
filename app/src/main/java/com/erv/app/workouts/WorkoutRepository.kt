@@ -386,13 +386,30 @@ class WorkoutRepository(context: Context) {
         }
     }
 
-    /** Adds [seconds] to the rest or timed step on screen. */
+    /** Adds [seconds] to (or subtracts from) the rest or timed step on screen. */
     suspend fun extendSessionCountdown(seconds: Int) {
+        adjustSessionCountdown(seconds)
+    }
+
+    /** Shifts the active countdown by [deltaSeconds] (completing a rest if it hits zero). */
+    suspend fun adjustSessionCountdown(deltaSeconds: Int) {
         updateState { state ->
             val run = state.activeRun ?: return@updateState state
-            val started = run.sessionStepStartedAtEpochSeconds ?: return@updateState state
-            state.copy(activeRun = run.copy(sessionStepStartedAtEpochSeconds = started + seconds))
+            state.copy(activeRun = run.withSessionCountdownAdjusted(deltaSeconds, nowWorkoutEpochSeconds()))
         }
+    }
+
+    /** Rewinds the active session to [targetStepIndex] if it is safe to undo. */
+    suspend fun rewindSessionTo(targetStepIndex: Int): Boolean {
+        var rewound = false
+        updateState { state ->
+            val run = state.activeRun ?: return@updateState state
+            val next = run.withSessionRewoundTo(targetStepIndex, nowWorkoutEpochSeconds())
+            if (next === run) return@updateState state
+            rewound = true
+            state.copy(activeRun = next)
+        }
+        return rewound
     }
 
     suspend fun markSegmentCompleted(segmentId: String) {
@@ -568,9 +585,7 @@ class WorkoutRepository(context: Context) {
             if (run.session != null) {
                 val plan = run.sessionPlan()
                 if (run.isSessionComplete(plan)) return@updateState state
-                val ended = run.applyingSessionEvent(WorkoutSessionEvent.EndWorkout, nowWorkoutEpochSeconds())
-                    // A standalone workout ends only here, when the athlete taps Finish.
-                    .let { if (it.standalone != null) it.copy(sessionFinishRequested = true) else it }
+                val ended = run.endingEarlyWithRunningTimedStep(nowWorkoutEpochSeconds())
                 result = WorkoutItemCompletionResult(
                     segmentJustCompleted = true,
                     completedSegmentId = null,
