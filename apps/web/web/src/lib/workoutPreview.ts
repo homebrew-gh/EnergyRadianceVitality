@@ -18,7 +18,7 @@ import {
 } from "./workoutTraining";
 import { exerciseLabel } from "./weightTraining";
 import { stretchLabel } from "./stretchTraining";
-import { warmupRestSeconds } from "./warmupSets";
+import { warmupRestSeconds, warmupSetCount, workingSetCount } from "./warmupSets";
 
 export type WorkoutPreviewItem = {
   key: string;
@@ -292,5 +292,74 @@ export function buildWorkoutPreview(
     mobilityItemCount,
     restSeconds,
     segments: previewSegments,
+  };
+}
+
+export type WorkoutOverviewStats = {
+  workingSets: number;
+  warmupSets: number;
+  muscleGroups: string[];
+  equipmentKinds: string[];
+  cardioCount: number;
+  mobilityCount: number;
+};
+
+/** Compact totals for the workout editor top bar: working/warm-up sets, muscles, equipment, cardio/mobility. */
+export function workoutOverviewStats(
+  segments: WorkoutSegment[],
+  exercises: WeightCatalogExercise[],
+): WorkoutOverviewStats {
+  const exerciseById = new Map(exercises.map((ex) => [ex.id, ex]));
+  const muscleCounts = new Map<string, number>();
+  const equipmentSet = new Set<string>();
+  let workingSets = 0;
+  let warmupSets = 0;
+  let cardioCount = 0;
+  let mobilityCount = 0;
+
+  for (const segment of segments) {
+    const isRoundBased = segment.kind === "superset" || segment.kind === "circuit";
+    const rounds = Math.max(1, segment.rounds ?? 1);
+    for (const item of segmentItems(segment)) {
+      if (item.type === "cardio") {
+        cardioCount += 1;
+        continue;
+      }
+      if (item.type === "mobility") {
+        mobilityCount += 1;
+        continue;
+      }
+      if (item.type !== "weight") continue;
+
+      const sets = isRoundBased ? rounds : workingSetCount(item.prescription ?? {});
+      workingSets += sets;
+      if (!isRoundBased) {
+        warmupSets += warmupSetCount(item.prescription ?? {});
+      }
+
+      const ex = exerciseById.get(item.exerciseId);
+      const muscle = ex?.muscleGroup?.trim();
+      if (muscle) {
+        muscleCounts.set(muscle, (muscleCounts.get(muscle) ?? 0) + sets);
+      }
+      const equipment = ex?.equipment?.trim();
+      if (equipment) {
+        equipmentSet.add(equipment);
+      }
+    }
+  }
+
+  const muscleGroups = [...muscleCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([muscle]) => muscle);
+  const equipmentKinds = [...equipmentSet].sort((a, b) => a.localeCompare(b));
+
+  return {
+    workingSets,
+    warmupSets,
+    muscleGroups,
+    equipmentKinds,
+    cardioCount,
+    mobilityCount,
   };
 }

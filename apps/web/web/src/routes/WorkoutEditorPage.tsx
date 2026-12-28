@@ -22,7 +22,14 @@ import { LibraryPanel } from "../components/workoutEditor/LibraryPanel";
 import { SegmentCard, type RowDragData, type SegmentEndDropData } from "../components/workoutEditor/SegmentCard";
 import { lastLiftByExercise } from "../lib/lastLift";
 import { applyWeight } from "../lib/liftRowFields";
-import { itemLibraryKey, moveItem, moveItemBetween, segmentAcceptsItem, swapExercise } from "../lib/segmentRows";
+import {
+  convertSegmentKind,
+  itemLibraryKey,
+  moveItem,
+  moveItemBetween,
+  segmentAcceptsItem,
+  swapExercise,
+} from "../lib/segmentRows";
 import { WorkoutClash } from "../components/workoutEditor/WorkoutClash";
 import { SERVER, words } from "../lib/backend";
 import { ClashError } from "../lib/server/store";
@@ -59,7 +66,7 @@ import {
   suggestedTargetWeightKg,
 } from "../lib/workoutPrescriptionHints";
 import { formatWeightLoadNumber, weightLoadUnitSuffix } from "../lib/weightLoadUnit";
-import { buildWorkoutPreview, formatDuration } from "../lib/workoutPreview";
+import { buildWorkoutPreview, formatDuration, workoutOverviewStats } from "../lib/workoutPreview";
 import {
   defaultCardioModeForSegment,
   newCardioItem,
@@ -98,6 +105,31 @@ const SEGMENT_FOR_PICK: Record<LibraryItemKind, WorkoutSegmentKind> = {
   stretch: "mobility",
   cardio: "cardio",
 };
+
+const WEIGHT_FILTER_KEY = "erv.builderWeightFilter";
+
+function readWeightFilter(): WeightExercisePickerFilter {
+  try {
+    return window.localStorage.getItem(WEIGHT_FILTER_KEY) === "HOME_READY" ? "HOME_READY" : "ALL";
+  } catch {
+    return "ALL";
+  }
+}
+
+function writeWeightFilter(filter: WeightExercisePickerFilter) {
+  try {
+    window.localStorage.setItem(WEIGHT_FILTER_KEY, filter);
+  } catch {
+    // Private windows can refuse storage.
+  }
+}
+
+const STARTER_SEGMENT_CHOICES: { kind: WorkoutSegmentKind; label: string }[] = [
+  { kind: "straight_sets", label: "Straight Sets" },
+  { kind: "superset", label: "Superset" },
+  { kind: "cardio", label: "Cardio" },
+  { kind: "mobility", label: "Mobility" },
+];
 
 function formatPublishedAt(epochSeconds: number | undefined): string {
   if (!epochSeconds) return "";
@@ -248,7 +280,13 @@ export function WorkoutEditorPage() {
   }, [libraryOpen]);
   const [dragLabel, setDragLabel] = useState<string | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [weightFilter, setWeightFilter] = useState<WeightExercisePickerFilter>("ALL");
+  const [weightFilter, setWeightFilterState] = useState<WeightExercisePickerFilter>(readWeightFilter);
+  const setWeightFilter = useCallback((next: WeightExercisePickerFilter) => {
+    setWeightFilterState(next);
+    writeWeightFilter(next);
+  }, []);
+  const [collapsedSegments, setCollapsedSegments] = useState<Set<string>>(() => new Set());
+  const [publishRequested, setPublishRequested] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
 
   // Open the workout: this browser's draft if there is one, else the published version.
@@ -268,12 +306,12 @@ export function WorkoutEditorPage() {
         : EMPTY_FINGERPRINT,
     );
     setBaseVersion((draft ? draft.baseVersion : workoutVersions[workoutId]) ?? null);
+    setCollapsedSegments(new Set());
     setLoadedId(workoutId);
     setMessage(draft && published ? { tone: "ok", text: words("Opened your unpublished changes from this browser.", "Opened your draft of this workout.") } : null);
     if (!source) {
-      // Most workouts start from scratch: name first, with the library ready.
+      // Most workouts start from scratch: keep the empty canvas roomy and focus the name first.
       setLibrarySearchFocus(false);
-      setLibraryOpen(true);
       window.setTimeout(() => nameRef.current?.focus(), 0);
     }
   }, [workoutId, loadedId, drafts, published, workoutVersions, loading]);
@@ -352,6 +390,10 @@ export function WorkoutEditorPage() {
       }),
     [segments, exercises, catalogs.stretch, catalogs.cardio, cardioRoutines],
   );
+  const overview = useMemo(
+    () => workoutOverviewStats(segments, exercises),
+    [segments, exercises],
+  );
   const warnings = useMemo(
     () => phoneCompatibilityWarnings(segments, { exerciseName: (id) => exerciseLabel(id, exercises) }),
     [segments, exercises],
@@ -395,6 +437,12 @@ export function WorkoutEditorPage() {
     const onKeyDown = (event: KeyboardEvent) => {
       const mod = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
+      if (mod && !event.altKey && key === "s") {
+        event.preventDefault();
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        setPublishRequested(true);
+        return;
+      }
       if (mod && !event.altKey && (key === "z" || key === "y")) {
         event.preventDefault();
         if (key === "z" && !event.shiftKey) undo();
@@ -426,12 +474,64 @@ export function WorkoutEditorPage() {
     );
   };
 
+  const toggleSegmentCollapsed = (segmentId: string) =>
+    setCollapsedSegments((prev) => {
+      const next = new Set(prev);
+      if (next.has(segmentId)) next.delete(segmentId);
+      else next.add(segmentId);
+      return next;
+    });
+
   const selectSegment = (segmentId: string | undefined, scroll = false) => {
     if (!segmentId) return;
     if (segmentId !== editor.activeSegmentId) dispatch({ type: "selectSegment", segmentId });
     if (scroll) {
-      document.getElementById(`segment-${segmentId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      setCollapsedSegments((prev) => {
+        if (!prev.has(segmentId)) return prev;
+        const next = new Set(prev);
+        next.delete(segmentId);
+        return next;
+      });
+      window.setTimeout(
+        () => document.getElementById(`segment-${segmentId}`)?.scrollIntoView({ behavior: "smooth", block: "start" }),
+        0,
+      );
     }
+  };
+
+  const pickIntoSegment = (
+    targetSegment: WorkoutSegment | null,
+    kind: LibraryItemKind,
+    id: string,
+  ): string | null => {
+    const exercise = exercises.find((ex) => ex.id === id) ?? null;
+    const target = targetSegment ?? emptySegmentForKind(SEGMENT_FOR_PICK[kind]);
+    const items = segmentItems(target);
+    if (kind === "weight") {
+      if (items.some((item) => item.type === "weight" && item.exerciseId === id)) {
+        return `${exercise?.name ?? "That exercise"} is already in this segment. Add sets to it there.`;
+      }
+    }
+    if (kind === "stretch" && items.some((item) => item.type === "mobility" && item.mobility.catalogId === id)) {
+      return "That stretch is already in this segment.";
+    }
+    if (kind === "cardio" && items.some((item) => item.type === "cardio" && item.cardio.activity === id)) {
+      return "That activity is already in this segment.";
+    }
+    let item;
+    if (kind === "weight") {
+      item = newWeightItem(id, target.kind, exercise);
+      const suggested = suggestedTargetWeightKg(id, snapshot, 0, weightLoadUnit);
+      if (suggested != null) item.prescription = applyTargetWeightToPrescription(item.prescription, suggested);
+    } else if (kind === "stretch") {
+      item = newMobilityItem(id);
+    } else {
+      item = newCardioItem(id, defaultCardioModeForSegment(target.kind));
+    }
+    const next = { ...target, items: [...items, item] };
+    if (targetSegment?.id) updateSegment(targetSegment.id, next, true);
+    else addSegment(next);
+    return null;
   };
 
   /** Add a library pick to the selected segment, or start a segment for it. Returns why not, if not. */
@@ -470,33 +570,7 @@ export function WorkoutEditorPage() {
       setLibraryOpen(false);
       return null;
     }
-    const target = activeSegment ?? emptySegmentForKind(SEGMENT_FOR_PICK[kind]);
-    const items = segmentItems(target);
-    if (kind === "weight") {
-      if (items.some((item) => item.type === "weight" && item.exerciseId === id)) {
-        return `${exercise?.name ?? "That exercise"} is already in this segment. Add sets to it there.`;
-      }
-    }
-    if (kind === "stretch" && items.some((item) => item.type === "mobility" && item.mobility.catalogId === id)) {
-      return "That stretch is already in this segment.";
-    }
-    if (kind === "cardio" && items.some((item) => item.type === "cardio" && item.cardio.activity === id)) {
-      return "That activity is already in this segment.";
-    }
-    let item;
-    if (kind === "weight") {
-      item = newWeightItem(id, target.kind, exercise);
-      const suggested = suggestedTargetWeightKg(id, snapshot, 0, weightLoadUnit);
-      if (suggested != null) item.prescription = applyTargetWeightToPrescription(item.prescription, suggested);
-    } else if (kind === "stretch") {
-      item = newMobilityItem(id);
-    } else {
-      item = newCardioItem(id, defaultCardioModeForSegment(target.kind));
-    }
-    const next = { ...target, items: [...items, item] };
-    if (activeSegment?.id) updateSegment(activeSegment.id, next, true);
-    else addSegment(next);
-    return null;
+    return pickIntoSegment(activeSegment, kind, id);
   };
 
   const sensors = useSensors(
@@ -609,6 +683,14 @@ export function WorkoutEditorPage() {
     }
   };
 
+  useEffect(() => {
+    if (!publishRequested) return;
+    setPublishRequested(false);
+    if (loaded && !saving && !clash) {
+      void publish();
+    }
+  });
+
   const useTheirs = () => {
     showSaved(published, version);
     setMessage({ tone: "ok", text: "Showing the saved version. Your changes were dropped." });
@@ -697,7 +779,13 @@ export function WorkoutEditorPage() {
             aria-label="Workout name"
             onChange={(e) => dispatch({ type: "rename", name: e.target.value, atMs: Date.now() })}
           />
-          <button type="button" className="btn-primary text-sm" onClick={() => void publish()} disabled={saving || !loaded || clash}>
+          <button
+            type="button"
+            className="btn-primary text-sm"
+            onClick={() => void publish()}
+            disabled={saving || !loaded || clash}
+            title={`${words("Publish", "Save")} (Ctrl+S)`}
+          >
             {saving ? words("Publishing…", "Saving…") : published ? words("Publish Changes", "Save Changes") : words("Publish", "Save")}
           </button>
         </div>
@@ -706,6 +794,26 @@ export function WorkoutEditorPage() {
           <span className={publishState === "published" ? "text-muted" : "text-[var(--erv-error)]"}>{stateDetail}</span>
           <span className="text-muted">·</span>
           <span className="text-muted">About {formatDuration(preview.estimatedSeconds)}</span>
+          {overview.workingSets > 0 ? (
+            <>
+              <span className="text-muted">·</span>
+              <span className="text-muted tabular-nums">
+                {overview.workingSets} working {overview.workingSets === 1 ? "set" : "sets"}
+                {overview.warmupSets > 0
+                  ? ` · ${overview.warmupSets} warm-up${overview.warmupSets === 1 ? "" : "s"}`
+                  : ""}
+              </span>
+            </>
+          ) : null}
+          {overview.muscleGroups.length > 0 ? (
+            <span
+              className="rounded-pill bg-[var(--erv-surface-variant)] px-2 py-0.5 text-muted"
+              title={overview.muscleGroups.join(", ")}
+            >
+              {overview.muscleGroups.slice(0, 3).join(" · ")}
+              {overview.muscleGroups.length > 3 ? ` +${overview.muscleGroups.length - 3}` : ""}
+            </span>
+          ) : null}
           {warnings.length > 0 ? (
             <button
               type="button"
@@ -788,19 +896,39 @@ export function WorkoutEditorPage() {
         <div className="grid gap-5 lg:grid-cols-[12rem_minmax(0,1fr)]">
           <nav className="space-y-4 lg:sticky lg:top-32 lg:self-start" aria-label="Workout outline">
             {segments.length > 0 ? (
-              <SortableContext items={segments.map((segment) => `seg:${segment.id}`)} strategy={verticalListSortingStrategy}>
-                <ol className="space-y-1">
-                  {segments.map((segment, index) => (
-                    <OutlineItem
-                      key={segment.id}
-                      segment={segment}
-                      index={index}
-                      active={segment.id === editor.activeSegmentId}
-                      onSelect={() => selectSegment(segment.id, true)}
-                    />
-                  ))}
-                </ol>
-              </SortableContext>
+              <div className="space-y-1">
+                {segments.length > 1 ? (
+                  <div className="flex justify-end px-1">
+                    <button
+                      type="button"
+                      className="text-xs text-muted hover:text-heading"
+                      onClick={() => {
+                        const allCollapsed = segments.every((s) => s.id && collapsedSegments.has(s.id));
+                        if (allCollapsed) {
+                          setCollapsedSegments(new Set());
+                        } else {
+                          setCollapsedSegments(new Set(segments.map((s) => s.id!).filter(Boolean)));
+                        }
+                      }}
+                    >
+                      {segments.every((s) => s.id && collapsedSegments.has(s.id)) ? "Expand All" : "Collapse All"}
+                    </button>
+                  </div>
+                ) : null}
+                <SortableContext items={segments.map((segment) => `seg:${segment.id}`)} strategy={verticalListSortingStrategy}>
+                  <ol className="space-y-1">
+                    {segments.map((segment, index) => (
+                      <OutlineItem
+                        key={segment.id}
+                        segment={segment}
+                        index={index}
+                        active={segment.id === editor.activeSegmentId}
+                        onSelect={() => selectSegment(segment.id, true)}
+                      />
+                    ))}
+                  </ol>
+                </SortableContext>
+              </div>
             ) : null}
             <div className="space-y-1">
               <p className="px-2 text-xs font-semibold text-muted">Add Segment</p>
@@ -835,15 +963,29 @@ export function WorkoutEditorPage() {
 
           <div className="min-w-0 space-y-4">
             {segments.length === 0 ? (
-              <div className="card space-y-3 p-6">
-                <p className="font-semibold text-heading">Start with a lift</p>
-                <p className="text-sm text-muted">
-                  Search the library and press Enter to add an exercise. It goes into a new Straight Sets segment. Or
-                  add a segment from the outline.
-                </p>
-                <button type="button" className="btn-primary text-sm" onClick={() => setLibraryOpen(true)}>
-                  Open the Library
-                </button>
+              <div className="card space-y-4 p-6">
+                <div className="space-y-1">
+                  <p className="font-semibold text-heading">Start building your workout</p>
+                  <p className="text-sm text-muted">
+                    Add a segment below to type exercises right in place, or open the library to browse and filter by
+                    muscle group or equipment.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {STARTER_SEGMENT_CHOICES.map((choice) => (
+                    <button
+                      key={choice.kind}
+                      type="button"
+                      className="btn-ghost text-sm"
+                      onClick={() => addSegment(emptySegmentForKind(choice.kind))}
+                    >
+                      + {choice.label}
+                    </button>
+                  ))}
+                  <button type="button" className="btn-primary text-sm" onClick={() => setLibraryOpen(true)}>
+                    Open the Library
+                  </button>
+                </div>
               </div>
             ) : null}
             {segments.map((segment, index) => {
@@ -858,6 +1000,9 @@ export function WorkoutEditorPage() {
                   segment={segment}
                   position={index + 1}
                   active={segmentId === editor.activeSegmentId}
+                  collapsed={collapsedSegments.has(segmentId)}
+                  onToggleCollapsed={() => toggleSegmentCollapsed(segmentId)}
+                  estimatedSeconds={preview.segments[index]?.estimatedSeconds}
                   exercises={exercises}
                   snapshot={snapshot}
                   weightLoadUnit={weightLoadUnit}
@@ -865,6 +1010,17 @@ export function WorkoutEditorPage() {
                   onSelect={() => selectSegment(segmentId)}
                   onChange={(next, separate) => updateSegment(segmentId, next, separate)}
                   onRemove={() => dispatch({ type: "removeSegment", segmentId })}
+                  onDuplicate={() =>
+                    dispatch({
+                      type: "duplicateSegment",
+                      segmentId,
+                      newSegmentId: crypto.randomUUID(),
+                    })
+                  }
+                  onConvertKind={(nextKind) => {
+                    const converted = convertSegmentKind(segment, nextKind);
+                    if (converted !== segment) updateSegment(segmentId, converted, true);
+                  }}
                   onMoveUp={moveUp}
                   onMoveDown={moveDown}
                   onOpenLibrary={() => {
@@ -886,6 +1042,11 @@ export function WorkoutEditorPage() {
                   stretchCatalog={catalogs.stretch}
                   cardioCatalog={catalogs.cardio}
                   cardioRoutines={cardioRoutines}
+                  ownedEquipment={equipment}
+                  enabledWeightExercisePackIds={enabledWeightExercisePackIds}
+                  weightFilter={weightFilter}
+                  onWeightFilterChange={setWeightFilter}
+                  onQuickPick={(kind, id) => pickIntoSegment(segment, kind, id)}
                 />
               );
             })}
