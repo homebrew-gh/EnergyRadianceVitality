@@ -7,6 +7,19 @@ import {
   weightLoadUnitSuffix,
 } from "../../lib/weightLoadUnit";
 import { applyTargetWeightToPrescription } from "../../lib/workoutPrescriptionHints";
+import { applySets } from "../../lib/liftRowFields";
+import {
+  addWarmupSetsToPrescription,
+  clearWarmupSets,
+  defaultBarWeightKg,
+  effectiveWorkingWeightKg,
+  isWarmupSet,
+  recalculateWarmupSets,
+  removeWarmupSetAt,
+  splitPrescriptionSets,
+  updateWarmupSetAt,
+  workingSetCount,
+} from "../../lib/warmupSets";
 import type { WeightExercise } from "../../lib/weightTraining";
 import { PlateLoadHint } from "../PlateLoadHint";
 import {
@@ -31,6 +44,7 @@ export function WeightPrescriptionFields({
   onChange,
   compact = false,
   suggestedTargetKg,
+  warmupReferenceWeightKg,
   supportsTargetWeight = loggingStyle !== "time_only",
   weightLoadUnit = "LB",
   exercise,
@@ -40,13 +54,14 @@ export function WeightPrescriptionFields({
   onChange: (next: WorkoutWeightPrescription) => void;
   compact?: boolean;
   suggestedTargetKg?: number | null;
+  warmupReferenceWeightKg?: number | null;
   supportsTargetWeight?: boolean;
   weightLoadUnit?: BodyWeightUnit;
   /** The lift, so barbell exercises can show plates per side. */
   exercise?: WeightExercise | null;
 }) {
   const [showPerSetEditor, setShowPerSetEditor] = useState(() => {
-    const sets = prescription.sets ?? [];
+    const sets = (prescription.sets ?? []).filter((s) => !isWarmupSet(s));
     if (sets.length < 2) return false;
     const reps = (s: WorkoutPrescriptionSet) => prescriptionSetTargets(s).reps;
     const load = (s: WorkoutPrescriptionSet) => prescriptionSetTargets(s).weightKg;
@@ -56,8 +71,7 @@ export function WeightPrescriptionFields({
       (s) =>
         reps(s) !== reps(first) ||
         load(s) !== load(first) ||
-        rir(s) !== rir(first) ||
-        s.warmup === true,
+        rir(s) !== rir(first),
     );
   });
   const gridClass = compact
@@ -142,7 +156,20 @@ export function WeightPrescriptionFields({
     onChange({ ...prescription, sets, setCount: sets.length });
   };
 
-  const setCountValue = prescription.setCount ?? prescription.sets?.length ?? 3;
+  const { warmups } = splitPrescriptionSets(prescription);
+  const workingCountValue = workingSetCount(prescription);
+  const refWorkingKg = effectiveWorkingWeightKg(prescription) ?? warmupReferenceWeightKg ?? suggestedTargetKg ?? null;
+  const barWeightKg = defaultBarWeightKg(exercise, weightLoadUnit);
+  const firstWorking = (prescription.sets ?? []).find((s) => !isWarmupSet(s));
+  const ensureSetsForPerSide = () => {
+    const base =
+      warmups.length > 0
+        ? applySets(prescription, String(workingCountValue))
+        : syncPrescriptionSetCount(prescription, workingCountValue);
+    const sets = (base.sets ?? []).map((s) => ({ ...s }));
+    const idx = Math.max(0, sets.findIndex((s) => !isWarmupSet(s)));
+    return { sets, idx };
+  };
 
   return (
     <div className="space-y-2">
@@ -203,9 +230,9 @@ export function WeightPrescriptionFields({
         </div>
       ) : null}
       <div className={gridClass}>
-        {field("Sets", setCountValue, (setCount) => {
+        {field(warmups.length > 0 ? "Working sets" : "Sets", workingCountValue, (setCount) => {
           if (setCount == null) return;
-          onChange(syncPrescriptionSetCount(prescription, setCount));
+          onChange(applySets(prescription, String(setCount)));
         }, { positive: true })}
         {timedPrescription
           ? field(
@@ -299,6 +326,106 @@ export function WeightPrescriptionFields({
           (restAfterExerciseSeconds) => onChange({ ...prescription, restAfterExerciseSeconds }),
         )}
       </div>
+      {!timedPrescription && !isMaxReps && !perSide ? (
+        <div className="space-y-2 rounded-card border border-outline/30 p-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <SectionHeader className="text-xs font-medium text-muted">
+              Warm-up sets
+            </SectionHeader>
+            <div className="flex flex-wrap gap-1 text-xs">
+              <button
+                type="button"
+                className="btn-ghost px-2 py-0.5 text-xs"
+                onClick={() =>
+                  onChange(
+                    addWarmupSetsToPrescription(prescription, {
+                      addCount: 1,
+                      workingWeightKg: refWorkingKg,
+                      unit: weightLoadUnit,
+                      barWeightKg,
+                    }),
+                  )
+                }
+              >
+                + 1 Warm-up
+              </button>
+              {warmups.length === 0 ? (
+                <button
+                  type="button"
+                  className="btn-ghost px-2 py-0.5 text-xs"
+                  onClick={() =>
+                    onChange(
+                      addWarmupSetsToPrescription(prescription, {
+                        addCount: 2,
+                        workingWeightKg: refWorkingKg,
+                        unit: weightLoadUnit,
+                        barWeightKg,
+                      }),
+                    )
+                  }
+                >
+                  + 2 Warm-ups
+                </button>
+              ) : null}
+              {warmups.length > 0 && refWorkingKg != null ? (
+                <button
+                  type="button"
+                  className="btn-ghost px-2 py-0.5 text-xs"
+                  onClick={() =>
+                    onChange(recalculateWarmupSets(prescription, refWorkingKg, weightLoadUnit, barWeightKg))
+                  }
+                >
+                  Recalculate
+                </button>
+              ) : null}
+              {warmups.length > 0 ? (
+                <button
+                  type="button"
+                  className="btn-ghost px-2 py-0.5 text-xs text-[var(--erv-error)]"
+                  onClick={() => onChange(clearWarmupSets(prescription))}
+                >
+                  Clear
+                </button>
+              ) : null}
+            </div>
+          </div>
+          {warmups.length > 0 ? (
+            <div className="space-y-2">
+              {warmups.map((set, warmupIndex) => (
+                <div key={warmupIndex} className="grid grid-cols-[6rem_1fr_1fr_auto] gap-2 items-end">
+                  <span className="text-xs text-muted pb-2">Warm-up {warmupIndex + 1}</span>
+                  {field("Reps", prescriptionSetTargets(set).reps, (reps) =>
+                    onChange(updateWarmupSetAt(prescription, warmupIndex, { reps, targetReps: reps })),
+                    { positive: true },
+                  )}
+                  {supportsTargetWeight
+                    ? weightField(
+                        `Weight (${loadSuffix})`,
+                        prescriptionSetTargets(set).weightKg,
+                        (weightKg) =>
+                          onChange(
+                            updateWarmupSetAt(prescription, warmupIndex, { weightKg, targetWeightKg: weightKg }),
+                          ),
+                      )
+                    : null}
+                  <button
+                    type="button"
+                    className="btn-ghost px-2 py-1.5 text-xs text-muted hover:text-[var(--erv-error)]"
+                    aria-label={`Remove warm-up ${warmupIndex + 1}`}
+                    onClick={() => onChange(removeWarmupSetAt(prescription, warmupIndex))}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-muted">
+              Warm-ups run before Working Set 1 and stay out of working-set counts, records, and volume.
+            </p>
+          )}
+        </div>
+      ) : null}
       {!timedPrescription && !isMaxReps ? (
         <div className="flex flex-wrap items-center gap-3 text-xs">
           <label className="inline-flex items-center gap-1">
@@ -307,19 +434,17 @@ export function WeightPrescriptionFields({
               checked={perSide}
               onChange={(e) => {
                 if (!e.target.checked) {
-                  const sets = (prescription.sets ?? []).map((s) => ({
-                    ...s,
-                    repsPerSide: null,
-                    side: null,
-                  }));
+                  const sets = (prescription.sets ?? []).map((s) =>
+                    isWarmupSet(s) ? s : { ...s, repsPerSide: null, side: null },
+                  );
                   onChange({ ...prescription, sets });
                   return;
                 }
-                const sets = syncPrescriptionSetCount(prescription, setCountValue).sets ?? [];
-                sets[0] = {
-                  ...sets[0],
-                  repsPerSide: sets[0]?.repsPerSide ?? prescription.targetReps ?? 10,
-                  side: (sets[0]?.side as WorkoutPrescriptionSetSide | null) ?? "each",
+                const { sets, idx } = ensureSetsForPerSide();
+                sets[idx] = {
+                  ...sets[idx],
+                  repsPerSide: sets[idx]?.repsPerSide ?? prescription.targetReps ?? 10,
+                  side: (sets[idx]?.side as WorkoutPrescriptionSetSide | null) ?? "each",
                 };
                 onChange({ ...prescription, sets, setCount: sets.length });
               }}
@@ -339,12 +464,12 @@ export function WeightPrescriptionFields({
       ) : null}
       {perSide ? (
         <div className="grid grid-cols-2 gap-2">
-          {field("Reps per side", prescription.sets?.[0]?.repsPerSide ?? null, (repsPerSide) => {
-            const sets = syncPrescriptionSetCount(prescription, setCountValue).sets ?? [];
-            sets[0] = {
-              ...sets[0],
+          {field("Reps per side", firstWorking?.repsPerSide ?? null, (repsPerSide) => {
+            const { sets, idx } = ensureSetsForPerSide();
+            sets[idx] = {
+              ...sets[idx],
               repsPerSide,
-              side: sets[0]?.side ?? "each",
+              side: sets[idx]?.side ?? "each",
             };
             onChange({ ...prescription, sets, setCount: sets.length });
           }, { positive: true })}
@@ -352,11 +477,11 @@ export function WeightPrescriptionFields({
             <FieldLabel>Side</FieldLabel>
             <select
               className="input w-full"
-              value={prescription.sets?.[0]?.side ?? "each"}
+              value={firstWorking?.side ?? "each"}
               onChange={(e) => {
-                const sets = syncPrescriptionSetCount(prescription, setCountValue).sets ?? [];
-                sets[0] = {
-                  ...sets[0],
+                const { sets, idx } = ensureSetsForPerSide();
+                sets[idx] = {
+                  ...sets[idx],
                   side: e.target.value as WorkoutPrescriptionSetSide,
                 };
                 onChange({ ...prescription, sets, setCount: sets.length });
@@ -375,31 +500,38 @@ export function WeightPrescriptionFields({
           <SectionHeader className="text-xs font-medium text-muted">
             Per-set targets
           </SectionHeader>
-          {ensurePrescriptionSets(prescription).map((set, index) => (
-            <div key={index} className="grid grid-cols-5 gap-2 items-end">
-              <div className="text-xs pb-2 space-y-1">
-                <span className="text-muted block">{set.warmup ? "Warm-up" : `Set ${index + 1}`}</span>
-                <label className="inline-flex items-center gap-1" title="Warm-ups stay out of records and volume">
-                  <input
-                    type="checkbox"
-                    checked={set.warmup === true}
-                    onChange={(e) => updateSetAt(index, { warmup: e.target.checked ? true : null })}
-                  />
-                  <FieldLabel>Warm-up</FieldLabel>
-                </label>
-              </div>
-              {field("Reps", prescriptionSetTargets(set).reps, (reps) =>
-                updateSetAt(index, { reps, targetReps: reps }),
-                { positive: true },
-              )}
-              {weightField(
-                `Weight (${loadSuffix})`,
-                prescriptionSetTargets(set).weightKg,
-                (weightKg) => updateSetAt(index, { weightKg, targetWeightKg: weightKg }),
-              )}
-              {field("RIR", set.rir ?? null, (rir) => updateSetAt(index, { rir }))}
-            </div>
-          ))}
+          {(() => {
+            let warmupNumber = 0;
+            let workingNumber = 0;
+            return ensurePrescriptionSets(prescription).map((set, index) => {
+              const rowLabel = set.warmup === true ? `Warm-up ${++warmupNumber}` : `Set ${++workingNumber}`;
+              return (
+                <div key={index} className="grid grid-cols-5 gap-2 items-end">
+                  <div className="text-xs pb-2 space-y-1">
+                    <span className="text-muted block">{rowLabel}</span>
+                    <label className="inline-flex items-center gap-1" title="Warm-ups stay out of records and volume">
+                      <input
+                        type="checkbox"
+                        checked={set.warmup === true}
+                        onChange={(e) => updateSetAt(index, { warmup: e.target.checked ? true : null })}
+                      />
+                      <FieldLabel>Warm-up</FieldLabel>
+                    </label>
+                  </div>
+                  {field("Reps", prescriptionSetTargets(set).reps, (reps) =>
+                    updateSetAt(index, { reps, targetReps: reps }),
+                    { positive: true },
+                  )}
+                  {weightField(
+                    `Weight (${loadSuffix})`,
+                    prescriptionSetTargets(set).weightKg,
+                    (weightKg) => updateSetAt(index, { weightKg, targetWeightKg: weightKg }),
+                  )}
+                  {field("RIR", set.rir ?? null, (rir) => updateSetAt(index, { rir }))}
+                </div>
+              );
+            });
+          })()}
         </div>
       ) : null}
     </div>

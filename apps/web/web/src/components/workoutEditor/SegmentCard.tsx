@@ -36,6 +36,15 @@ import { exerciseLabel, type WeightExercise } from "../../lib/weightTraining";
 import { formatWeightLoadNumber, weightLoadUnitSuffix } from "../../lib/weightLoadUnit";
 import { suggestedTargetWeightKg } from "../../lib/workoutPrescriptionHints";
 import {
+  addWarmupSetsToPrescription,
+  clearWarmupSets,
+  defaultBarWeightKg,
+  effectiveWorkingWeightKg,
+  formatWarmupSummary,
+  isBigLiftExercise,
+  warmupSetCount,
+} from "../../lib/warmupSets";
+import {
   applyReps,
   applyRest,
   applyRir,
@@ -56,6 +65,7 @@ import {
   exerciseSupportsTargetWeight,
   newNoteItem,
   newRestItem,
+  prescriptionUsesPerSide,
   segmentAllowsInlineNotes,
   segmentItems,
   segmentKindLabel,
@@ -740,6 +750,27 @@ export function SegmentCard({
               const name = item.title?.trim() || exerciseLabel(item.exerciseId, exercises);
               const last = lastLifts.get(item.exerciseId);
               const lastTopKg = last && supportsWeight && weight.editable ? lastLiftTopWeightKg(last) : null;
+              const baselineSuggestedKg = suggestedTargetWeightKg(item.exerciseId, snapshot, 0, weightLoadUnit);
+              const canUseWarmups =
+                !roundBased &&
+                style !== "time_only" &&
+                p.mode !== "time_based" &&
+                p.mode !== "max_reps" &&
+                !prescriptionUsesPerSide(p);
+              const warmupsCount = warmupSetCount(p);
+              const warmupRefWeightKg = effectiveWorkingWeightKg(p) ?? lastTopKg ?? baselineSuggestedKg;
+              const barKg = defaultBarWeightKg(exercise, weightLoadUnit);
+              const addWarmups = (addCount: 1 | 2) =>
+                setPrescription(
+                  index,
+                  item,
+                  addWarmupSetsToPrescription(p, {
+                    addCount,
+                    workingWeightKg: warmupRefWeightKg,
+                    unit: weightLoadUnit,
+                    barWeightKg: barKg,
+                  }),
+                );
               const hasLiftBelow = items.slice(index + 1).some((other) => other.type === "weight");
               return (
                 <Fragment key={rowKey}>
@@ -774,6 +805,25 @@ export function SegmentCard({
                       ) : null}
                       {last && formatLiftBests(last, weightLoadUnit) ? (
                         <span className="block text-xs text-muted">{formatLiftBests(last, weightLoadUnit)}</span>
+                      ) : null}
+                      {warmupsCount > 0 ? (
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          className="mt-1 inline-flex items-center rounded-pill bg-[var(--erv-surface-variant)] px-2 py-0.5 text-xs text-heading hover:underline"
+                          onClick={() => toggleDetails(rowKey)}
+                        >
+                          Warm-up: {formatWarmupSummary(p, weightLoadUnit)}
+                        </button>
+                      ) : canUseWarmups && supportsWeight && isBigLiftExercise(exercise) ? (
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          className="mt-1 inline-flex items-center rounded-pill border border-[var(--erv-outline-variant)] px-2 py-0.5 text-xs text-muted hover:border-[var(--erv-primary)] hover:text-heading"
+                          onClick={() => addWarmups(2)}
+                        >
+                          + 2 Warm-ups
+                        </button>
                       ) : null}
                     </td>
                     <td className="px-1 py-1">
@@ -842,6 +892,15 @@ export function SegmentCard({
                         label={`${name} actions`}
                         actions={rowActions(rowKey, index, [
                           { label: "Swap Exercise…", onSelect: () => onSwapItem(rowKey) },
+                          ...(canUseWarmups
+                            ? [
+                                { label: "Add 1 Warm-up", onSelect: () => addWarmups(1) },
+                                { label: "Add 2 Warm-ups", onSelect: () => addWarmups(2) },
+                                ...(warmupsCount > 0
+                                  ? [{ label: "Clear Warm-ups", onSelect: () => setPrescription(index, item, clearWarmupSets(p)) }]
+                                  : []),
+                              ]
+                            : []),
                           {
                             label: "Copy Sets, Reps, RIR and Rest Down",
                             onSelect: () => copyDown(rowKey),
@@ -886,7 +945,8 @@ export function SegmentCard({
                             prescription={p}
                             compact={false}
                             weightLoadUnit={weightLoadUnit}
-                            suggestedTargetKg={suggestedTargetWeightKg(item.exerciseId, snapshot, 0, weightLoadUnit)}
+                            suggestedTargetKg={baselineSuggestedKg}
+                            warmupReferenceWeightKg={warmupRefWeightKg}
                             loggingStyle={style}
                             supportsTargetWeight={supportsWeight}
                             exercise={exercise}

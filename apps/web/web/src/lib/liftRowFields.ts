@@ -1,4 +1,5 @@
 import type { BodyWeightUnit } from "./fitnessEquipment";
+import { isWarmupSet, workingSetCount } from "./warmupSets";
 import { formatWeightLoadNumber, parseWeightInputToKg } from "./weightLoadUnit";
 import {
   DEFAULT_TIMED_PREP_SECONDS,
@@ -6,6 +7,7 @@ import {
   prescriptionUsesPerSide,
   syncPrescriptionSetCount,
   type WeightSetLoggingStyle,
+  type WorkoutPrescriptionSet,
   type WorkoutWeightPrescription,
 } from "./workoutTraining";
 
@@ -13,10 +15,14 @@ import {
  * Reading and writing the short text fields of a lift row in the workout editor: one field each
  * for sets, reps (or a hold time), weight, RIR and rest. Anything the row cannot say in one
  * field (per-side reps, different targets per set) shows read-only and is edited in the row's
- * details.
+ * details. Warm-up sets stay out of working-set counts, checks and bulk edits.
  */
 
 export type RowField = { text: string; editable: boolean; hint?: string };
+
+function workingSetsOf(p: WorkoutWeightPrescription): WorkoutPrescriptionSet[] {
+  return (p.sets ?? []).filter((s) => !isWarmupSet(s));
+}
 
 /** Seconds as "m:ss", e.g. 90 → "1:30". Blank for none. */
 export function formatClock(seconds: number | null | undefined): string {
@@ -51,9 +57,9 @@ function sameForEverySet<T>(values: T[]): boolean {
   return values.every((value) => value === values[0]);
 }
 
-/** True when the sets carry different reps, weights or RIR, which one field cannot show. */
+/** True when the working sets carry different reps, weights or RIR, which one field cannot show. */
 export function setsDiffer(p: WorkoutWeightPrescription): boolean {
-  const sets = p.sets ?? [];
+  const sets = workingSetsOf(p);
   if (sets.length < 2) return false;
   return (
     !sameForEverySet(sets.map((s) => prescriptionSetTargets(s).reps)) ||
@@ -67,13 +73,22 @@ function isTimed(p: WorkoutWeightPrescription, style: WeightSetLoggingStyle): bo
 }
 
 export function setsField(p: WorkoutWeightPrescription): RowField {
-  return { text: String(p.setCount ?? p.sets?.length ?? 3), editable: true };
+  return { text: String(workingSetCount(p)), editable: true };
 }
 
 export function applySets(p: WorkoutWeightPrescription, raw: string): WorkoutWeightPrescription {
   const count = Number.parseInt(raw.trim(), 10);
   if (!Number.isFinite(count) || count < 1) return p;
-  return syncPrescriptionSetCount(p, Math.min(count, 50));
+  const targetWorking = Math.min(count, 50);
+  const warmups = (p.sets ?? []).filter(isWarmupSet);
+  if (warmups.length === 0) {
+    return syncPrescriptionSetCount(p, targetWorking);
+  }
+  const working = workingSetsOf(p).map((s) => ({ ...s }));
+  const nextWorking = working.slice(0, targetWorking);
+  while (nextWorking.length < targetWorking) nextWorking.push({});
+  const sets = [...warmups.map((s) => ({ ...s })), ...nextWorking];
+  return { ...p, setCount: sets.length, sets };
 }
 
 /** "8", "8-12", "max", a hold like "0:45", or read-only text for per-side and per-set targets. */
@@ -83,11 +98,11 @@ export function repsField(p: WorkoutWeightPrescription, style: WeightSetLoggingS
   }
   if (p.mode === "max_reps") return { text: "max", editable: true };
   if (prescriptionUsesPerSide(p)) {
-    const first = (p.sets ?? []).find((s) => (s.repsPerSide ?? 0) > 0);
+    const first = workingSetsOf(p).find((s) => (s.repsPerSide ?? 0) > 0);
     return { text: `${first?.repsPerSide ?? "?"}/side`, editable: false, hint: "Per side, edit in details" };
   }
   if (setsDiffer(p)) return { text: "varied", editable: false, hint: "Different per set, edit in details" };
-  const perSet = (p.sets ?? []).map((s) => prescriptionSetTargets(s).reps).find((r) => r != null);
+  const perSet = workingSetsOf(p).map((s) => prescriptionSetTargets(s).reps).find((r) => r != null);
   if (perSet != null) return { text: String(perSet), editable: true };
   if (p.targetReps != null && p.targetReps > 0) return { text: String(p.targetReps), editable: true };
   const min = p.repRangeMin ?? null;
@@ -99,7 +114,7 @@ export function repsField(p: WorkoutWeightPrescription, style: WeightSetLoggingS
 
 function withoutPerSetReps(p: WorkoutWeightPrescription): WorkoutWeightPrescription {
   if (!p.sets) return p;
-  return { ...p, sets: p.sets.map((s) => ({ ...s, reps: null, targetReps: null })) };
+  return { ...p, sets: p.sets.map((s) => (isWarmupSet(s) ? s : { ...s, reps: null, targetReps: null })) };
 }
 
 /**
@@ -165,7 +180,7 @@ export function applyReps(
 export function weightField(p: WorkoutWeightPrescription, unit: BodyWeightUnit): RowField {
   if (p.mode === "max_reps" && p.targetWeightKg == null) return { text: "", editable: true };
   if (setsDiffer(p)) return { text: "varied", editable: false, hint: "Different per set, edit in details" };
-  const perSet = (p.sets ?? []).map((s) => prescriptionSetTargets(s).weightKg).find((w) => w != null);
+  const perSet = workingSetsOf(p).map((s) => prescriptionSetTargets(s).weightKg).find((w) => w != null);
   const kg = p.targetWeightKg ?? perSet ?? null;
   return { text: kg != null && kg > 0 ? formatWeightLoadNumber(kg, unit) : "", editable: true };
 }
@@ -181,14 +196,16 @@ export function applyWeight(
   return {
     ...p,
     targetWeightKg: kg,
-    // One weight for every set: clear per-set weights so they don't override it on the phone.
-    ...(p.sets ? { sets: p.sets.map((s) => ({ ...s, weightKg: null, targetWeightKg: null })) } : {}),
+    // One weight for every working set: clear per-set weights so they don't override it on the phone.
+    ...(p.sets
+      ? { sets: p.sets.map((s) => (isWarmupSet(s) ? s : { ...s, weightKg: null, targetWeightKg: null })) }
+      : {}),
   };
 }
 
 export function rirField(p: WorkoutWeightPrescription): RowField {
   if (setsDiffer(p)) return { text: "varied", editable: false, hint: "Different per set, edit in details" };
-  const perSet = (p.sets ?? []).map((s) => s.rir).find((r) => r != null);
+  const perSet = workingSetsOf(p).map((s) => s.rir).find((r) => r != null);
   const rir = p.targetRir ?? perSet ?? null;
   return { text: rir != null ? String(rir) : "", editable: true };
 }
@@ -199,7 +216,7 @@ export function applyRir(p: WorkoutWeightPrescription, raw: string): WorkoutWeig
   return {
     ...p,
     targetRir: text ? Number(text) : null,
-    ...(p.sets ? { sets: p.sets.map((s) => ({ ...s, rir: null })) } : {}),
+    ...(p.sets ? { sets: p.sets.map((s) => (isWarmupSet(s) ? s : { ...s, rir: null })) } : {}),
   };
 }
 

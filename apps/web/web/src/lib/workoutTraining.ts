@@ -1039,8 +1039,10 @@ export function prescriptionSummary(
   p: WorkoutWeightPrescription | undefined,
   formatWeight: (kg: number) => string = (kg) => `${kg} kg`,
 ): string {
-  const sets = p?.sets ?? [];
-  const setTotal = prescriptionSetCount(p);
+  const allSets = p?.sets ?? [];
+  const warmupCount = allSets.filter((s) => s.warmup === true).length;
+  const sets = warmupCount > 0 ? allSets.filter((s) => s.warmup !== true) : allSets;
+  const setTotal = warmupCount > 0 ? sets.length : prescriptionSetCount(p);
   let repPart = "";
   if (p?.mode === "time_based" && p.durationSeconds != null && p.durationSeconds > 0) {
     repPart = `${p.durationSeconds}s hold`;
@@ -1071,11 +1073,15 @@ export function prescriptionSummary(
   } else if (p?.durationSeconds != null && p.durationSeconds > 0) {
     repPart = `${p.durationSeconds}s hold`;
   }
-  const parts = [repPart ? `${setTotal} sets · ${repPart}` : `${setTotal} sets`];
+  const setPrefix =
+    warmupCount > 0
+      ? `${warmupCount} warm-up + ${setTotal} ${setTotal === 1 ? "set" : "sets"}`
+      : `${setTotal} sets`;
+  const parts = [repPart ? `${setPrefix} · ${repPart}` : setPrefix];
   const weightHint =
-    p?.targetWeightKg ??
-    p?.sets?.find((s) => (s.targetWeightKg ?? s.weightKg ?? 0) > 0)?.targetWeightKg ??
-    p?.sets?.find((s) => (s.weightKg ?? 0) > 0)?.weightKg;
+    sets.find((s) => (s.targetWeightKg ?? s.weightKg ?? 0) > 0)?.targetWeightKg ??
+    sets.find((s) => (s.weightKg ?? 0) > 0)?.weightKg ??
+    p?.targetWeightKg;
   if (weightHint != null && weightHint > 0) parts.push(formatWeight(weightHint));
   if (p?.targetRir != null) parts.push(`${p.targetRir} RIR`);
   if (p?.restBetweenSetsSeconds != null && p.restBetweenSetsSeconds > 0) {

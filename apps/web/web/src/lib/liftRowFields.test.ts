@@ -10,6 +10,7 @@ import {
   repsField,
   restField,
   rirField,
+  setsField,
   weightField,
 } from "./liftRowFields";
 import { lbToKg } from "./fitnessEquipment";
@@ -104,3 +105,48 @@ describe("weight, RIR, sets and rest fields", () => {
     expect(applyRest(rested, "").restBetweenSetsSeconds).toBeNull();
   });
 });
+
+describe("warm-up sets stay separate from working row fields", () => {
+  const withWarmups: WorkoutWeightPrescription = {
+    setCount: 5,
+    targetReps: 5,
+    targetWeightKg: lbToKg(225),
+    targetRir: 2,
+    sets: [
+      { warmup: true, reps: 5, targetReps: 5, weightKg: lbToKg(115), targetWeightKg: lbToKg(115) },
+      { warmup: true, reps: 3, targetReps: 3, weightKg: lbToKg(170), targetWeightKg: lbToKg(170) },
+      {},
+      {},
+      {},
+    ],
+  };
+
+  it("reports working set count only and does not mark reps, weight, or RIR as varied", () => {
+    expect(setsField(withWarmups)).toEqual({ text: "3", editable: true });
+    expect(repsField(withWarmups, "reps")).toEqual({ text: "5", editable: true });
+    expect(weightField(withWarmups, "LB")).toEqual({ text: "225", editable: true });
+    expect(rirField(withWarmups)).toEqual({ text: "2", editable: true });
+  });
+
+  it("preserves warm-up rows untouched across applySets, applyReps, applyWeight, and applyRir", () => {
+    const expectedWarmups = withWarmups.sets!.slice(0, 2);
+
+    const afterSets = applySets(withWarmups, "4");
+    expect(afterSets.setCount).toBe(6);
+    expect(afterSets.sets!.slice(0, 2)).toEqual(expectedWarmups);
+    expect(afterSets.sets!.slice(2)).toHaveLength(4);
+
+    const afterReps = applyReps(withWarmups, "8", "reps");
+    expect(afterReps.sets!.slice(0, 2)).toEqual(expectedWarmups);
+    expect(afterReps.targetReps).toBe(8);
+
+    const afterWeight = applyWeight(withWarmups, "245", "LB");
+    expect(afterWeight.sets!.slice(0, 2)).toEqual(expectedWarmups);
+    expect(afterWeight.targetWeightKg).toBeCloseTo(lbToKg(245));
+
+    const afterRir = applyRir(withWarmups, "1");
+    expect(afterRir.sets!.slice(0, 2)).toEqual(expectedWarmups);
+    expect(afterRir.targetRir).toBe(1);
+  });
+});
+

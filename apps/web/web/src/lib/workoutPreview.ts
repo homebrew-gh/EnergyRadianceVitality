@@ -18,6 +18,7 @@ import {
 } from "./workoutTraining";
 import { exerciseLabel } from "./weightTraining";
 import { stretchLabel } from "./stretchTraining";
+import { warmupRestSeconds } from "./warmupSets";
 
 export type WorkoutPreviewItem = {
   key: string;
@@ -93,8 +94,20 @@ function estimateWeightItemSeconds(
   prescription: WorkoutWeightPrescription | undefined,
   includeAfterExerciseRest: boolean,
 ): number {
-  const sets = Math.max(1, prescriptionSetCount(prescription));
-  const restBetweenSets = positiveSeconds(prescription?.restBetweenSetsSeconds) * Math.max(0, sets - 1);
+  const sets = prescription?.sets ?? [];
+  const totalCount = Math.max(1, prescriptionSetCount(prescription));
+  const workingRest = positiveSeconds(prescription?.restBetweenSetsSeconds);
+  let restBetweenSets = 0;
+  if (workingRest > 0 && totalCount > 1) {
+    if (sets.some((s) => s.warmup === true)) {
+      const warmupRest = warmupRestSeconds(workingRest);
+      for (let i = 0; i < sets.length - 1; i++) {
+        restBetweenSets += sets[i]?.warmup === true ? warmupRest : workingRest;
+      }
+    } else {
+      restBetweenSets = workingRest * (totalCount - 1);
+    }
+  }
   const restAfterExercise = includeAfterExerciseRest
     ? positiveSeconds(prescription?.restAfterExerciseSeconds)
     : 0;

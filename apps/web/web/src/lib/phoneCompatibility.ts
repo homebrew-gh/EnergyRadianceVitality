@@ -122,6 +122,14 @@ function roundBasedWarnings(
         message: `${name}'s own rest isn't used in a ${kindName}. The phone rests only by the section's Rest Between Exercises and Rest After Round.`,
       });
     }
+    if (sets.some((set) => set.warmup === true)) {
+      warnings.push({
+        key: `${key}:warmups`,
+        segmentIndex,
+        itemIndex,
+        message: `${name} has warm-up sets, but a ${kindName} runs one set per round without warm-ups. Move it to a Straight Sets section to keep them.`,
+      });
+    }
   });
   return warnings;
 }

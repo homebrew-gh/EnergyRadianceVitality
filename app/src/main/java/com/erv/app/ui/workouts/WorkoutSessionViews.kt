@@ -7,6 +7,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -118,7 +120,7 @@ internal fun describeSessionSetShort(set: WeightSet, loadUnit: BodyWeightUnit): 
 
 /** "Last time (Nov 20): 225 lb × 5, 225 lb × 5" from the newest earlier log of the exercise. */
 internal fun describeLastTime(row: WeightExerciseHistoryRow, loadUnit: BodyWeightUnit, today: LocalDate): String? {
-    val sets = row.entry.sets
+    val sets = row.entry.sets.filterNot { it.isWarmup() }
     if (sets.isEmpty()) return null
     val day = when (row.logDate) {
         today -> "earlier today"
@@ -226,24 +228,36 @@ private fun WeightSet.targetAmount(timed: Boolean): Int? =
     (if (timed) targetDurationSeconds else targetReps)?.takeIf { it > 0 }
 
 /**
- * Suggestions per row: the builder's target (a rep range stays a range), else the set before it
- * today, else the same set last time.
+ * Suggestions per row: warm-ups use only their own targets. Working sets use the builder's target
+ * (a rep range stays a range), else the working set before it today, else the matching working set last time.
  */
 private fun setSuggestions(rows: List<WorkoutSessionSetRow>, timed: Boolean, lastTimeSets: List<WeightSet>): List<SetSuggestion> {
-    var previous: WeightSet? = null
-    return rows.mapIndexed { index, row ->
-        val lastTime = lastTimeSets.getOrNull(index) ?: lastTimeSets.lastOrNull()
+    val lastWorking = lastTimeSets.filterNot { it.isWarmup() }
+    var previousWorking: WeightSet? = null
+    var workingIndex = 0
+    return rows.map { row ->
+        val isWarmup = row.logged?.isWarmup() ?: row.step.target.isWarmup()
         val repRange = row.step.target.targetRepsRangeLabel?.takeIf { !timed && it.isNotBlank() && row.step.target.targetAmount(false) == null }
-        val suggestion = SetSuggestion(
-            amount = row.step.target.targetAmount(timed)
-                ?: if (repRange != null) null else previous?.loggedAmount(timed) ?: lastTime?.loggedAmount(timed),
-            repRange = repRange,
-            weightKg = row.step.target.targetWeightKg?.takeIf { it > 0 }
-                ?: previous?.weightKg?.takeIf { it > 0 }
-                ?: lastTime?.weightKg?.takeIf { it > 0 },
-        )
-        row.logged?.let { previous = it }
-        suggestion
+        if (isWarmup) {
+            SetSuggestion(
+                amount = row.step.target.targetAmount(timed),
+                repRange = repRange,
+                weightKg = row.step.target.targetWeightKg?.takeIf { it > 0 },
+            )
+        } else {
+            val lastTime = lastWorking.getOrNull(workingIndex) ?: lastWorking.lastOrNull()
+            val suggestion = SetSuggestion(
+                amount = row.step.target.targetAmount(timed)
+                    ?: if (repRange != null) null else previousWorking?.loggedAmount(timed) ?: lastTime?.loggedAmount(timed),
+                repRange = repRange,
+                weightKg = row.step.target.targetWeightKg?.takeIf { it > 0 }
+                    ?: previousWorking?.weightKg?.takeIf { it > 0 }
+                    ?: lastTime?.weightKg?.takeIf { it > 0 },
+            )
+            workingIndex++
+            row.logged?.let { previousWorking = it }
+            suggestion
+        }
     }
 }
 
@@ -258,6 +272,7 @@ private const val RpeColumnWeight = 0.85f
  * type reps, weight and RPE on any row, check the next one off to log it (blank fields take the
  * greyed suggestion), fix a logged one by typing over it, add or take away sets freely.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun WorkoutSessionExerciseCard(
     exerciseName: String,
@@ -279,6 +294,9 @@ internal fun WorkoutSessionExerciseCard(
     onShowHistory: (() -> Unit)? = null,
     canAddSet: Boolean = false,
     onAddSet: () -> Unit = {},
+    canAddWarmup: Boolean = false,
+    warmupCount: Int = 0,
+    onAddWarmup: ((Int) -> Unit)? = null,
     /** A superset or circuit takes away a whole round; null hides the button. */
     onRemoveRound: (() -> Unit)? = null,
     /** Skip Set and Skip Exercise: only for a workout run from a training block. */
@@ -377,9 +395,12 @@ internal fun WorkoutSessionExerciseCard(
                 IntervalTimerSetup(loadUnit = loadUnit, onStart = onStartIntervals)
             } else {
                 SetColumnHeaders(timed = timed, inRounds = inRounds, loadUnit = loadUnit)
+                var workingNumber = 0
                 rows.forEachIndexed { index, row ->
+                    val isWarmup = row.logged?.isWarmup() ?: row.step.target.isWarmup()
+                    val displayNum = if (isWarmup) workingNumber.coerceAtLeast(1) else ++workingNumber
                     SessionSetRow(
-                        number = index + 1,
+                        number = displayNum,
                         row = row,
                         timed = timed,
                         suggestion = suggestions[index],
@@ -392,11 +413,21 @@ internal fun WorkoutSessionExerciseCard(
                         rpeLogsSet = rpeLogsSet,
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                     TextButton(onClick = onAddSet, enabled = canAddSet) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(if (inRounds) "Add Round" else "Add Set")
+                    }
+                    if (canAddWarmup && onAddWarmup != null) {
+                        TextButton(onClick = { onAddWarmup(1) }) {
+                            Text("+ Warm-up")
+                        }
+                        if (warmupCount == 0) {
+                            TextButton(onClick = { onAddWarmup(2) }) {
+                                Text("+ 2 Warm-ups")
+                            }
+                        }
                     }
                     if (onRemoveRound != null) {
                         TextButton(onClick = onRemoveRound) { Text("Remove Round") }

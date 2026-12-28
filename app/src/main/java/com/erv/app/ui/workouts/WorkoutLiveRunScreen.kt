@@ -123,6 +123,8 @@ import com.erv.app.weighttraining.WeightSet
 import com.erv.app.weighttraining.WeightSetLoggingStyle
 import com.erv.app.weighttraining.defaultBarForExercise
 import com.erv.app.weighttraining.displayLabel
+import com.erv.app.weighttraining.isWarmup
+import com.erv.app.weighttraining.nominalWeightToKg
 import com.erv.app.weighttraining.plateCalculatorBars
 import com.erv.app.weighttraining.plateCalculatorPlates
 import com.erv.app.weighttraining.plateLoading
@@ -241,6 +243,8 @@ import com.erv.app.workouts.isSessionComplete
 import com.erv.app.workouts.sessionCountdownEndsAtEpochSeconds
 import com.erv.app.workouts.attachSectionHeartRateToLiftLogs
 import com.erv.app.workouts.canAddSessionSet
+import com.erv.app.workouts.canAddSessionWarmups
+import com.erv.app.workouts.defaultBarWeightKg
 import com.erv.app.workouts.countdownSeconds
 import com.erv.app.workouts.cardioSessionFor
 import androidx.compose.runtime.rememberUpdatedState
@@ -1794,15 +1798,31 @@ fun WorkoutLiveRunScreen(
         )
     }
 
-    /** The sets logged so far for one storyboard item, labelled "Set 2" or "Round 2". */
+    /** The sets logged so far for one storyboard item, labelled "Warm-up", "Set 2" or "Round 2". */
     fun loggedSetsOf(segmentId: String, itemId: String): List<Pair<String, WorkoutSessionLoggedSet>> {
         if (plan == null || session == null) return emptyList()
-        return plan.steps.indices.mapNotNull { index ->
+        val logged = plan.steps.indices.mapNotNull { index ->
             val step = plan.steps[index] as? WorkoutSessionStep.LiftSet ?: return@mapNotNull null
             if (step.segmentId != segmentId || step.itemId != itemId) return@mapNotNull null
             val set = session.recordFor(index)?.takeIf { it.outcome == WorkoutStepOutcome.DONE }?.set
                 ?: return@mapNotNull null
-            val label = if (step.inRounds) "Round ${step.round}" else "Set ${step.setIndex + 1}"
+            Triple(index, step, set)
+        }
+        val warmupTotal = logged.count { (_, step, set) -> !step.inRounds && set.isWarmup() }
+        var warmupSeen = 0
+        var workingSeen = 0
+        return logged.map { (index, step, set) ->
+            val label = when {
+                step.inRounds -> "Round ${step.round}"
+                set.isWarmup() -> {
+                    warmupSeen += 1
+                    if (warmupTotal > 1) "Warm-up $warmupSeen" else "Warm-up"
+                }
+                else -> {
+                    workingSeen += 1
+                    "Set $workingSeen"
+                }
+            }
             label to WorkoutSessionLoggedSet(index, set)
         }
     }
@@ -1920,8 +1940,14 @@ fun WorkoutLiveRunScreen(
         val restStep = currentStep as? WorkoutSessionStep.Rest
         if (runStarted && !isComplete && restStep != null) {
             val remaining = countdownEnd?.let { (it - nowWorkoutEpochSeconds()).toInt() } ?: restStep.seconds
+            val restTitle = when {
+                restStep.kind == WorkoutSessionRestKind.AFTER_SECTION -> "Rest Before the Next Section"
+                restStep.kind == WorkoutSessionRestKind.BETWEEN_SETS &&
+                    (plan?.steps?.getOrNull((session?.stepIndex ?: 0) - 1) as? WorkoutSessionStep.LiftSet)?.target?.isWarmup() == true -> "Warm-up Rest"
+                else -> "Rest"
+            }
             WorkoutSessionRestBar(
-                title = if (restStep.kind == WorkoutSessionRestKind.AFTER_SECTION) "Rest Before the Next Section" else "Rest",
+                title = restTitle,
                 secondsRemaining = remaining,
                 totalSeconds = restStep.seconds,
                 nextLabel = plan?.let { activeRun?.sessionUpNextLabel(stepNames, loadUnit, it) },
@@ -2229,6 +2255,26 @@ fun WorkoutLiveRunScreen(
                         onAddSet = {
                             val atStep = session.stepIndex
                             scope.launch { repository.changeSessionSetCount(1, atStepIndex = atStep, liftStepIndex = shownIndex) }
+                        },
+                        canAddWarmup = run?.canAddSessionWarmups(plan, shownIndex) == true,
+                        warmupCount = rows.count { it.logged?.isWarmup() ?: it.step.target.isWarmup() },
+                        onAddWarmup = { count ->
+                            val refWeightKg = lastLog?.entry?.sets
+                                ?.filterNot { it.isWarmup() }
+                                ?.mapNotNull { it.weightKg?.takeIf { w -> w > 0.0 } }
+                                ?.maxOrNull()
+                            val barKg = plateCalculatorFor(exercise)?.selectedBar?.weight
+                                ?.let { nominalWeightToKg(it, loadUnit) }
+                                ?: defaultBarWeightKg(exercise, loadUnit)
+                            scope.launch {
+                                repository.addSessionWarmups(
+                                    addCount = count,
+                                    liftStepIndex = shownIndex,
+                                    referenceWorkingWeightKg = refWeightKg,
+                                    loadUnit = loadUnit,
+                                    barWeightKg = barKg,
+                                )
+                            }
                         },
                         // In a superset or circuit a set is a round of the whole section.
                         onRemoveRound = if (focusStep.inRounds && onLift && run?.canRemoveSessionSet(plan) == true) {

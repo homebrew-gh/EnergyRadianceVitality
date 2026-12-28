@@ -224,4 +224,112 @@ class WorkoutWeightWriteBackTest {
         )
         assertSame(swapped, swapped.withTodaysWeights(changes))
     }
+
+    @Test
+    fun single_target_ignores_warmups_and_does_not_truncate_working_sets() {
+        val workout = Workout(
+            id = "w",
+            name = "Push",
+            segments = listOf(
+                WorkoutSegment(id = "main", kind = WorkoutSegmentKind.STRAIGHT_SETS, items = listOf(lift("b", "bench", 3, 80.0))),
+            ),
+        )
+        val changes = proposeWorkoutTargetWeightChanges(
+            workout,
+            mapOf(
+                "main" to listOf(
+                    session(
+                        "bench" to listOf(
+                            WeightSet(reps = 5, weightKg = 120.0, warmup = true),
+                            WeightSet(reps = 3, weightKg = 60.0, warmup = true),
+                            done(82.5),
+                            done(85.0),
+                            done(85.0),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(listOf<Double?>(80.0), changes.single().beforeKg)
+        assertEquals(listOf<Double?>(85.0), changes.single().afterKg)
+    }
+
+    @Test
+    fun per_set_targets_align_warmups_and_working_sets_separately() {
+        val item = WorkoutItem.Weight(
+            id = "s",
+            exerciseId = "squat",
+            prescription = WorkoutWeightPrescription(
+                setCount = 3,
+                sets = listOf(
+                    WeightSet(warmup = true, targetReps = 5, targetWeightKg = 50.0),
+                    WeightSet(targetReps = 5, targetWeightKg = 100.0),
+                    WeightSet(targetReps = 5, targetWeightKg = 100.0),
+                ),
+            ),
+        )
+        val workout = Workout(
+            id = "w",
+            name = "Legs",
+            segments = listOf(WorkoutSegment(id = "main", kind = WorkoutSegmentKind.STRAIGHT_SETS, items = listOf(item))),
+        )
+        // Athlete added a second warm-up live before logging working sets at 102.5 and 105.
+        val changes = proposeWorkoutTargetWeightChanges(
+            workout,
+            mapOf(
+                "main" to listOf(
+                    session(
+                        "squat" to listOf(
+                            WeightSet(reps = 5, weightKg = 52.5, warmup = true),
+                            WeightSet(reps = 3, weightKg = 75.0, warmup = true),
+                            done(102.5),
+                            done(105.0),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(listOf<Double?>(50.0, 100.0, 100.0), changes.single().beforeKg)
+        assertEquals(listOf<Double?>(52.5, 102.5, 105.0), changes.single().afterKg)
+    }
+
+    @Test
+    fun repeated_exercise_with_warmups_slices_by_working_set_count() {
+        val workout = Workout(
+            id = "w",
+            name = "Push",
+            segments = listOf(
+                WorkoutSegment(
+                    id = "main",
+                    kind = WorkoutSegmentKind.STRAIGHT_SETS,
+                    items = listOf(
+                        lift("heavy", "bench", 2, 80.0),
+                        lift("backoff", "bench", 2, 60.0),
+                    ),
+                ),
+            ),
+        )
+        val changes = proposeWorkoutTargetWeightChanges(
+            workout,
+            mapOf(
+                "main" to listOf(
+                    session(
+                        "bench" to listOf(
+                            WeightSet(reps = 5, weightKg = 40.0, warmup = true),
+                            WeightSet(reps = 3, weightKg = 60.0, warmup = true),
+                            done(82.5),
+                            done(82.5),
+                            done(62.5),
+                            done(62.5),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(2, changes.size)
+        assertEquals("heavy", changes[0].itemId)
+        assertEquals(listOf<Double?>(82.5), changes[0].afterKg)
+        assertEquals("backoff", changes[1].itemId)
+        assertEquals(listOf<Double?>(62.5), changes[1].afterKg)
+    }
 }
