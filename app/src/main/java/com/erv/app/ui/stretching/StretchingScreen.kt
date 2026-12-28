@@ -356,49 +356,6 @@ fun StretchingCategoryScreen(
             settleAndRest = r.playsSettleAndRest(entries),
         )
     }
-    LaunchedEffect(guidedSession?.outcome) {
-        val ended = guidedSession ?: return@LaunchedEffect
-        val outcome = ended.outcome ?: return@LaunchedEffect
-        // Forget it first so it is logged once, even if this screen leaves and comes back.
-        GuidedStretchController.clear()
-        scope.launch {
-            val workoutLaunch = workoutRepository.currentState().activeWorkoutMobilityLaunch()
-            if (outcome !is GuidedStretchOutcome.Finished) {
-                if (workoutLaunch != null) onReturnToWorkoutRun(workoutLaunch.workoutId)
-                return@launch
-            }
-            val result = outcome.result
-            val today = LocalDate.now()
-            val workoutState = workoutRepository.currentState()
-            val workoutLink = workoutLaunch?.let { launch ->
-                workoutState.activeRun?.linkFor(launch.segmentId, launch.itemId)
-            }
-            repository.logSession(
-                date = today,
-                routineId = ended.routineId,
-                routineName = ended.routineName,
-                stretchIds = result.stretchIds,
-                totalMinutes = result.totalMinutes,
-                workoutLink = workoutLink,
-            )
-            val log = repository.currentState().logFor(today)
-            val savedId = log?.sessions?.lastOrNull()?.id
-            if (workoutLaunch != null && !savedId.isNullOrBlank()) {
-                workoutRepository.completeLaunchedItem(
-                    logDate = today.toString(),
-                    entryId = savedId,
-                    kind = WorkoutLoggedItemKind.MOBILITY,
-                )
-            }
-            launch {
-                log?.let { syncDailyLog(it) }
-            }
-            when {
-                workoutLaunch != null -> onReturnToWorkoutRun(workoutLaunch.workoutId)
-                else -> snackbarHostState.showSnackbar("Logged stretching session")
-            }
-        }
-    }
 
     guidedSession?.takeIf { it.outcome == null }?.let { session ->
         StretchGuidedSessionOverlay(session = session)

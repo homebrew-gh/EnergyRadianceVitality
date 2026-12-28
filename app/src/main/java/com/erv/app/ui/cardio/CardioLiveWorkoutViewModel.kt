@@ -36,6 +36,9 @@ class CardioLiveWorkoutViewModel(application: Application) : AndroidViewModel(ap
 
     private var suppressNotificationForActiveSession = false
 
+    private var _launchedForWorkoutId: String? = null
+    val launchedForWorkoutId: String? get() = _launchedForWorkoutId
+
     val hasActiveTimer: Boolean get() = _activeTimer.value != null
 
     val isTimerRunning: Boolean get() = _activeTimer.value?.isTimerRunning() == true
@@ -49,7 +52,7 @@ class CardioLiveWorkoutViewModel(application: Application) : AndroidViewModel(ap
         _activeTimer.value = session
         CardioLiveSessionStore.write(
             getApplication(),
-            session?.let { CardioSavedLiveSession(it, suppressNotificationForActiveSession) },
+            session?.let { CardioSavedLiveSession(it, suppressNotificationForActiveSession, _launchedForWorkoutId) },
         )
     }
 
@@ -63,6 +66,7 @@ class CardioLiveWorkoutViewModel(application: Application) : AndroidViewModel(ap
         val saved = CardioLiveSessionStore.read(app) ?: return
         val session = saved.session
         suppressNotificationForActiveSession = saved.suppressNotification
+        _launchedForWorkoutId = saved.launchedForWorkoutId
         _activeTimer.value = session
         // Show the run straight away so it is obvious it came back.
         _cardioLiveUiExpanded.value = true
@@ -97,10 +101,12 @@ class CardioLiveWorkoutViewModel(application: Application) : AndroidViewModel(ap
     fun tryStartSession(
         session: CardioActiveTimerSession,
         suppressNotification: Boolean = false,
+        launchedForWorkoutId: String? = null,
     ): Boolean {
         if (_activeTimer.value != null) return false
         return try {
             suppressNotificationForActiveSession = suppressNotification
+            _launchedForWorkoutId = launchedForWorkoutId
             CardioGpsRecordingHub.paused = false
             if (!suppressNotification && session.isTimerRunning()) {
                 CardioLiveWorkoutForegroundService.start(getApplication(), session.timerStartEpochSeconds())
@@ -180,6 +186,7 @@ class CardioLiveWorkoutViewModel(application: Application) : AndroidViewModel(ap
             CardioLiveWorkoutForegroundService.stop(getApplication())
         }
         suppressNotificationForActiveSession = false
+        _launchedForWorkoutId = null
         CardioGpsRecordingHub.paused = false
         setActive(null)
         _cardioLiveUiExpanded.value = true

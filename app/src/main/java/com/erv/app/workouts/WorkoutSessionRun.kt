@@ -727,7 +727,7 @@ internal fun WorkoutActiveRun.withSessionWorkout(
  * rests already done keep their records. Changing it on a rest that goes away moves on.
  */
 fun WorkoutActiveRun.withSessionRestOptions(options: WorkoutSessionRestOptions): WorkoutActiveRun {
-    if (options == sessionRestOptions) return this
+    if (options == sessionRestOptions || isSessionComplete()) return this
     val updated = withSessionWorkout(workoutSnapshot, restOptions = options)
     val state = updated.session ?: return updated
     val step = WorkoutSessionEngine.currentStep(updated.sessionPlan(), state)
@@ -738,6 +738,109 @@ fun WorkoutActiveRun.withSessionRestOptions(options: WorkoutSessionRestOptions):
     } else {
         updated
     }
+}
+
+/**
+ * True when an in-session cardio leg (not a saved cardio routine) or stretch hold is actively
+ * running with elapsed time > 0, so ending the workout early can log it instead of skipping it.
+ */
+fun WorkoutActiveRun.hasActiveRunningTimedStep(
+    plan: WorkoutSessionPlan = sessionPlan(),
+    nowEpochSeconds: Long = nowWorkoutEpochSeconds(),
+): Boolean {
+    val state = session ?: return false
+    if (isSessionComplete(plan) || sessionStepAwaitingStart) return false
+    val current = WorkoutSessionEngine.currentStep(plan, state) ?: return false
+    val isLoggableTimed = (current is WorkoutSessionStep.CardioLeg && current.cardioRoutineId == null) ||
+        current is WorkoutSessionStep.StretchHold
+    return isLoggableTimed && sessionStepElapsedSeconds(nowEpochSeconds) > 0
+}
+
+/**
+ * Ends the active session early, first recording an actively running cardio leg or stretch hold
+ * with its elapsed time so Finish logs partial timed sessions instead of marking them skipped.
+ */
+fun WorkoutActiveRun.endingEarlyWithRunningTimedStep(
+    nowEpochSeconds: Long = nowWorkoutEpochSeconds(),
+): WorkoutActiveRun {
+    val plan = sessionPlan()
+    if (session == null || isSessionComplete(plan)) return this
+    val withTimedLogged = if (hasActiveRunningTimedStep(plan, nowEpochSeconds)) {
+        applyingSessionEvent(
+            WorkoutSessionEvent.TimedStepDone(sessionStepElapsedSeconds(nowEpochSeconds)),
+            nowEpochSeconds,
+        )
+    } else {
+        this
+    }
+    return withTimedLogged.applyingSessionEvent(WorkoutSessionEvent.EndWorkout, nowEpochSeconds)
+        .let { if (it.standalone != null) it.copy(sessionFinishRequested = true) else it }
+}
+
+/**
+ * True when the session can safely rewind to [targetStepIndex] (e.g. Undo right after logging or
+ * skipping a step): strictly before the current step, not complete, and no affected item has been
+ * committed to a silo log yet.
+ */
+fun WorkoutActiveRun.canRewindSessionTo(
+    targetStepIndex: Int,
+    plan: WorkoutSessionPlan = sessionPlan(),
+): Boolean {
+    val state = session ?: return false
+    if (isSessionComplete(plan)) return false
+    if (targetStepIndex !in plan.steps.indices || targetStepIndex >= state.stepIndex) return false
+    val committedKeys = itemRecaps
+        .filter { !it.skipped && it.linkedEntryId != null }
+        .map { it.segmentId to it.itemId }
+        .toSet()
+    return (targetStepIndex until state.stepIndex).none { index ->
+        val step = plan.steps[index]
+        val itemId = step.itemId ?: return@none false
+        (step.segmentId to itemId) in committedKeys
+    }
+}
+
+/** Rewinds the session to [targetStepIndex], clearing records and skipped recaps at or after it. */
+fun WorkoutActiveRun.withSessionRewoundTo(
+    targetStepIndex: Int,
+    nowEpochSeconds: Long,
+): WorkoutActiveRun {
+    val state = session ?: return this
+    val plan = sessionPlan()
+    if (!canRewindSessionTo(targetStepIndex, plan)) return this
+    val keptRecords = state.records.filter { it.stepIndex < targetStepIndex }
+    val nextState = state.copy(stepIndex = targetStepIndex, records = keptRecords)
+    val rewoundItemKeys = (targetStepIndex until plan.size)
+        .mapNotNull { index -> plan.steps[index].itemId?.let { plan.steps[index].segmentId to it } }
+        .toSet()
+    val itemsWithEarlierRecords = rewoundItemKeys.filter { (segmentId, itemId) ->
+        keptRecords.any { record ->
+            val step = plan.steps.getOrNull(record.stepIndex)
+            step != null && step.segmentId == segmentId && step.itemId == itemId
+        }
+    }.toSet()
+    val fullyClearedItems = rewoundItemKeys - itemsWithEarlierRecords
+    val clearedSessionKeys = fullyClearedItems.map { (segId, itemId) -> sessionItemKey(segId, itemId) }.toSet()
+    val finishedSegments = workoutSnapshot.segments.indices
+        .filter { index ->
+            plan.steps.any { it.segmentIndex == index } &&
+                WorkoutSessionEngine.isSectionFinished(plan, nextState, index)
+        }
+        .map { workoutSnapshot.segments[it].id }
+        .toSet()
+    val targetStep = WorkoutSessionEngine.currentStep(plan, nextState)
+    val prevStep = if (targetStepIndex > 0) plan.steps.getOrNull(targetStepIndex - 1) else null
+    val newItem = targetStep?.itemId != prevStep?.itemId || targetStep?.segmentId != prevStep?.segmentId
+    return copy(
+        session = nextState,
+        position = plan.positionFor(workoutSnapshot, nextState),
+        itemRecaps = itemRecaps.filterNot { it.skipped && (it.segmentId to it.itemId) in fullyClearedItems },
+        sessionHiitBlocks = sessionHiitBlocks.filterKeys { it !in clearedSessionKeys },
+        completedSegmentIds = completedSegmentIds.filter { it in finishedSegments },
+        sessionPause = null,
+        sessionStepStartedAtEpochSeconds = nowEpochSeconds,
+        sessionStepAwaitingStart = targetStep.waitsForStart(prevStep, newItem, manualRests()),
+    )
 }
 
 /**

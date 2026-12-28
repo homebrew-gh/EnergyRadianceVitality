@@ -76,12 +76,36 @@ import com.erv.app.ui.workouts.WorkoutLibraryScreen
 import com.erv.app.ui.workouts.workoutPlannedItemLabelContext
 import com.erv.app.cardio.CardioDistanceUnit
 import com.erv.app.ui.workouts.WorkoutLiveRunScreen
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.erv.app.stretching.StretchingSync
+import com.erv.app.ui.cardio.CardioWorkoutSummaryFullScreen
+import com.erv.app.ui.stretching.GuidedStretchController
+import com.erv.app.ui.stretching.GuidedStretchOutcome
+import com.erv.app.ui.stretching.StretchWorkoutSummaryFullScreen
+import com.erv.app.ui.theme.ErvDarkTherapyRedDark
+import com.erv.app.ui.theme.ErvDarkTherapyRedGlow
+import com.erv.app.ui.theme.ErvDarkTherapyRedMid
+import com.erv.app.ui.theme.ErvLightTherapyRedDark
+import com.erv.app.ui.theme.ErvLightTherapyRedGlow
+import com.erv.app.ui.theme.ErvLightTherapyRedMid
+import com.erv.app.ui.weighttraining.WeightWorkoutSummaryFullScreen
+import com.erv.app.ui.workouts.PendingWorkoutSummary
+import com.erv.app.ui.workouts.WorkoutSummaryViewModel
+import com.erv.app.weighttraining.WeightSync
 import com.erv.app.workouts.WorkoutLibraryState
+import com.erv.app.workouts.WorkoutLoggedItemKind
 import com.erv.app.workouts.WorkoutRepository
+import com.erv.app.workouts.activeWorkoutMobilityLaunch
+import com.erv.app.workouts.guidedStretchBlock
 import com.erv.app.workouts.isStarted
+import com.erv.app.workouts.linkFor
+import com.erv.app.workouts.sessionPlan
 import java.time.LocalDate
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 
 object Routes {
     const val DASHBOARD = "dashboard"
@@ -159,6 +183,7 @@ fun ErvNavHost(
     reminderRepository: RoutineReminderRepository,
     weightLiveWorkoutViewModel: WeightLiveWorkoutViewModel,
     cardioLiveWorkoutViewModel: CardioLiveWorkoutViewModel,
+    workoutSummaryViewModel: WorkoutSummaryViewModel,
     relayPool: RelayPool?,
     signer: EventSigner?,
     pendingReminderRoutineId: StateFlow<String?>,
@@ -175,11 +200,99 @@ fun ErvNavHost(
     onAllDataDeleted: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val rootScope = rememberCoroutineScope()
+    val appContext = LocalContext.current.applicationContext
     val pendingRoutineId = pendingReminderRoutineId.collectAsState(initial = null).value
     val openWeightLive by navigateToWeightLiveWorkout.collectAsState()
     val openCardioLive by navigateToCardioLiveWorkout.collectAsState()
     val openFasting by navigateToFasting.collectAsState()
     val openWorkoutRunId by navigateToWorkoutRun.collectAsState()
+    val pendingSummary by workoutSummaryViewModel.pendingSummary.collectAsState()
+    val guidedStretchState by GuidedStretchController.state.collectAsState()
+    // Root-level guided stretch completion handler: runs in rootScope after clear() so clearing
+    // the controller state can never cancel persistence, workout progression, or summary display.
+    LaunchedEffect(guidedStretchState?.outcome) {
+        val ended = guidedStretchState ?: return@LaunchedEffect
+        val outcome = ended.outcome ?: return@LaunchedEffect
+        GuidedStretchController.clear()
+        rootScope.launch {
+            val owner = ended.workoutOwner
+            if (owner != null) {
+                if (outcome !is GuidedStretchOutcome.Finished) return@launch
+                val run = workoutRepository.currentState().activeRun?.takeIf { it.workoutId == owner.workoutId }
+                val block = run?.sessionPlan()?.guidedStretchBlock(owner.firstStepIndex, stretchingRepository.catalog)
+                if (block != null && block.steps.size == ended.steps.size) {
+                    workoutRepository.applySessionEvents(
+                        block.recordEvents(ended.heldStepIndexes),
+                        atStepIndex = owner.firstStepIndex,
+                    )
+                    val targetRoute = Routes.workoutRun(owner.workoutId)
+                    val onTargetRun = navController.currentBackStackEntry?.destination?.route == Routes.workoutRunRoute &&
+                        navController.currentBackStackEntry?.arguments?.getString("workoutId") == owner.workoutId
+                    if (!onTargetRun && !navController.popBackStack(targetRoute, false)) {
+                        navController.navigate(targetRoute) { launchSingleTop = true }
+                    }
+                }
+                return@launch
+            }
+            val wState = workoutRepository.currentState()
+            val hasExplicitMobilityLaunch = wState.activeRun?.lastLaunchedSegmentId != null &&
+                wState.activeRun.lastLaunchedItemId != null
+            val workoutLaunch = if (hasExplicitMobilityLaunch) wState.activeWorkoutMobilityLaunch() else null
+            if (outcome !is GuidedStretchOutcome.Finished) {
+                if (workoutLaunch != null) {
+                    val targetRoute = Routes.workoutRun(workoutLaunch.workoutId)
+                    if (!navController.popBackStack(targetRoute, false)) {
+                        navController.navigate(targetRoute) { launchSingleTop = true }
+                    }
+                }
+                return@launch
+            }
+            val result = outcome.result
+            val today = LocalDate.now()
+            val workoutLink = workoutLaunch?.let { launch ->
+                wState.activeRun?.linkFor(launch.segmentId, launch.itemId)
+            }
+            val saved = stretchingRepository.logSession(
+                date = today,
+                routineId = ended.routineId,
+                routineName = ended.routineName,
+                stretchIds = result.stretchIds,
+                totalMinutes = result.totalMinutes,
+                workoutLink = workoutLink,
+            )
+            if (relayPool != null && signer != null) {
+                val urls = keyManager.relayUrlsForKind30078Publish()
+                launch {
+                    runCatching {
+                        stretchingRepository.currentState().logFor(today)?.let { log ->
+                            StretchingSync.publishDailyLog(appContext, relayPool, signer, log, urls)
+                        }
+                    }
+                }
+            }
+            if (workoutLaunch != null) {
+                workoutRepository.completeLaunchedItem(
+                    logDate = today.toString(),
+                    entryId = saved.id,
+                    kind = WorkoutLoggedItemKind.MOBILITY,
+                )
+                val targetRoute = Routes.workoutRun(workoutLaunch.workoutId)
+                if (!navController.popBackStack(targetRoute, false)) {
+                    navController.navigate(targetRoute) { launchSingleTop = true }
+                }
+            } else {
+                workoutSummaryViewModel.show(
+                    PendingWorkoutSummary.Stretch(
+                        key = saved.id,
+                        session = saved,
+                        logDate = today,
+                        activeSeconds = ended.activeSeconds.takeIf { it > 0 },
+                    ),
+                )
+            }
+        }
+    }
     LaunchedEffect(pendingRoutineId) {
         if (pendingRoutineId != null) {
             navController.navigate(Routes.DASHBOARD) {
@@ -253,10 +366,11 @@ fun ErvNavHost(
         }
         navigateToWorkoutRun.value = null
     }
+    Box(modifier = modifier) {
     NavHost(
         navController = navController,
         startDestination = Routes.DASHBOARD,
-        modifier = modifier
+        modifier = Modifier.fillMaxSize(),
     ) {
         composable(Routes.DASHBOARD) {
             DashboardScreen(
@@ -270,6 +384,7 @@ fun ErvNavHost(
                 bodyTrackerRepository = bodyTrackerRepository,
                 weightLiveWorkoutViewModel = weightLiveWorkoutViewModel,
                 cardioLiveWorkoutViewModel = cardioLiveWorkoutViewModel,
+                workoutSummaryViewModel = workoutSummaryViewModel,
                 userPreferences = userPreferences,
                 relayPool = relayPool,
                 signer = signer,
@@ -419,6 +534,7 @@ fun ErvNavHost(
                 userPreferences = userPreferences,
                 cardioLiveWorkoutViewModel = cardioLiveWorkoutViewModel,
                 weightLiveWorkoutViewModel = weightLiveWorkoutViewModel,
+                workoutSummaryViewModel = workoutSummaryViewModel,
                 relayPool = relayPool,
                 signer = signer,
                 onBack = { navController.popBackStack() },
@@ -449,6 +565,7 @@ fun ErvNavHost(
                 userPreferences = userPreferences,
                 cardioLiveWorkoutViewModel = cardioLiveWorkoutViewModel,
                 weightLiveWorkoutViewModel = weightLiveWorkoutViewModel,
+                workoutSummaryViewModel = workoutSummaryViewModel,
                 relayPool = relayPool,
                 signer = signer,
                 onBack = { navController.popBackStack() },
@@ -536,6 +653,7 @@ fun ErvNavHost(
                 workoutRepository = workoutRepository,
                 liveWorkoutViewModel = weightLiveWorkoutViewModel,
                 cardioLiveWorkoutViewModel = cardioLiveWorkoutViewModel,
+                workoutSummaryViewModel = workoutSummaryViewModel,
                 userPreferences = userPreferences,
                 initialTab = initialTab,
                 relayPool = relayPool,
@@ -702,6 +820,7 @@ fun ErvNavHost(
                 userPreferences = userPreferences,
                 weightLiveWorkoutViewModel = weightLiveWorkoutViewModel,
                 cardioLiveWorkoutViewModel = cardioLiveWorkoutViewModel,
+                workoutSummaryViewModel = workoutSummaryViewModel,
                 relayPool = relayPool,
                 signer = signer,
                 onBack = { navController.popBackStack() },
@@ -1011,6 +1130,140 @@ fun ErvNavHost(
                 )
             }
         }
+    }
+
+    val darkTheme = isSystemInDarkTheme()
+    val summaryDark = if (darkTheme) ErvDarkTherapyRedDark else ErvLightTherapyRedDark
+    val summaryMid = if (darkTheme) ErvDarkTherapyRedMid else ErvLightTherapyRedMid
+    val summaryGlow = if (darkTheme) ErvDarkTherapyRedGlow else ErvLightTherapyRedGlow
+    val loadUnit by userPreferences.weightTrainingLoadUnit.collectAsState(initial = BodyWeightUnit.LB)
+    val distanceUnit by userPreferences.cardioDistanceUnit.collectAsState(initial = CardioDistanceUnit.MILES)
+    val weightState by weightRepository.state.collectAsState(initial = WeightLibraryState())
+
+    when (val summary = pendingSummary) {
+        is PendingWorkoutSummary.Stretch -> {
+            StretchWorkoutSummaryFullScreen(
+                session = summary.session,
+                logDate = summary.logDate,
+                catalog = stretchingRepository.catalog,
+                activeSeconds = summary.activeSeconds,
+                relayPool = relayPool,
+                signer = signer,
+                onRemoveFromLog = {
+                    workoutSummaryViewModel.dismiss(summary.key)
+                    rootScope.launch {
+                        stretchingRepository.deleteSession(summary.logDate, summary.session.id)
+                        if (relayPool != null && signer != null) {
+                            val urls = keyManager.relayUrlsForKind30078Publish()
+                            runCatching {
+                                stretchingRepository.currentState().logFor(summary.logDate)?.let { log ->
+                                    StretchingSync.publishDailyLog(appContext, relayPool, signer, log, urls)
+                                }
+                            }
+                        }
+                    }
+                },
+                onOpenLog = {
+                    workoutSummaryViewModel.dismiss(summary.key)
+                    navController.navigate(Routes.stretchingLog) { launchSingleTop = true }
+                },
+                onDone = { workoutSummaryViewModel.dismiss(summary.key) },
+            )
+        }
+        is PendingWorkoutSummary.Cardio -> if (!summary.fromWorkoutRun) {
+            CardioWorkoutSummaryFullScreen(
+                session = summary.session,
+                logDate = summary.logDate,
+                repository = cardioRepository,
+                elapsedSeconds = summary.elapsedSeconds,
+                distanceUnit = distanceUnit,
+                dark = summaryDark,
+                mid = summaryMid,
+                glow = summaryGlow,
+                relayPool = relayPool,
+                signer = signer,
+                userPreferences = userPreferences,
+                logged = summary.logged,
+                onLogWorkout = if (!summary.logged) {
+                    {
+                        rootScope.launch {
+                            cardioRepository.addSession(summary.logDate, summary.session)
+                            workoutSummaryViewModel.markCardioLogged(summary.key)
+                            if (relayPool != null && signer != null) {
+                                val urls = keyManager.relayUrlsForKind30078Publish()
+                                launch {
+                                    runCatching {
+                                        cardioRepository.currentState().logFor(summary.logDate)?.let { log ->
+                                            com.erv.app.cardio.CardioSync.publishDailyLog(
+                                                appContext,
+                                                relayPool,
+                                                signer,
+                                                log,
+                                                urls,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    null
+                },
+                onDone = { workoutSummaryViewModel.dismiss(summary.key) },
+            )
+        }
+        is PendingWorkoutSummary.Weight -> if (!summary.fromWorkoutRun) {
+            WeightWorkoutSummaryFullScreen(
+                session = summary.session,
+                logDate = summary.logDate,
+                library = weightState,
+                loadUnit = loadUnit,
+                userPreferences = userPreferences,
+                dark = summaryDark,
+                mid = summaryMid,
+                glow = summaryGlow,
+                relayPool = relayPool,
+                signer = signer,
+                repository = weightRepository,
+                onAfterRoutineSync = {
+                    if (relayPool != null && signer != null) {
+                        val urls = keyManager.relayUrlsForKind30078Publish()
+                        rootScope.launch {
+                            val s = weightRepository.currentState()
+                            WeightSync.publishExercises(appContext, relayPool, signer, s.exercises, urls)
+                            WeightSync.publishRoutines(appContext, relayPool, signer, s.routines, urls)
+                        }
+                    }
+                },
+                onRemoveFromLog = {
+                    workoutSummaryViewModel.dismiss(summary.key)
+                    rootScope.launch {
+                        weightRepository.deleteWorkout(summary.logDate, summary.session.id)
+                        if (relayPool != null && signer != null) {
+                            val urls = keyManager.relayUrlsForKind30078Publish()
+                            runCatching {
+                                weightRepository.currentState().logFor(summary.logDate)?.let { log ->
+                                    WeightSync.publishDayLog(appContext, relayPool, signer, log, urls)
+                                }
+                            }
+                        }
+                    }
+                },
+                onOpenLog = {
+                    workoutSummaryViewModel.dismiss(summary.key)
+                    navController.navigate(Routes.weightTrainingLog) { launchSingleTop = true }
+                },
+                onStretchForToday = {
+                    workoutSummaryViewModel.dismiss(summary.key)
+                    com.erv.app.ui.stretching.StretchBuildForTodayRequests.request()
+                    navController.navigate(Routes.stretchingCategoryTab("Routines")) { launchSingleTop = true }
+                },
+                onDone = { workoutSummaryViewModel.dismiss(summary.key) },
+            )
+        }
+        is PendingWorkoutSummary.Composed, null -> Unit
+    }
     }
 }
 

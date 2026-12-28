@@ -229,6 +229,8 @@ import com.erv.app.workouts.WorkoutHistorySection
 import com.erv.app.workouts.groupDayActivityByWorkout
 import com.erv.app.workouts.WorkoutRepository
 import com.erv.app.workouts.isStarted
+import com.erv.app.ui.workouts.PendingWorkoutSummary
+import com.erv.app.ui.workouts.WorkoutSummaryViewModel
 import java.time.LocalDate
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -268,6 +270,7 @@ fun DashboardScreen(
     bodyTrackerRepository: BodyTrackerRepository,
     weightLiveWorkoutViewModel: WeightLiveWorkoutViewModel,
     cardioLiveWorkoutViewModel: CardioLiveWorkoutViewModel,
+    workoutSummaryViewModel: WorkoutSummaryViewModel,
     userPreferences: UserPreferences,
     relayPool: RelayPool?,
     signer: EventSigner?,
@@ -1628,7 +1631,15 @@ fun DashboardScreen(
                                     },
                                 ) { cardioRepository.addSession(selectedDate, session) }
                                 cardioLiveWorkoutViewModel.clearSession()
-                                cardioWorkoutSummary = CardioTimerCompletionResult(session, elapsedSeconds)
+                                workoutSummaryViewModel.show(
+                                    PendingWorkoutSummary.Cardio(
+                                        key = session.id,
+                                        session = session,
+                                        logDate = selectedDate,
+                                        elapsedSeconds = elapsedSeconds,
+                                        fromWorkoutRun = false,
+                                    ),
+                                )
                                 launch {
                                     cardioRepository.currentState().logFor(selectedDate)?.let { log ->
                                         if (relayPool != null && signer != null) {
@@ -1710,7 +1721,15 @@ fun DashboardScreen(
                                         giveBack = { concept2Ble.giveBack(ergSummary) },
                                     ) { cardioRepository.addSession(selectedDate, finalSession) }
                                     cardioLiveWorkoutViewModel.clearSession()
-                                    cardioWorkoutSummary = CardioTimerCompletionResult(finalSession, null)
+                                    workoutSummaryViewModel.show(
+                                        PendingWorkoutSummary.Cardio(
+                                            key = finalSession.id,
+                                            session = finalSession,
+                                            logDate = selectedDate,
+                                            elapsedSeconds = null,
+                                            fromWorkoutRun = false,
+                                        ),
+                                    )
                                     launch {
                                         cardioRepository.currentState().logFor(selectedDate)?.let { log ->
                                             if (relayPool != null && signer != null) {

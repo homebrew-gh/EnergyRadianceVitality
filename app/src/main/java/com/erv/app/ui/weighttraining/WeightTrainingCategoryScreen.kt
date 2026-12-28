@@ -101,6 +101,8 @@ import com.erv.app.weighttraining.isLogged
 import com.erv.app.ui.theme.ErvLightTherapyRedDark
 import com.erv.app.ui.theme.ErvLightTherapyRedGlow
 import com.erv.app.ui.theme.ErvLightTherapyRedMid
+import com.erv.app.ui.workouts.PendingWorkoutSummary
+import com.erv.app.ui.workouts.WorkoutSummaryViewModel
 import com.erv.app.ui.workouts.saveFinishedWorkout
 import com.erv.app.hr.HeartRateRecording
 import com.erv.app.hr.LocalHeartRateBle
@@ -140,6 +142,7 @@ fun WeightTrainingCategoryScreen(
     workoutRepository: WorkoutRepository,
     liveWorkoutViewModel: WeightLiveWorkoutViewModel,
     cardioLiveWorkoutViewModel: CardioLiveWorkoutViewModel,
+    workoutSummaryViewModel: WorkoutSummaryViewModel,
     userPreferences: UserPreferences,
     initialTab: String = WeightTrainingTab.Exercises.name,
     relayPool: RelayPool?,
@@ -241,39 +244,6 @@ fun WeightTrainingCategoryScreen(
         if (relayPool == null || signer == null) return
         val log = repository.currentState().logFor(date) ?: return
         WeightSync.publishDayLog(appContext, relayPool, signer, log, keyManager.relayUrlsForKind30078Publish())
-    }
-
-    var completedSessionForSummary by remember { mutableStateOf<WeightWorkoutSession?>(null) }
-
-    val summarySession = completedSessionForSummary
-    if (summarySession != null) {
-            WeightWorkoutSummaryFullScreen(
-            session = summarySession,
-            logDate = LocalDate.now(),
-            library = state,
-            loadUnit = loadUnit,
-            userPreferences = userPreferences,
-            dark = headerDark,
-            mid = headerMid,
-            glow = headerGlow,
-            relayPool = relayPool,
-            signer = signer,
-            repository = repository,
-            onAfterRoutineSync = { scope.launch { pushMasters() } },
-            onRemoveFromLog = {
-                scope.launch {
-                    repository.deleteWorkout(LocalDate.now(), summarySession.id)
-                    completedSessionForSummary = null
-                    launch { pushDayLog(LocalDate.now()) }
-                }
-            },
-            onOpenLog = {
-                completedSessionForSummary = null
-                onOpenLog()
-            },
-            onDone = { completedSessionForSummary = null }
-        )
-        return
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -469,14 +439,32 @@ fun WeightTrainingCategoryScreen(
                             )
                             ({ onReturnToWorkoutRun(workoutLaunch.workoutId) })
                         }
-                        else -> ({ completedSessionForSummary = storedSession })
+                        else -> ({
+                            workoutSummaryViewModel.show(
+                                PendingWorkoutSummary.Weight(
+                                    key = storedSession.id,
+                                    session = storedSession,
+                                    logDate = today,
+                                    fromWorkoutRun = false,
+                                ),
+                            )
+                        })
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     // The session is already in the log. Leave the live screen either way so
                     // Finish cannot strand the athlete on Discard.
-                    ({ completedSessionForSummary = storedSession })
+                    ({
+                        workoutSummaryViewModel.show(
+                            PendingWorkoutSummary.Weight(
+                                key = storedSession.id,
+                                session = storedSession,
+                                logDate = today,
+                                fromWorkoutRun = false,
+                            ),
+                        )
+                    })
                 }
             }
             suspend fun persistFinishedLiveDraft() {

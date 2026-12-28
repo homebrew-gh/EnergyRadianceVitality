@@ -75,6 +75,7 @@ import com.erv.app.ui.navigation.LocalRelayDataSyncInProgress
 import com.erv.app.ui.dashboard.DashboardViewModel
 import com.erv.app.ui.weighttraining.WeightLiveWorkoutViewModel
 import com.erv.app.ui.cardio.CardioLiveWorkoutViewModel
+import com.erv.app.ui.workouts.WorkoutSummaryViewModel
 import com.erv.app.cycling.Concept2Pm5BleViewModel
 import com.erv.app.cycling.CyclingCscBleViewModel
 import com.erv.app.cycling.FtmsBleViewModel
@@ -985,6 +986,8 @@ private fun MainAppShell(
             viewModel<WeightLiveWorkoutViewModel>(viewModelStoreOwner = activityForLifecycle)
         val cardioLiveWorkoutViewModel =
             viewModel<CardioLiveWorkoutViewModel>(viewModelStoreOwner = activityForLifecycle)
+        val workoutSummaryViewModel =
+            viewModel<WorkoutSummaryViewModel>(viewModelStoreOwner = activityForLifecycle)
         val heartRateBleViewModel =
             viewModel<HeartRateBleViewModel>(viewModelStoreOwner = activityForLifecycle)
         val cyclingCscBleViewModel =
@@ -1079,6 +1082,7 @@ private fun MainAppShell(
                     reminderRepository = reminderRepository,
                     weightLiveWorkoutViewModel = weightLiveWorkoutViewModel,
                     cardioLiveWorkoutViewModel = cardioLiveWorkoutViewModel,
+                    workoutSummaryViewModel = workoutSummaryViewModel,
                     relayPool = relayPool,
                     signer = signer,
                     pendingReminderRoutineId = pendingReminderRoutineId,

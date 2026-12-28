@@ -2,6 +2,7 @@
 
 package com.erv.app.ui.weighttraining
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -262,6 +263,10 @@ fun WeightWorkoutSummaryFullScreen(
     val kind1ShareSuccessMsg = stringResource(R.string.kind1_share_success)
     val kind1NoSocialMsg = stringResource(R.string.kind1_share_no_social_relays)
     val kind1FailureMsg = stringResource(R.string.kind1_share_failed)
+
+    BackHandler(enabled = !showSharePreview && !showRoutineConfirm && !showDiscardLogConfirm) {
+        onDone()
+    }
 
     Box(
         modifier = Modifier

@@ -57,9 +57,16 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Power
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.erv.app.cardio.CardioHrScaffolding
 import com.erv.app.ui.media.WorkoutMediaControlPanel
 import com.erv.app.ui.components.FormSectionLabel
 import com.erv.app.ui.components.FormSectionLabelSmall
@@ -154,7 +161,6 @@ import com.erv.app.ui.media.StretchCuePlayer
 import com.erv.app.data.StretchSoundStyle
 import com.erv.app.stretching.StretchCue
 import com.erv.app.ui.stretching.GuidedStretchController
-import com.erv.app.ui.stretching.GuidedStretchOutcome
 import com.erv.app.ui.stretching.GuidedStretchWorkoutOwner
 import com.erv.app.ui.stretching.StretchGuidedSessionOverlay
 import com.erv.app.workouts.guidedStretchBlock
@@ -283,7 +289,11 @@ import com.erv.app.workouts.adjustedWorkout
 import com.erv.app.workouts.canMoveSessionItem
 import com.erv.app.workouts.canMoveSessionSection
 import com.erv.app.workouts.canRemoveSessionItem
+import com.erv.app.workouts.canRewindSessionTo
 import com.erv.app.workouts.describeAdjustmentsFrom
+import com.erv.app.workouts.endingEarlyWithRunningTimedStep
+import com.erv.app.workouts.hasActiveRunningTimedStep
+import com.erv.app.workouts.sessionProgressFraction
 import com.erv.app.cardio.cardioBuiltinActivitiesForUserSelection
 import com.erv.app.ui.weighttraining.WeightPickExerciseDialog
 import com.erv.app.ui.weighttraining.WeightExerciseEditorDialog
@@ -292,6 +302,8 @@ import com.erv.app.weighttraining.recentExerciseIds
 import java.time.LocalDate
 import androidx.compose.foundation.isSystemInDarkTheme
 import com.erv.app.workouts.WorkoutLoggedItemKind
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.delay
@@ -314,6 +326,7 @@ fun WorkoutLiveRunScreen(
     userPreferences: UserPreferences,
     weightLiveWorkoutViewModel: WeightLiveWorkoutViewModel,
     cardioLiveWorkoutViewModel: CardioLiveWorkoutViewModel,
+    workoutSummaryViewModel: WorkoutSummaryViewModel,
     relayPool: RelayPool? = null,
     signer: EventSigner? = null,
     onBack: () -> Unit,
@@ -355,15 +368,24 @@ fun WorkoutLiveRunScreen(
     val rpeLogsSet by userPreferences.workoutSessionRpeLogsSet.collectAsState(initial = true)
     var showRestSettings by remember { mutableStateOf(false) }
     var confirmFinish by remember { mutableStateOf(false) }
-    var composedSummary by remember { mutableStateOf<ComposedWorkoutHrSummary?>(null) }
+    var lastSessionId by rememberSaveable(workoutId) { mutableStateOf<String?>(null) }
+    SideEffect { activeRun?.sessionId?.let { lastSessionId = it } }
+    val summaryKey = activeRun?.sessionId ?: lastSessionId
+    val pendingSummary by workoutSummaryViewModel.pendingSummary.collectAsState()
+    val composedSummary = (pendingSummary as? PendingWorkoutSummary.Composed)
+        ?.takeIf { it.sessionId == summaryKey }?.summary
     // A Quick Start workout that was only lifting finishes on the weight screen's summary.
-    var weightSummary by remember { mutableStateOf<StandaloneWeightSummary?>(null) }
+    val weightSummary = (pendingSummary as? PendingWorkoutSummary.Weight)
+        ?.takeIf { it.fromWorkoutRun && it.key == summaryKey }
     // One started from Cardio finishes on the cardio summary: pace, splits, heart rate, route.
-    var cardioSummary by remember { mutableStateOf<StandaloneCardioSummary?>(null) }
-    var runFinalized by remember { mutableStateOf(false) }
+    val cardioSummary = (pendingSummary as? PendingWorkoutSummary.Cardio)
+        ?.takeIf { it.fromWorkoutRun && it.key == summaryKey }
+    var finalizingSessionId by remember { mutableStateOf<String?>(null) }
     var finishingRun by remember { mutableStateOf(false) }
     // Set if building the finish summary failed, so the screen offers a way out instead.
     var finalizeFailed by remember { mutableStateOf(false) }
+    var showTopOverflowMenu by remember { mutableStateOf(false) }
+    var undoSnackbarJob by remember { mutableStateOf<Job?>(null) }
     var historyFor by remember { mutableStateOf<Pair<String, String>?>(null) }
     // Label of the item the athlete asked to skip; non-null while the confirmation dialog is up.
     var pendingSkipLabel by remember { mutableStateOf<String?>(null) }
@@ -563,12 +585,43 @@ fun WorkoutLiveRunScreen(
         afterwards.forEach { it() }
     }
 
+    suspend fun showUndoSnackbar(previousStepIndex: Int, message: String) {
+        val currentRun = repository.currentState().activeRun ?: return
+        if (!currentRun.canRewindSessionTo(previousStepIndex)) return
+        undoSnackbarJob?.cancel()
+        snackbarHostState.currentSnackbarData?.dismiss()
+        undoSnackbarJob = scope.launch {
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                repository.rewindSessionTo(previousStepIndex)
+            }
+        }
+    }
+
     /** Sends [event] for the step on screen; ignored if the session has already moved on. */
     fun send(event: WorkoutSessionEvent) {
         val atStep = session?.stepIndex
         scope.launch {
             repository.applySessionEvent(event, atStepIndex = atStep)
             logFinishedSections()
+            if (atStep != null && (
+                    event is WorkoutSessionEvent.SetLogged ||
+                        event is WorkoutSessionEvent.SkipStep ||
+                        event is WorkoutSessionEvent.SkipItem
+                    )
+            ) {
+                val afterStep = repository.currentState().activeRun?.session?.stepIndex
+                if (afterStep != null && afterStep > atStep) {
+                    showUndoSnackbar(
+                        previousStepIndex = atStep,
+                        message = if (event is WorkoutSessionEvent.SetLogged) "Set logged" else "Skipped",
+                    )
+                }
+            }
         }
     }
 
@@ -650,11 +703,12 @@ fun WorkoutLiveRunScreen(
         }
     }
 
+    val sessionComplete = activeRun?.isStarted() == true && plan != null && activeRun.isSessionComplete(plan)
     // The rest timer setting follows the athlete's choice, also when it changes mid-run.
-    LaunchedEffect(restTimerMode, restTimerSeconds, session == null) {
+    LaunchedEffect(restTimerMode, restTimerSeconds, session == null, sessionComplete, finishingRun) {
         val mode = restTimerMode ?: return@LaunchedEffect
         val seconds = restTimerSeconds ?: return@LaunchedEffect
-        if (session == null) return@LaunchedEffect
+        if (session == null || sessionComplete || finishingRun) return@LaunchedEffect
         repository.setSessionRestOptions(WorkoutSessionRestOptions(mode.toSessionRestMode(), seconds))
     }
 
@@ -725,7 +779,12 @@ fun WorkoutLiveRunScreen(
             return
         }
         // The workout's own notification covers the cardio timer too.
-        if (!cardioLiveWorkoutViewModel.tryStartSession(timerSession, suppressNotification = true)) {
+        if (!cardioLiveWorkoutViewModel.tryStartSession(
+                timerSession,
+                suppressNotification = true,
+                launchedForWorkoutId = workoutId,
+            )
+        ) {
             scope.launch {
                 snackbarHostState.showSnackbar("Finish or cancel your cardio timer first.")
             }
@@ -812,110 +871,198 @@ fun WorkoutLiveRunScreen(
     val runStarted = activeRun?.isStarted() == true
     val isComplete = runStarted && plan != null && activeRun?.isSessionComplete(plan) == true
 
-    // Finalize once the run completes, however it got there: log any lifting section still
-    // waiting, stamp the whole-workout HR onto each linked log and build the finish summary.
-    LaunchedEffect(isComplete) {
-        if (!isComplete || runFinalized) return@LaunchedEffect
-        runCatching { logFinishedSections() }
-        WorkoutSessionNotifier.stop(appContext)
-        val finished = repository.currentState().activeRun
-        if (finished == null) {
-            finalizeFailed = true
-            return@LaunchedEffect
+    // Persist finished mid-workout stretch blocks once ErvNavHost records their holds.
+    val pendingStretchSectionsCount = if (plan != null && activeRun != null) {
+        activeRun.sessionStretchSectionsToLog(plan).size
+    } else {
+        0
+    }
+    LaunchedEffect(activeRun?.sessionId, pendingStretchSectionsCount) {
+        if (!finishingRun && pendingStretchSectionsCount > 0) {
+            try {
+                logFinishedSections()
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Exception) {
+            }
         }
-        val run: WorkoutActiveRun = finished
-        heartRateBle.startComposedWorkoutRunRecording(run.sessionId)
-        val wholeRunHeartRate = heartRateBle.takeComposedWorkoutRunHeartRateSummary()
-        if (wholeRunHeartRate != null) {
-            // The recording itself is dropped with the run, when the person leaves the summary.
-            saveFinishedWorkout(appContext, heartRateBle, emptySet()) {
-                runCatching {
-                    attachComposedWorkoutHeartRateToLinkedLogs(
+    }
+
+    LaunchedEffect(isComplete) {
+        if (isComplete) {
+            undoSnackbarJob?.cancel()
+            snackbarHostState.currentSnackbarData?.dismiss()
+        }
+    }
+
+    fun triggerFinalize(sessionId: String) {
+        if (finishingRun || finalizingSessionId == sessionId || workoutSummaryViewModel.hasSummaryFor(sessionId)) {
+            return
+        }
+        finalizingSessionId = sessionId
+        finalizeFailed = false
+        scope.launch {
+            try {
+                try {
+                    logFinishedSections()
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: Exception) {
+                }
+                WorkoutSessionNotifier.stop(appContext)
+                val run = repository.currentState().activeRun?.takeIf { it.sessionId == sessionId }
+                if (run == null) {
+                    finalizeFailed = true
+                    return@launch
+                }
+                heartRateBle.startComposedWorkoutRunRecording(run.sessionId)
+                val freshWholeRunHr = heartRateBle.takeComposedWorkoutRunHeartRateSummary()
+                if (freshWholeRunHr != null) {
+                    // The recording itself is dropped with the run, when the person leaves the summary.
+                    saveFinishedWorkout(appContext, heartRateBle, emptySet()) {
+                        try {
+                            attachComposedWorkoutHeartRateToLinkedLogs(
+                                run = run,
+                                heartRate = freshWholeRunHr,
+                                cardioRepository = cardioRepository,
+                                weightRepository = weightRepository,
+                                stretchingRepository = stretchingRepository,
+                            )
+                        } catch (c: CancellationException) {
+                            throw c
+                        } catch (_: Exception) {
+                        }
+                        try {
+                            attachSectionHeartRateToLiftLogs(run, freshWholeRunHr, weightRepository)
+                        } catch (c: CancellationException) {
+                            throw c
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+                try {
+                    backupComposedWorkoutSessionMedia(
+                        appContext = appContext,
                         run = run,
-                        heartRate = wholeRunHeartRate,
                         cardioRepository = cardioRepository,
                         weightRepository = weightRepository,
-                        stretchingRepository = stretchingRepository,
                     )
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: Exception) {
                 }
-                runCatching { attachSectionHeartRateToLiftLogs(run, wholeRunHeartRate, weightRepository) }
+                val wholeRunHeartRate = freshWholeRunHr ?: recoverWholeRunHeartRateFromLogs(
+                    run = run,
+                    cardioRepository = cardioRepository,
+                    weightRepository = weightRepository,
+                    stretchingRepository = stretchingRepository,
+                )
+                // A Quick Start workout that was only lifting is one weight workout: it gets the weight
+                // screen's summary, with calories, Update Routine, Remove from Log and Open Log.
+                if (run.standalone != null) {
+                    val logged = run.itemRecaps.filter { !it.skipped && it.linkedEntryId != null }
+                    val entryIds = logged.mapNotNull { it.linkedEntryId }.distinct()
+                    if (logged.isNotEmpty() && logged.all { it.kind == WorkoutLoggedItemKind.WEIGHT } && entryIds.size == 1) {
+                        val logDate = logged.first().linkedLogDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                        val savedWeight = logDate?.let { date ->
+                            weightRepository.currentState().logFor(date)?.workouts?.firstOrNull { it.id == entryIds.single() }
+                        }
+                        if (logDate != null && savedWeight != null) {
+                            workoutSummaryViewModel.show(
+                                PendingWorkoutSummary.Weight(
+                                    key = run.sessionId,
+                                    session = savedWeight,
+                                    logDate = logDate,
+                                    fromWorkoutRun = true,
+                                ),
+                            )
+                            return@launch
+                        }
+                    }
+                    if (logged.isNotEmpty() && logged.all { it.kind == WorkoutLoggedItemKind.CARDIO } && entryIds.size == 1) {
+                        val logDate = logged.first().linkedLogDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                        val savedCardio = logDate?.let { date ->
+                            cardioRepository.currentState().logFor(date)?.sessions?.firstOrNull { it.id == entryIds.single() }
+                        }
+                        if (logDate != null && savedCardio != null) {
+                            val elapsed = run.session?.records
+                                ?.filter { it.outcome == WorkoutStepOutcome.DONE }
+                                ?.sumOf { it.elapsedSeconds ?: 0 }
+                                ?.takeIf { it > 0 }
+                            workoutSummaryViewModel.show(
+                                PendingWorkoutSummary.Cardio(
+                                    key = run.sessionId,
+                                    session = savedCardio,
+                                    logDate = logDate,
+                                    elapsedSeconds = elapsed,
+                                    logged = true,
+                                    fromWorkoutRun = true,
+                                ),
+                            )
+                            return@launch
+                        }
+                    }
+                }
+                val built = buildComposedWorkoutHrSummary(
+                    run = run,
+                    wholeRun = wholeRunHeartRate,
+                    cardioRepository = cardioRepository,
+                    weightRepository = weightRepository,
+                    stretchingRepository = stretchingRepository,
+                )
+                // What today's adjustments would change in the library copy, for "Save Changes to Workout".
+                // A standalone workout has no library copy to change.
+                val adjusted = run.adjustedWorkout()
+                val adjustments = if (run.standalone != null) {
+                    emptyList()
+                } else {
+                    try {
+                        adjusted.describeAdjustmentsFrom(workout, ::storyboardItemName)
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+                val finalSummary = if (adjustments.isNotEmpty()) {
+                    built.copy(adjustedWorkout = adjusted, workoutAdjustments = adjustments)
+                } else {
+                    built
+                }
+                workoutSummaryViewModel.show(
+                    PendingWorkoutSummary.Composed(
+                        sessionId = run.sessionId,
+                        summary = finalSummary,
+                    ),
+                )
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Exception) {
+                finalizeFailed = true
+            } finally {
+                if (finalizingSessionId == sessionId) {
+                    finalizingSessionId = null
+                }
             }
         }
-        runCatching {
-            backupComposedWorkoutSessionMedia(
-                appContext = appContext,
-                run = run,
-                cardioRepository = cardioRepository,
-                weightRepository = weightRepository,
-            )
+    }
+
+    // Finalize once the run completes, however it got there: log any lifting section still
+    // waiting, stamp the whole-workout HR onto each linked log and build the finish summary.
+    LaunchedEffect(isComplete, activeRun?.sessionId) {
+        val id = activeRun?.sessionId
+        if (isComplete && id != null) {
+            triggerFinalize(id)
         }
-        // A Quick Start workout that was only lifting is one weight workout: it gets the weight
-        // screen's summary, with calories, Update Routine, Remove from Log and Open Log.
-        if (run.standalone != null) {
-            val logged = run.itemRecaps.filter { !it.skipped && it.linkedEntryId != null }
-            val entryIds = logged.mapNotNull { it.linkedEntryId }.distinct()
-            if (logged.isNotEmpty() && logged.all { it.kind == WorkoutLoggedItemKind.WEIGHT } && entryIds.size == 1) {
-                val logDate = logged.first().linkedLogDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-                val session = logDate?.let { date ->
-                    weightRepository.currentState().logFor(date)?.workouts?.firstOrNull { it.id == entryIds.single() }
-                }
-                if (logDate != null && session != null) {
-                    weightSummary = StandaloneWeightSummary(session, logDate)
-                    runFinalized = true
-                    return@LaunchedEffect
-                }
-            }
-            if (logged.isNotEmpty() && logged.all { it.kind == WorkoutLoggedItemKind.CARDIO } && entryIds.size == 1) {
-                val logDate = logged.first().linkedLogDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-                val session = logDate?.let { date ->
-                    cardioRepository.currentState().logFor(date)?.sessions?.firstOrNull { it.id == entryIds.single() }
-                }
-                if (logDate != null && session != null) {
-                    val elapsed = run.session?.records
-                        ?.filter { it.outcome == WorkoutStepOutcome.DONE }
-                        ?.sumOf { it.elapsedSeconds ?: 0 }
-                        ?.takeIf { it > 0 }
-                    cardioSummary = StandaloneCardioSummary(session, logDate, elapsed)
-                    runFinalized = true
-                    return@LaunchedEffect
-                }
-            }
-        }
-        val built = runCatching {
-            buildComposedWorkoutHrSummary(
-                run = run,
-                wholeRun = wholeRunHeartRate,
-                cardioRepository = cardioRepository,
-                weightRepository = weightRepository,
-                stretchingRepository = stretchingRepository,
-            )
-        }.getOrNull()
-        if (built == null) {
-            finalizeFailed = true
-            return@LaunchedEffect
-        }
-        // What today's adjustments would change in the library copy, for "Save Changes to Workout".
-        // A standalone workout has no library copy to change.
-        val adjusted = run.adjustedWorkout()
-        val adjustments = if (run.standalone != null) {
-            emptyList()
-        } else {
-            runCatching { adjusted.describeAdjustmentsFrom(workout, ::storyboardItemName) }
-                .getOrDefault(emptyList())
-        }
-        composedSummary = if (adjustments.isNotEmpty()) {
-            built.copy(adjustedWorkout = adjusted, workoutAdjustments = adjustments)
-        } else {
-            built
-        }
-        runFinalized = true
     }
 
     // Saving should take a moment; if it hangs, offer the way out rather than a stuck screen.
-    LaunchedEffect(isComplete) {
-        if (!isComplete) return@LaunchedEffect
+    LaunchedEffect(isComplete, activeRun?.sessionId, finalizeFailed) {
+        if (!isComplete || finalizeFailed) return@LaunchedEffect
         delay(15_000L)
-        if (composedSummary == null && weightSummary == null && cardioSummary == null) finalizeFailed = true
+        val hasSummary = composedSummary != null || weightSummary != null || cardioSummary != null ||
+            activeRun?.sessionId?.let { workoutSummaryViewModel.hasSummaryFor(it) } == true
+        if (!hasSummary) finalizeFailed = true
     }
 
     // Keep the ongoing notification in step with the session. Heart rate is folded in every 15
@@ -1280,23 +1427,6 @@ fun WorkoutLiveRunScreen(
         return true
     }
 
-    LaunchedEffect(guidedStretch?.outcome) {
-        val ended = guidedStretch ?: return@LaunchedEffect
-        val outcome = ended.outcome ?: return@LaunchedEffect
-        // Forget it first so it is recorded once.
-        GuidedStretchController.clear()
-        // Discard leaves the workout on its first stretch, to start again or skip.
-        if (outcome !is GuidedStretchOutcome.Finished) return@LaunchedEffect
-        val owner = ended.workoutOwner ?: return@LaunchedEffect
-        val runPlan = repository.currentState().activeRun?.takeIf { it.workoutId == workoutId }?.sessionPlan()
-            ?: return@LaunchedEffect
-        val block = runPlan.guidedStretchBlock(owner.firstStepIndex, stretchingRepository.catalog)
-            ?: return@LaunchedEffect
-        if (block.steps.size != ended.steps.size) return@LaunchedEffect
-        repository.applySessionEvents(block.recordEvents(ended.heldStepIndexes), atStepIndex = owner.firstStepIndex)
-        runCatching { logFinishedSections() }
-    }
-
     cardioSummary?.let { finished ->
         val darkTheme = isSystemInDarkTheme()
         CardioWorkoutSummaryFullScreen(
@@ -1316,6 +1446,7 @@ fun WorkoutLiveRunScreen(
                 scope.launch {
                     heartRateBle.discardComposedWorkoutRunRecording()
                     repository.clearActiveRun()
+                    workoutSummaryViewModel.dismiss(summaryKey)
                     onBack()
                 }
             },
@@ -1334,6 +1465,7 @@ fun WorkoutLiveRunScreen(
                 heartRateBle.discardComposedWorkoutRunRecording()
                 repository.clearActiveRun()
                 first()
+                workoutSummaryViewModel.dismiss(summaryKey)
                 then()
             }
         }
@@ -1428,6 +1560,7 @@ fun WorkoutLiveRunScreen(
                 scope.launch {
                     heartRateBle.discardComposedWorkoutRunRecording()
                     repository.clearActiveRun()
+                    workoutSummaryViewModel.dismiss(summaryKey)
                     onStretchForToday()
                 }
             },
@@ -1436,6 +1569,7 @@ fun WorkoutLiveRunScreen(
                 scope.launch {
                     heartRateBle.discardComposedWorkoutRunRecording()
                     repository.clearActiveRun()
+                    workoutSummaryViewModel.dismiss(summaryKey)
                     onBack()
                 }
             },
@@ -1449,6 +1583,7 @@ fun WorkoutLiveRunScreen(
         scope.launch {
             heartRateBle.discardComposedWorkoutRunRecording()
             repository.clearActiveRun()
+            workoutSummaryViewModel.dismiss(summaryKey)
             onBack()
         }
     }
@@ -1528,16 +1663,17 @@ fun WorkoutLiveRunScreen(
     }
 
     if (confirmFinish) {
-        val nothingDone = activeRun?.sessionHasNothingDone() != false
+        val hasRunningTimed = plan != null && activeRun?.hasActiveRunningTimedStep(plan) == true
+        val nothingDone = activeRun?.sessionHasNothingDone() != false && !hasRunningTimed
         AlertDialog(
             onDismissRequest = { confirmFinish = false },
             title = { Text(if (nothingDone) "Nothing Logged Yet" else "Finish Workout?") },
             text = {
                 Text(
                     if (nothingDone) {
-                        "No sets are logged, so there's nothing to save. Discard this workout?"
+                        "Nothing is logged yet, so there's nothing to save. Discard this workout?"
                     } else {
-                        "Logs the sets you've done and shows the summary. Sets not done yet are left out."
+                        "Logs what you've done so far and shows the summary. Steps not done yet are left out."
                     },
                 )
             },
@@ -1925,6 +2061,36 @@ fun WorkoutLiveRunScreen(
                         TextButton(onClick = { confirmFinish = true }) {
                             Text("Finish", color = Color.White)
                         }
+                    } else if (!isStandalone && runStarted && !isComplete) {
+                        Box {
+                            IconButton(onClick = { showTopOverflowMenu = true }) {
+                                Icon(
+                                    Icons.Filled.MoreVert,
+                                    contentDescription = "More options",
+                                    tint = Color.White.copy(alpha = 0.85f),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showTopOverflowMenu,
+                                onDismissRequest = { showTopOverflowMenu = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Finish Workout Early") },
+                                    enabled = !ownScreenSectionOpen,
+                                    onClick = {
+                                        showTopOverflowMenu = false
+                                        confirmFinish = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Leave Workout") },
+                                    onClick = {
+                                        showTopOverflowMenu = false
+                                        requestLeave()
+                                    },
+                                )
+                            }
+                        }
                     }
                 },
                 colors = ervSessionTopAppBarColors(),
@@ -1936,6 +2102,19 @@ fun WorkoutLiveRunScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
+        val progressFraction = if (runStarted && !isComplete && plan != null && session != null) {
+            sessionProgressFraction(plan, session)
+        } else {
+            null
+        }
+        if (progressFraction != null) {
+            LinearProgressIndicator(
+                progress = { progressFraction },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp),
+            )
+        }
         // A rest is a bar over the workout, not a screen of its own: the exercise stays in view.
         val restStep = currentStep as? WorkoutSessionStep.Rest
         if (runStarted && !isComplete && restStep != null) {
@@ -1952,7 +2131,8 @@ fun WorkoutLiveRunScreen(
                 totalSeconds = restStep.seconds,
                 nextLabel = plan?.let { activeRun?.sessionUpNextLabel(stepNames, loadUnit, it) },
                 onSkip = { send(WorkoutSessionEvent.StepDone) },
-                onAddTime = { scope.launch { repository.extendSessionCountdown(30) } },
+                onSubtractTime = { scope.launch { repository.adjustSessionCountdown(-15) } },
+                onAddTime = { scope.launch { repository.adjustSessionCountdown(30) } },
                 awaitingStart = awaitingStart,
                 onStart = { startStep(restStep) },
             )
@@ -1977,6 +2157,49 @@ fun WorkoutLiveRunScreen(
                     },
                     style = MaterialTheme.typography.titleMedium,
                 )
+            }
+            if (isComplete && finalizeFailed) {
+                item(key = "finalize-failed") {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "Couldn't build the workout summary yet.",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Button(
+                                    onClick = {
+                                        val id = activeRun?.sessionId
+                                        if (id != null) {
+                                            finalizeFailed = false
+                                            finalizingSessionId = null
+                                            triggerFinalize(id)
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Try Again")
+                                }
+                                OutlinedButton(
+                                    onClick = { discardRunAndLeave() },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Done")
+                                }
+                            }
+                        }
+                    }
+                }
             }
             val step = currentStep
             if (runStarted && !isComplete && step != null && step !is WorkoutSessionStep.LiftSet && step !is WorkoutSessionStep.Rest) {
@@ -2225,7 +2448,7 @@ fun WorkoutLiveRunScreen(
                         .firstOrNull { it.workout.workoutLink?.sessionId != run?.sessionId }
                     val liftStep = (step as? WorkoutSessionStep.LiftSet)?.takeIf { !viewingOther }
                     val goalSeconds = liftStep?.target?.takeIf { (it.targetReps ?: 0) <= 0 }?.targetDurationSeconds?.takeIf { it > 0 }
-                    val fromBlock = run?.fromTrainingBlock == true && liftStep != null
+                    val canSkipLift = run?.standalone == null && liftStep != null
                     WorkoutSessionExerciseCard(
                         exerciseName = liftName(focusStep),
                         sectionTitle = segment?.takeIf { focusStep.inRounds }?.displayTitle(),
@@ -2233,9 +2456,14 @@ fun WorkoutLiveRunScreen(
                         rows = rows,
                         onLog = { set ->
                             if (restIndex != null) {
+                                val loggedStepIndex = restIndex + 1
                                 scope.launch {
                                     repository.logSessionSetOverRest(restIndex, set)
                                     logFinishedSections()
+                                    val afterStep = repository.currentState().activeRun?.session?.stepIndex
+                                    if (afterStep != null && afterStep > loggedStepIndex) {
+                                        showUndoSnackbar(loggedStepIndex, "Set logged")
+                                    }
                                 }
                             } else {
                                 send(WorkoutSessionEvent.SetLogged(set))
@@ -2282,8 +2510,8 @@ fun WorkoutLiveRunScreen(
                         } else {
                             null
                         },
-                        onSkipSet = if (fromBlock) ({ send(WorkoutSessionEvent.SkipStep) }) else null,
-                        onSkipExercise = if (fromBlock) ({ pendingSkipLabel = liftName(focusStep) }) else null,
+                        onSkipSet = if (canSkipLift) ({ send(WorkoutSessionEvent.SkipStep) }) else null,
+                        onSkipExercise = if (canSkipLift) ({ pendingSkipLabel = liftName(focusStep) }) else null,
                         equipmentLabel = exercise?.equipment?.displayLabel(),
                         plateCalculator = plateCalculatorFor(exercise),
                         onStartTimer = if (goalSeconds != null && liftStep != null) {
@@ -2476,18 +2704,6 @@ fun WorkoutLiveRunScreen(
                                 }
                             }
                         }
-                    }
-                }
-            }
-            if (isComplete && finalizeFailed) {
-                // The summary shows by itself once the run is saved; this is the way out if it
-                // could not be built.
-                item {
-                    TextButton(
-                        onClick = { discardRunAndLeave() },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Finish")
                     }
                 }
             }
@@ -2864,6 +3080,7 @@ private fun ComposedWorkoutSummaryScreen(
             WeightRecords.newRecords(earlier, combined, LocalDate.now())
         }
     }
+    BackHandler(enabled = !showSharePreview) { onDone() }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -3384,17 +3601,28 @@ private data class SessionIntervalTimer(
     val plan: WeightHiitIntervalPlan,
 )
 
-/** The weight workout a Quick Start run was logged as, shown on the weight screen's summary. */
-private data class StandaloneCardioSummary(
-    val session: com.erv.app.cardio.CardioSession,
-    val logDate: LocalDate,
-    val elapsedSeconds: Int?,
-)
-
-private data class StandaloneWeightSummary(
-    val session: com.erv.app.weighttraining.WeightWorkoutSession,
-    val logDate: LocalDate,
-)
+/** Recovers a previously attached whole-run HR summary from linked silo logs after rebuilds. */
+private suspend fun recoverWholeRunHeartRateFromLogs(
+    run: WorkoutActiveRun,
+    cardioRepository: CardioRepository,
+    weightRepository: WeightRepository,
+    stretchingRepository: StretchingRepository,
+): CardioHrScaffolding? {
+    for (recap in run.itemRecaps) {
+        val logDate = recap.linkedLogDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: continue
+        val entryId = recap.linkedEntryId ?: continue
+        val hr = when (recap.kind) {
+            WorkoutLoggedItemKind.CARDIO -> cardioRepository.currentState().logFor(logDate)
+                ?.sessions?.firstOrNull { it.id == entryId }?.workoutLink?.sessionHeartRate
+            WorkoutLoggedItemKind.WEIGHT -> weightRepository.currentState().logFor(logDate)
+                ?.workouts?.firstOrNull { it.id == entryId }?.workoutLink?.sessionHeartRate
+            WorkoutLoggedItemKind.MOBILITY -> stretchingRepository.currentState().logFor(logDate)
+                ?.sessions?.firstOrNull { it.id == entryId }?.workoutLink?.sessionHeartRate
+        }
+        if (hr != null) return hr
+    }
+    return null
+}
 
 /** "1.24 mi · 9:48 /mi" from the route so far, or null before there is any distance. */
 private fun sessionGpsLiveLine(points: List<CardioGpsPoint>, unit: CardioDistanceUnit): String? {

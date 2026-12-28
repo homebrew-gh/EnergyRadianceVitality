@@ -14,6 +14,7 @@ import java.util.concurrent.Executors
 data class CardioSavedLiveSession(
     val session: CardioActiveTimerSession,
     val suppressNotification: Boolean = false,
+    val launchedForWorkoutId: String? = null,
 )
 
 /**
