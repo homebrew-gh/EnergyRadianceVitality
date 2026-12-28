@@ -1,3 +1,4 @@
+import { duplicateSegment } from "./segmentRows";
 import { segmentIsEmpty, type Workout, type WorkoutItem, type WorkoutSegment } from "./workoutTraining";
 
 /**
@@ -33,6 +34,12 @@ export type WorkoutEditorAction =
   | { type: "load"; name: string; segments: WorkoutSegment[] }
   | { type: "rename"; name: string; atMs: number }
   | { type: "addSegment"; segment: WorkoutSegment }
+  | {
+      type: "duplicateSegment";
+      segmentId: string;
+      newSegmentId: string;
+      makeItemId?: () => string;
+    }
   /**
    * Replace one segment. Quick edits to the same segment, like typing, merge into one undo step;
    * `separate` keeps this change its own step (a library pick, for example).
@@ -162,6 +169,18 @@ export function workoutEditorReducer(
       const [segment] = withStableIds([action.segment], `s${Date.now()}`);
       const segments = withStableIds([...draft.segments, segment!]);
       return commit(state, { ...draft, segments }, null, 0, segment!.id ?? null);
+    }
+
+    case "duplicateSegment": {
+      const index = draft.segments.findIndex((segment) => segment.id === action.segmentId);
+      if (index < 0) return state;
+      const copy = duplicateSegment(draft.segments[index]!, action.newSegmentId, action.makeItemId);
+      const segments = [
+        ...draft.segments.slice(0, index + 1),
+        copy,
+        ...draft.segments.slice(index + 1),
+      ];
+      return commit(state, { ...draft, segments }, null, 0, copy.id ?? null);
     }
 
     case "updateSegment": {

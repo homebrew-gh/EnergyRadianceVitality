@@ -28,13 +28,20 @@ import {
   type StretchCatalogEntry,
 } from "../../lib/catalog";
 import type { CardioRoutine } from "../../lib/cardioTraining";
-import { copyRowDown, duplicateItemAt, moveItem } from "../../lib/segmentRows";
-import type { BodyWeightUnit } from "../../lib/fitnessEquipment";
+import {
+  convertibleSegmentKinds,
+  copyRowDown,
+  duplicateItemAt,
+  moveItem,
+} from "../../lib/segmentRows";
+import type { BodyWeightUnit, OwnedEquipmentItem } from "../../lib/fitnessEquipment";
 import type { PhoneWarning } from "../../lib/phoneCompatibility";
 import type { TrainingSnapshot } from "../../lib/trainingSnapshot";
+import type { WeightExercisePickerFilter } from "../../lib/weightExerciseAvailability";
 import { exerciseLabel, type WeightExercise } from "../../lib/weightTraining";
 import { formatWeightLoadNumber, weightLoadUnitSuffix } from "../../lib/weightLoadUnit";
 import { suggestedTargetWeightKg } from "../../lib/workoutPrescriptionHints";
+import { formatDuration } from "../../lib/workoutPreview";
 import {
   addWarmupSetsToPrescription,
   clearWarmupSets,
@@ -43,6 +50,7 @@ import {
   formatWarmupSummary,
   isBigLiftExercise,
   warmupSetCount,
+  workingSetCount,
 } from "../../lib/warmupSets";
 import {
   applyReps,
@@ -55,6 +63,7 @@ import {
   repsField,
   restField,
   rirField,
+  setsDiffer,
   setsField,
   weightField,
   type RowField,
@@ -69,6 +78,7 @@ import {
   segmentAllowsInlineNotes,
   segmentItems,
   segmentKindLabel,
+  segmentLibraryKinds,
   type WorkoutCardioPrescription,
   type WorkoutItem,
   type WorkoutMobilityPrescription,
@@ -79,9 +89,11 @@ import {
 import { CardioDetails } from "./CardioDetails";
 import { cardioDistanceUnitFor } from "../../lib/cardioDistance";
 import { FieldLabel } from "../FieldLabel";
+import type { LibraryItemKind } from "../LibrarySidebar";
 import { PlateLoadHint } from "../PlateLoadHint";
 import { WeightPrescriptionFields } from "./WeightPrescriptionFields";
 import { CellInput, ClockInput } from "./CellInput";
+import { InlineQuickAdd } from "./InlineQuickAdd";
 import { RowMenu, type RowMenuAction } from "./RowMenu";
 
 type WeightItem = Extract<WorkoutItem, { type: "weight" }>;
@@ -259,6 +271,9 @@ export function SegmentCard({
   segment,
   position,
   active,
+  collapsed = false,
+  onToggleCollapsed,
+  estimatedSeconds,
   exercises,
   snapshot,
   weightLoadUnit,
@@ -267,6 +282,8 @@ export function SegmentCard({
   onChange,
   onEdit,
   onRemove,
+  onDuplicate,
+  onConvertKind,
   onMoveUp,
   onMoveDown,
   onOpenLibrary,
@@ -276,11 +293,19 @@ export function SegmentCard({
   stretchCatalog,
   cardioCatalog,
   cardioRoutines,
+  ownedEquipment = [],
+  enabledWeightExercisePackIds = [],
+  weightFilter = "ALL",
+  onWeightFilterChange,
+  onQuickPick,
 }: {
   segment: WorkoutSegment;
   /** 1-based position in the workout, for the heading. */
   position: number;
   active: boolean;
+  collapsed?: boolean;
+  onToggleCollapsed?: () => void;
+  estimatedSeconds?: number;
   exercises: WeightExercise[];
   snapshot: TrainingSnapshot | null;
   weightLoadUnit: BodyWeightUnit;
@@ -294,6 +319,8 @@ export function SegmentCard({
    */
   onEdit: (edit: (segment: WorkoutSegment) => WorkoutSegment) => void;
   onRemove: () => void;
+  onDuplicate?: () => void;
+  onConvertKind?: (nextKind: WorkoutSegmentKind) => void;
   onMoveUp?: () => void;
   onMoveDown?: () => void;
   onOpenLibrary: () => void;
@@ -305,6 +332,11 @@ export function SegmentCard({
   lastLifts: ReadonlyMap<string, LastLift>;
   /** yyyy-mm-dd, for "today" in the last-time line. */
   todayIso: string;
+  ownedEquipment?: OwnedEquipmentItem[];
+  enabledWeightExercisePackIds?: string[];
+  weightFilter?: WeightExercisePickerFilter;
+  onWeightFilterChange?: (filter: WeightExercisePickerFilter) => void;
+  onQuickPick?: (kind: LibraryItemKind, id: string) => string | null;
 }) {
   const items = segmentItems(segment);
   const [openDetails, setOpenDetails] = useState<Set<string>>(() => new Set());
@@ -319,6 +351,29 @@ export function SegmentCard({
   const cardioName = (id: string) => cardioActivityLabel(id, cardioCatalog);
   const stretchName = (id: string) => stretchLabel(id, stretchCatalog);
   const exerciseFor = (id: string) => exercises.find((ex) => ex.id === id) ?? null;
+
+  const alreadyInSegment = new Set<string>();
+  for (const item of items) {
+    if (item.type === "weight") alreadyInSegment.add(item.exerciseId);
+    if (item.type === "mobility") alreadyInSegment.add(item.mobility.catalogId);
+    if (item.type === "cardio") alreadyInSegment.add(item.cardio.activity);
+  }
+
+  const itemSummaryLabel = (item: WorkoutItem): string => {
+    if (item.type === "weight") return item.title?.trim() || exerciseLabel(item.exerciseId, exercises);
+    if (item.type === "cardio") return item.title?.trim() || cardioName(item.cardio.activity);
+    if (item.type === "mobility") return item.title?.trim() || stretchName(item.mobility.catalogId);
+    return item.type === "rest" ? `Rest ${formatClock(item.durationSeconds)}` : "Note";
+  };
+
+  const quickAddPlaceholder =
+    segment.kind === "mobility"
+      ? "Quick add stretch…"
+      : segment.kind === "cardio" || segment.kind === "interval"
+        ? "Quick add activity…"
+        : segment.kind === "composite"
+          ? "Quick add move…"
+          : "Quick add exercise…";
 
   const toggleDetails = (itemId: string) =>
     setOpenDetails((prev) => {
@@ -375,6 +430,19 @@ export function SegmentCard({
     { label: "Move Down", onSelect: () => moveRow(itemId, 1), disabled: index === items.length - 1 },
     { label: "Remove", onSelect: () => removeRow(itemId), danger: true },
   ];
+  const convertOptions = onConvertKind
+    ? convertibleSegmentKinds(segment).filter((kind) => kind !== segment.kind)
+    : [];
+  const segmentMenuActions: RowMenuAction[] = [
+    ...(onDuplicate ? [{ label: "Duplicate Segment", onSelect: onDuplicate }] : []),
+    ...convertOptions.map((kind) => ({
+      label: `Convert to ${segmentKindLabel(kind)}`,
+      onSelect: () => onConvertKind?.(kind),
+    })),
+    { label: "Move Segment Up", onSelect: () => onMoveUp?.(), disabled: !onMoveUp },
+    { label: "Move Segment Down", onSelect: () => onMoveDown?.(), disabled: !onMoveDown },
+    { label: "Remove Segment", onSelect: onRemove, danger: true },
+  ];
   const setPrescription = (index: number, item: WeightItem, prescription: WorkoutWeightPrescription) =>
     replaceItem(index, { ...item, prescription }, true);
 
@@ -385,13 +453,25 @@ export function SegmentCard({
     <section
       id={`segment-${segment.id}`}
       className={clsx(
-        "card scroll-mt-24 overflow-hidden transition",
+        "card scroll-mt-36 overflow-hidden transition",
         active ? "ring-2 ring-[var(--erv-primary)]/60" : "",
       )}
       onFocusCapture={onSelect}
       onMouseDown={onSelect}
     >
       <header className="flex flex-wrap items-center gap-2 border-b border-[var(--erv-outline-variant)] bg-[var(--erv-surface-variant)]/35 px-4 py-2">
+        {onToggleCollapsed ? (
+          <button
+            type="button"
+            className="rounded px-1.5 py-0.5 text-xs text-muted hover:bg-[var(--erv-surface-variant)] hover:text-heading"
+            onClick={onToggleCollapsed}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? "Expand segment" : "Collapse segment"}
+            title={collapsed ? "Expand segment" : "Collapse segment"}
+          >
+            {collapsed ? "▸" : "▾"}
+          </button>
+        ) : null}
         <span className="text-xs font-semibold text-muted">
           {position}. {segmentKindLabel(segment.kind)}
           {roundBased ? ` · ${segment.rounds ?? 1} rounds` : ""}
@@ -403,80 +483,99 @@ export function SegmentCard({
           aria-label={`Segment ${position} title`}
           onChange={(e) => onChange({ ...segment, title: e.target.value === "" ? null : e.target.value })}
         />
+        {(estimatedSeconds ?? 0) > 0 ? (
+          <span className="rounded-pill bg-[var(--erv-surface)] px-2 py-0.5 text-xs text-muted tabular-nums">
+            {formatDuration(estimatedSeconds!)}
+          </span>
+        ) : null}
         <div className="flex items-center gap-1 text-xs">
-          <button type="button" className="btn-ghost px-2 py-1 text-xs" onClick={() => setShowSettings((v) => !v)}>
-            {showSettings ? "Hide Settings" : "Settings"}
-          </button>
-          <button
-            type="button"
-            className="btn-ghost px-2 py-1 text-xs"
-            onClick={onMoveUp}
-            disabled={!onMoveUp}
-            aria-label="Move segment up"
-            title="Move segment up"
-          >
-            ↑
-          </button>
-          <button
-            type="button"
-            className="btn-ghost px-2 py-1 text-xs"
-            onClick={onMoveDown}
-            disabled={!onMoveDown}
-            aria-label="Move segment down"
-            title="Move segment down"
-          >
-            ↓
-          </button>
-          <button
-            type="button"
-            className="btn-ghost px-2 py-1 text-xs text-[var(--erv-error)]"
-            onClick={onRemove}
-            title="Remove segment (Ctrl+Z brings it back)"
-          >
-            Remove
-          </button>
+          {!collapsed ? (
+            <button type="button" className="btn-ghost px-2 py-1 text-xs" onClick={() => setShowSettings((v) => !v)}>
+              {showSettings ? "Hide Settings" : "Settings"}
+            </button>
+          ) : null}
+          <RowMenu
+            label="Segment actions"
+            buttonText="Actions"
+            buttonClassName="btn-ghost px-2 py-1 text-xs"
+            actions={segmentMenuActions}
+          />
         </div>
       </header>
 
+      {collapsed ? (
+        <button
+          type="button"
+          className="flex w-full flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-left text-xs text-muted hover:bg-[var(--erv-surface-variant)]/25"
+          onClick={onToggleCollapsed}
+        >
+          <span className="min-w-0 truncate">
+            {items.length === 0
+              ? "Empty segment — click to expand"
+              : `${items.slice(0, 6).map(itemSummaryLabel).join(" · ")}${items.length > 6 ? ` · +${items.length - 6} more` : ""}`}
+          </span>
+          {warnings.length > 0 ? (
+            <span className="shrink-0 rounded-pill border border-[var(--erv-error)] px-2 py-0.5 font-semibold text-[var(--erv-error)]">
+              {warnings.length} phone check{warnings.length === 1 ? "" : "s"}
+            </span>
+          ) : null}
+        </button>
+      ) : (
+        <>
+      {roundBased ? (
+        <div className="flex flex-wrap items-end gap-3 border-b border-[var(--erv-outline-variant)] bg-[var(--erv-surface-variant)]/15 px-4 py-2">
+          <label className="block w-24 space-y-1 text-xs">
+            <FieldLabel>Rounds</FieldLabel>
+            <div className="rounded-lg border border-[var(--erv-outline-variant)] bg-[var(--erv-input-bg)]">
+              <CellInput
+                value={String(segment.rounds ?? 1)}
+                ariaLabel="Rounds"
+                inputMode="numeric"
+                onCommit={(text) => {
+                  const rounds = Number.parseInt(text, 10);
+                  if (Number.isFinite(rounds) && rounds >= 1) onChange({ ...segment, rounds }, true);
+                }}
+              />
+            </div>
+          </label>
+          <div className="w-36">
+            <ClockInput
+              label="Rest between exercises"
+              seconds={restPolicy.restBetweenItemsSeconds}
+              onSeconds={(s) =>
+                onChange({ ...segment, restPolicy: { ...restPolicy, restBetweenItemsSeconds: s ?? undefined } }, true)
+              }
+            />
+          </div>
+          <div className="w-32">
+            <ClockInput
+              label="Rest after round"
+              seconds={restPolicy.restAfterRoundSeconds}
+              onSeconds={(s) =>
+                onChange({ ...segment, restPolicy: { ...restPolicy, restAfterRoundSeconds: s ?? undefined } }, true)
+              }
+            />
+          </div>
+          <span className="pb-2 text-xs text-muted">Runs 1 set per exercise each round</span>
+        </div>
+      ) : null}
+
       {showSettings ? (
         <div className="grid grid-cols-2 gap-3 border-b border-[var(--erv-outline-variant)] px-4 py-3 md:grid-cols-4">
-          {roundBased ? (
-            <>
-              <label className="block space-y-1 text-xs">
-                <FieldLabel>Rounds</FieldLabel>
-                <div className="rounded-lg border border-[var(--erv-outline-variant)] bg-[var(--erv-input-bg)]">
-                  <CellInput
-                    value={String(segment.rounds ?? 1)}
-                    ariaLabel="Rounds"
-                    inputMode="numeric"
-                    onCommit={(text) => {
-                      const rounds = Number.parseInt(text, 10);
-                      if (Number.isFinite(rounds) && rounds >= 1) onChange({ ...segment, rounds }, true);
-                    }}
-                  />
-                </div>
-              </label>
-              <ClockInput
-                label="Rest between exercises"
-                seconds={restPolicy.restBetweenItemsSeconds}
-                onSeconds={(s) =>
-                  onChange({ ...segment, restPolicy: { ...restPolicy, restBetweenItemsSeconds: s ?? undefined } }, true)
-                }
-              />
-              <ClockInput
-                label="Rest after round"
-                seconds={restPolicy.restAfterRoundSeconds}
-                onSeconds={(s) =>
-                  onChange({ ...segment, restPolicy: { ...restPolicy, restAfterRoundSeconds: s ?? undefined } }, true)
-                }
-              />
-            </>
-          ) : null}
           <ClockInput
             label="Rest after segment"
             seconds={segment.restAfterSeconds}
             onSeconds={(s) => onChange({ ...segment, restAfterSeconds: s }, true)}
           />
+          <label className="col-span-2 block space-y-1 text-xs md:col-span-3">
+            <FieldLabel>Section notes</FieldLabel>
+            <input
+              className="input w-full"
+              value={segment.notes ?? ""}
+              placeholder="Optional cue for this section"
+              onChange={(e) => onChange({ ...segment, notes: e.target.value === "" ? null : e.target.value })}
+            />
+          </label>
         </div>
       ) : null}
 
@@ -828,7 +927,15 @@ export function SegmentCard({
                     </td>
                     <td className="px-1 py-1">
                       <Cell
-                        field={setsField(p)}
+                        field={
+                          roundBased && workingSetCount(p) <= 1 && !setsDiffer(p)
+                            ? {
+                                text: "1 / rd",
+                                editable: false,
+                                hint: "Runs 1 set per round; change Rounds above",
+                              }
+                            : setsField(p)
+                        }
                         label={`${name} sets`}
                         caption={captions ? "Sets" : undefined}
                         onCommit={(text) => setPrescription(index, item, applySets(p, text))}
@@ -873,6 +980,7 @@ export function SegmentCard({
                         field={restField(p)}
                         label={`${name} rest between sets`}
                         caption={captions ? "Rest" : undefined}
+                        placeholder={roundBased && p.restBetweenSetsSeconds == null ? "Section" : undefined}
                         inputMode="text"
                         onCommit={(text) => setPrescription(index, item, applyRest(p, text))}
                         onOpenDetails={() => toggleDetails(rowKey)}
@@ -986,8 +1094,23 @@ export function SegmentCard({
           overEnd ? "bg-[var(--erv-primary-container)]/50" : "",
         )}
       >
+        {onQuickPick && onWeightFilterChange ? (
+          <InlineQuickAdd
+            kinds={segmentLibraryKinds(segment.kind)}
+            placeholder={quickAddPlaceholder}
+            weightCatalog={exercises}
+            stretchCatalog={stretchCatalog}
+            cardioCatalog={cardioCatalog}
+            ownedEquipment={ownedEquipment}
+            enabledWeightExercisePackIds={enabledWeightExercisePackIds}
+            weightFilter={weightFilter}
+            onWeightFilterChange={onWeightFilterChange}
+            alreadyInSegment={alreadyInSegment}
+            onPick={onQuickPick}
+          />
+        ) : null}
         <button type="button" className="btn-ghost px-3 py-1 text-xs" onClick={onOpenLibrary}>
-          {columns.addLabel}
+          {onQuickPick ? "Browse Library" : columns.addLabel}
         </button>
         {segmentAllowsInlineNotes(segment.kind) ? (
           <>
@@ -1007,10 +1130,12 @@ export function SegmentCard({
             </button>
           </>
         ) : null}
-        {items.length === 0 ? (
+        {items.length === 0 && !onQuickPick ? (
           <span className="text-xs text-muted">Empty. Press / or {columns.addLabel} to pick from your library.</span>
         ) : null}
       </footer>
+        </>
+      )}
     </section>
   );
 }
@@ -1025,6 +1150,15 @@ function AlternativesField({
   onChange: (ids: string[]) => void;
 }) {
   const current = item.alternativeExerciseIds ?? [];
+  const baseMuscle =
+    exercises.find((ex) => ex.id === item.exerciseId)?.muscleGroup?.trim().toLowerCase() ?? "";
+  const available = exercises.filter((ex) => ex.id !== item.exerciseId && !current.includes(ex.id));
+  const sameMuscle = baseMuscle
+    ? available.filter((ex) => ex.muscleGroup?.trim().toLowerCase() === baseMuscle)
+    : [];
+  const otherExercises = baseMuscle
+    ? available.filter((ex) => ex.muscleGroup?.trim().toLowerCase() !== baseMuscle)
+    : available;
   return (
     <label className="block space-y-1 text-xs">
       <FieldLabel>Alternative exercises (optional, pick at run)</FieldLabel>
@@ -1038,13 +1172,32 @@ function AlternativesField({
         }}
       >
         <option value="">Add alternative…</option>
-        {exercises
-          .filter((ex) => ex.id !== item.exerciseId && !current.includes(ex.id))
-          .map((ex) => (
+        {sameMuscle.length > 0 ? (
+          <>
+            <optgroup label="Same Muscle Group">
+              {sameMuscle.map((ex) => (
+                <option key={ex.id} value={ex.id}>
+                  {ex.name}
+                </option>
+              ))}
+            </optgroup>
+            {otherExercises.length > 0 ? (
+              <optgroup label="Other Exercises">
+                {otherExercises.map((ex) => (
+                  <option key={ex.id} value={ex.id}>
+                    {ex.name}
+                  </option>
+                ))}
+              </optgroup>
+            ) : null}
+          </>
+        ) : (
+          available.map((ex) => (
             <option key={ex.id} value={ex.id}>
               {ex.name}
             </option>
-          ))}
+          ))
+        )}
       </select>
       {current.length > 0 ? (
         <div className="flex flex-wrap gap-1 pt-1">

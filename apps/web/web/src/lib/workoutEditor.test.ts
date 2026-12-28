@@ -167,4 +167,26 @@ describe("workoutEditorReducer", () => {
     expect(play(state, { type: "undo" })).toBe(state);
     expect(play(state, { type: "redo" })).toBe(state);
   });
+
+  it("duplicates a segment right after itself, selects the copy, and supports undo/redo", () => {
+    const base = initialWorkoutEditorState("Push", [squat, segment("b")]);
+    let seq = 0;
+    const after = play(base, {
+      type: "duplicateSegment",
+      segmentId: "main",
+      newSegmentId: "main-copy",
+      makeItemId: () => `dup-${++seq}`,
+    });
+    expect(after.draft.segments.map((s) => s.id)).toEqual(["main", "main-copy", "b"]);
+    expect(after.draft.segments[1]!.items!.map((i) => i.id)).toEqual(["dup-1"]);
+    expect(after.activeSegmentId).toBe("main-copy");
+
+    const undone = play(after, { type: "undo" });
+    expect(undone.draft.segments.map((s) => s.id)).toEqual(["main", "b"]);
+    expect(play(undone, { type: "redo" }).draft.segments.map((s) => s.id)).toEqual([
+      "main",
+      "main-copy",
+      "b",
+    ]);
+  });
 });

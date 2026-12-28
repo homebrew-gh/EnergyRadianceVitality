@@ -26,6 +26,7 @@ export function CellInput({
   title?: string;
 }) {
   const [text, setText] = useState(value);
+  const [blurEpoch, setBlurEpoch] = useState(0);
   const editing = useRef(false);
   /** Text already applied while this cell kept focus (Enter), so leaving does not apply it twice. */
   const applied = useRef<string | null>(null);
@@ -35,7 +36,7 @@ export function CellInput({
 
   useEffect(() => {
     if (!editing.current) setText(value);
-  }, [value]);
+  }, [value, blurEpoch]);
 
   const commit = (current: string) => {
     if (current === value || current === applied.current) return;
@@ -70,8 +71,12 @@ export function CellInput({
       onChange={(e) => setText(e.target.value)}
       onBlur={(e) => {
         editing.current = false;
-        if (!cancelled.current) commit(e.currentTarget.value);
-        setText(value);
+        if (cancelled.current) {
+          setText(value);
+        } else {
+          commit(e.currentTarget.value);
+          setBlurEpoch((n) => n + 1);
+        }
       }}
       onKeyDown={(e) => {
         justFocused.current = false;

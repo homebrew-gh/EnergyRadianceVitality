@@ -262,19 +262,31 @@ export function WeightPrescriptionFields({
           : null}
         {!timedPrescription && !isMaxReps && !perSide && !showPerSetEditor
           ? field("Target reps", prescription.targetReps ?? null, (targetReps) =>
-              onChange({ ...prescription, targetReps }),
+              onChange({
+                ...prescription,
+                targetReps,
+                ...(targetReps != null ? { repRangeMin: null, repRangeMax: null } : {}),
+              }),
               { positive: true },
             )
           : null}
         {!timedPrescription && !isMaxReps && !perSide && !showPerSetEditor
           ? field("Reps min", prescription.repRangeMin ?? null, (repRangeMin) =>
-              onChange({ ...prescription, repRangeMin }),
+              onChange({
+                ...prescription,
+                repRangeMin,
+                ...(repRangeMin != null ? { targetReps: null } : {}),
+              }),
               { positive: true },
             )
           : null}
         {!timedPrescription && !isMaxReps && !perSide && !showPerSetEditor
           ? field("Reps max", prescription.repRangeMax ?? null, (repRangeMax) =>
-              onChange({ ...prescription, repRangeMax }),
+              onChange({
+                ...prescription,
+                repRangeMax,
+                ...(repRangeMax != null ? { targetReps: null } : {}),
+              }),
               { positive: true },
             )
           : null}
@@ -287,13 +299,15 @@ export function WeightPrescriptionFields({
             )
           : null}
         {supportsTargetWeight && !isMaxReps && !showPerSetEditor ? (
-          <PlateLoadHint
-            key={exercise?.id ?? "none"}
-            exercise={exercise}
-            targetKg={prescription.targetWeightKg}
-            weightLoadUnit={weightLoadUnit}
-            onUseWeightKg={(targetWeightKg) => onChange({ ...prescription, targetWeightKg })}
-          />
+          <div className="col-span-full">
+            <PlateLoadHint
+              key={exercise?.id ?? "none"}
+              exercise={exercise}
+              targetKg={prescription.targetWeightKg}
+              weightLoadUnit={weightLoadUnit}
+              onUseWeightKg={(targetWeightKg) => onChange({ ...prescription, targetWeightKg })}
+            />
+          </div>
         ) : null}
         {!timedPrescription && !isMaxReps
           ? field("Target RIR", prescription.targetRir ?? null, (targetRir) =>
@@ -497,40 +511,119 @@ export function WeightPrescriptionFields({
       ) : null}
       {showPerSetEditor && !perSide && !isMaxReps && !timedPrescription ? (
         <div className="space-y-2 rounded-card border border-outline/30 p-2">
-          <SectionHeader className="text-xs font-medium text-muted">
-            Per-set targets
-          </SectionHeader>
           {(() => {
+            const sets = ensurePrescriptionSets(prescription);
+            const workingIndexes = sets
+              .map((s, idx) => (!isWarmupSet(s) ? idx : -1))
+              .filter((idx) => idx >= 0);
+            const canCopyFirstDown = workingIndexes.length >= 2;
+            const copyFirstWorkingDown = () => {
+              if (!canCopyFirstDown) return;
+              const first = sets[workingIndexes[0]!]!;
+              const firstTargets = prescriptionSetTargets(first);
+              const nextSets = sets.map((s, idx) =>
+                idx === workingIndexes[0] || isWarmupSet(s)
+                  ? s
+                  : {
+                      ...s,
+                      reps: firstTargets.reps,
+                      targetReps: firstTargets.reps,
+                      weightKg: firstTargets.weightKg,
+                      targetWeightKg: firstTargets.weightKg,
+                      rir: first.rir ?? null,
+                    },
+              );
+              onChange({ ...prescription, sets: nextSets, setCount: nextSets.length });
+            };
+            const addWorkingSet = () => {
+              const lastWorking =
+                workingIndexes.length > 0 ? sets[workingIndexes[workingIndexes.length - 1]!] : null;
+              const nextSet: WorkoutPrescriptionSet = lastWorking
+                ? { ...lastWorking, warmup: null }
+                : {};
+              const nextSets = [...sets, nextSet];
+              onChange({ ...prescription, sets: nextSets, setCount: nextSets.length });
+            };
+            const removeSetAt = (index: number) => {
+              const target = sets[index];
+              if (!target) return;
+              if (!isWarmupSet(target) && workingIndexes.length <= 1) return;
+              const nextSets = sets.filter((_, i) => i !== index);
+              onChange({ ...prescription, sets: nextSets, setCount: nextSets.length });
+            };
+            const rowGridClass = supportsTargetWeight
+              ? "grid grid-cols-[7.5rem_1fr_1fr_1fr_auto] gap-2 items-end"
+              : "grid grid-cols-[7.5rem_1fr_1fr_auto] gap-2 items-end";
             let warmupNumber = 0;
             let workingNumber = 0;
-            return ensurePrescriptionSets(prescription).map((set, index) => {
-              const rowLabel = set.warmup === true ? `Warm-up ${++warmupNumber}` : `Set ${++workingNumber}`;
-              return (
-                <div key={index} className="grid grid-cols-5 gap-2 items-end">
-                  <div className="text-xs pb-2 space-y-1">
-                    <span className="text-muted block">{rowLabel}</span>
-                    <label className="inline-flex items-center gap-1" title="Warm-ups stay out of records and volume">
-                      <input
-                        type="checkbox"
-                        checked={set.warmup === true}
-                        onChange={(e) => updateSetAt(index, { warmup: e.target.checked ? true : null })}
-                      />
-                      <FieldLabel>Warm-up</FieldLabel>
-                    </label>
+            return (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <SectionHeader className="text-xs font-medium text-muted">
+                    Per-set targets
+                  </SectionHeader>
+                  <div className="flex flex-wrap gap-1 text-xs">
+                    {canCopyFirstDown ? (
+                      <button
+                        type="button"
+                        className="btn-ghost px-2 py-0.5 text-xs"
+                        onClick={copyFirstWorkingDown}
+                      >
+                        Copy Set 1 Down
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="btn-ghost px-2 py-0.5 text-xs"
+                      onClick={addWorkingSet}
+                    >
+                      + Add Set
+                    </button>
                   </div>
-                  {field("Reps", prescriptionSetTargets(set).reps, (reps) =>
-                    updateSetAt(index, { reps, targetReps: reps }),
-                    { positive: true },
-                  )}
-                  {weightField(
-                    `Weight (${loadSuffix})`,
-                    prescriptionSetTargets(set).weightKg,
-                    (weightKg) => updateSetAt(index, { weightKg, targetWeightKg: weightKg }),
-                  )}
-                  {field("RIR", set.rir ?? null, (rir) => updateSetAt(index, { rir }))}
                 </div>
-              );
-            });
+                {sets.map((set, index) => {
+                  const isWarmup = set.warmup === true;
+                  const rowLabel = isWarmup ? `Warm-up ${++warmupNumber}` : `Set ${++workingNumber}`;
+                  const canRemove = isWarmup || workingIndexes.length > 1;
+                  return (
+                    <div key={index} className={rowGridClass}>
+                      <div className="text-xs pb-2 space-y-1">
+                        <span className="text-muted block">{rowLabel}</span>
+                        <label className="inline-flex items-center gap-1" title="Warm-ups stay out of records and volume">
+                          <input
+                            type="checkbox"
+                            checked={isWarmup}
+                            onChange={(e) => updateSetAt(index, { warmup: e.target.checked ? true : null })}
+                          />
+                          <FieldLabel>Warm-up</FieldLabel>
+                        </label>
+                      </div>
+                      {field("Reps", prescriptionSetTargets(set).reps, (reps) =>
+                        updateSetAt(index, { reps, targetReps: reps }),
+                        { positive: true },
+                      )}
+                      {supportsTargetWeight
+                        ? weightField(
+                            `Weight (${loadSuffix})`,
+                            prescriptionSetTargets(set).weightKg,
+                            (weightKg) => updateSetAt(index, { weightKg, targetWeightKg: weightKg }),
+                          )
+                        : null}
+                      {field("RIR", set.rir ?? null, (rir) => updateSetAt(index, { rir }))}
+                      <button
+                        type="button"
+                        className="btn-ghost px-2 py-1.5 text-xs text-muted hover:text-[var(--erv-error)] disabled:opacity-30"
+                        disabled={!canRemove}
+                        aria-label={`Remove ${rowLabel.toLowerCase()}`}
+                        onClick={() => removeSetAt(index)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  );
+                })}
+              </>
+            );
           })()}
         </div>
       ) : null}

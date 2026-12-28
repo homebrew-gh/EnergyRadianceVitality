@@ -11,15 +11,30 @@ import {
   repsField,
   restField,
   rirField,
+  setsDiffer,
   setsField,
 } from "./liftRowFields";
+import { clearWarmupSets, workingSetCount } from "./warmupSets";
 import {
+  defaultRestPolicy,
+  defaultSegmentTitle,
   segmentAllowsInlineNotes,
   segmentItems,
   segmentLibraryKinds,
   type WorkoutItem,
   type WorkoutSegment,
+  type WorkoutSegmentKind,
 } from "./workoutTraining";
+
+export const ALL_SEGMENT_KINDS: WorkoutSegmentKind[] = [
+  "straight_sets",
+  "superset",
+  "circuit",
+  "composite",
+  "cardio",
+  "interval",
+  "mobility",
+];
 
 type WeightItem = Extract<WorkoutItem, { type: "weight" }>;
 
@@ -143,4 +158,116 @@ export function copyRowDown(
     return { ...item, prescription: p };
   });
   return changed ? { ...segment, items: next } : segment;
+}
+
+/** Deep-clones a segment with a fresh segment id and fresh item ids. */
+export function duplicateSegment(
+  segment: WorkoutSegment,
+  newSegmentId: string,
+  makeItemId: () => string = () => crypto.randomUUID(),
+): WorkoutSegment {
+  const cloned = structuredClone(segment);
+  const items = cloned.items?.map((item) => ({ ...item, id: makeItemId() }) as WorkoutItem);
+  return {
+    ...cloned,
+    id: newSegmentId,
+    ...(items ? { items } : {}),
+  };
+}
+
+/** Segment kinds that can hold every item currently in [segment]. */
+export function convertibleSegmentKinds(segment: WorkoutSegment): WorkoutSegmentKind[] {
+  const items = segmentItems(segment);
+  return ALL_SEGMENT_KINDS.filter((kind) =>
+    items.every((item) => segmentAcceptsItem({ ...segment, kind }, item)),
+  );
+}
+
+/**
+ * Converts [segment] to [nextKind] while keeping the segment compatible with Android live runs:
+ * Straight Sets -> Superset/Circuit infers rounds and normalizes working sets/warm-ups/per-lift rests;
+ * Superset/Circuit -> Straight Sets/Flow expands single-set lifts to `rounds` sets and copies round rest.
+ */
+export function convertSegmentKind(
+  segment: WorkoutSegment,
+  nextKind: WorkoutSegmentKind,
+): WorkoutSegment {
+  if (segment.kind === nextKind || !convertibleSegmentKinds(segment).includes(nextKind)) {
+    return segment;
+  }
+  const title =
+    !segment.title?.trim() || segment.title.trim() === defaultSegmentTitle(segment.kind)
+      ? defaultSegmentTitle(nextKind)
+      : segment.title;
+  const wasRound = segment.kind === "superset" || segment.kind === "circuit";
+  const isRound = nextKind === "superset" || nextKind === "circuit";
+
+  if (!wasRound && isRound) {
+    const items = segmentItems(segment);
+    const firstWeight = items.find((item): item is WeightItem => item.type === "weight");
+    const inferredRaw = firstWeight ? workingSetCount(firstWeight.prescription ?? {}) : 0;
+    const rounds = inferredRaw >= 1 ? Math.min(10, Math.max(1, inferredRaw)) : segment.rounds ?? 3;
+    const normalizedItems = items.map((item) => {
+      if (item.type !== "weight") return item;
+      const withoutWarmups = clearWarmupSets(item.prescription ?? {});
+      const clearedRest = {
+        ...withoutWarmups,
+        restBetweenSetsSeconds: null,
+        restAfterExerciseSeconds: null,
+      };
+      if (!setsDiffer(clearedRest)) {
+        const { sets: _sets, ...rest } = clearedRest;
+        return { ...item, prescription: { ...rest, setCount: 1 } };
+      }
+      return { ...item, prescription: clearedRest };
+    });
+    return {
+      ...segment,
+      kind: nextKind,
+      title,
+      rounds,
+      restPolicy: { ...defaultRestPolicy(), ...segment.restPolicy },
+      items: normalizedItems,
+    };
+  }
+
+  if (wasRound && !isRound) {
+    const rounds = Math.max(1, segment.rounds ?? 3);
+    const roundRest = segment.restPolicy?.restAfterRoundSeconds ?? null;
+    const items = segmentItems(segment).map((item) => {
+      if (item.type !== "weight") return item;
+      let p = item.prescription ?? {};
+      if (workingSetCount(p) <= 1) {
+        p = applySets(p, String(rounds));
+      }
+      if (roundRest != null && roundRest > 0 && p.restBetweenSetsSeconds == null) {
+        p = { ...p, restBetweenSetsSeconds: roundRest };
+      }
+      return { ...item, prescription: p };
+    });
+    const { rounds: _rounds, restPolicy: _restPolicy, ...rest } = segment;
+    return {
+      ...rest,
+      kind: nextKind,
+      title,
+      items,
+    };
+  }
+
+  if (isRound) {
+    return {
+      ...segment,
+      kind: nextKind,
+      title,
+      rounds: segment.rounds ?? 3,
+      restPolicy: { ...defaultRestPolicy(), ...segment.restPolicy },
+    };
+  }
+
+  const { rounds: _rounds, restPolicy: _restPolicy, ...rest } = segment;
+  return {
+    ...rest,
+    kind: nextKind,
+    title,
+  };
 }
