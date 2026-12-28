@@ -11,7 +11,7 @@ import { NavIcon, type NavIconName } from "../components/NavIcon";
 import { WeeklyCoachProvider } from "../lib/coachWeeklyData";
 import { WeeklyCoachStatus } from "../components/WeeklyCoachStatus";
 
-export type NavItem = { to: string; label: string; icon: NavIconName };
+export type NavItem = { to: string; label: string; icon: NavIconName; badge?: number };
 export type NavGroup = { title: string; items: NavItem[] };
 
 /** The sidebar, in the order the PC Workout Builder Review's navigation plan lays out. */
@@ -63,7 +63,7 @@ function writeCollapsed(collapsed: boolean) {
 export function sidebarLinkClass(collapsed: boolean) {
   return ({ isActive }: { isActive: boolean }) =>
     clsx(
-      "flex items-center gap-3 rounded-xl py-2 text-sm transition",
+      "relative flex items-center gap-3 rounded-xl py-2 text-sm transition",
       collapsed ? "justify-center px-2" : "px-3",
       isActive
         ? "bg-white/20 font-semibold text-white shadow-sm"
@@ -120,7 +120,26 @@ function Sidebar({
                 aria-label={collapsed ? item.label : undefined}
               >
                 <NavIcon name={item.icon} className="shrink-0" />
-                {collapsed ? null : <span className="truncate">{item.label}</span>}
+                {collapsed ? (
+                  item.badge && item.badge > 0 ? (
+                    <span
+                      className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-amber-300"
+                      aria-label={`${item.badge} pending`}
+                    />
+                  ) : null
+                ) : (
+                  <>
+                    <span className="truncate">{item.label}</span>
+                    {item.badge && item.badge > 0 ? (
+                      <span
+                        className="ml-auto rounded-full bg-white/25 px-2 py-0.5 text-[11px] font-semibold leading-none text-white tabular-nums"
+                        aria-label={`${item.badge} pending`}
+                      >
+                        {item.badge}
+                      </span>
+                    ) : null}
+                  </>
+                )}
               </NavLink>
             ))}
           </div>

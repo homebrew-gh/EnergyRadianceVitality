@@ -160,7 +160,13 @@ function AgentKeysSection({ chosen }: { chosen: boolean }) {
             <CopyKey text={made} />
             <p>The agent connects to this address over MCP, with the key as its bearer token:</p>
             <p className="select-all break-all font-mono text-xs">{`${window.location.origin}/mcp`}</p>
-            <p>Ask it to read coach_guide first. That tells it how to write a review ERV can show.</p>
+            <p>
+              Ask it to read <code className="font-mono text-xs">coach_guide</code> for training reviews, or{" "}
+              <code className="font-mono text-xs">workout_guide</code> to add or edit workouts (using{" "}
+              <code className="font-mono text-xs">training_context</code>,{" "}
+              <code className="font-mono text-xs">list_catalog</code>, and{" "}
+              <code className="font-mono text-xs">check_workout</code>).
+            </p>
           </div>
         ) : null}
       </ActionForm> : null}

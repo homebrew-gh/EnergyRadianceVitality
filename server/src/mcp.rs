@@ -140,5 +140,102 @@ pub fn tools() -> Vec<McpTool> {
                 Ok((Method::GET, path(a, &format!("{plural}/{}/series", enc(arg(a, "id")?)), &q)?, None))
             }),
         },
+        McpTool {
+            name: "workout_guide",
+            description: "Read this before creating or editing a workout: the workflow, equipment/goal rules, exact draft schema, warm-up set shape, and examples.",
+            input_schema: json!({"type": "object", "properties": {}}),
+            route: Arc::new(|_| Ok((Method::GET, "/api/v1/workout-guide".into(), None))),
+        },
+        McpTool {
+            name: "training_context",
+            description: "Read the athlete's training profile, goals, equipment (gym access, enabled packs, home gear), saved workouts with ids/versions, programs, units, and recent working-set lifts (no GPS, photos, or heart rate).",
+            input_schema: json!({"type": "object", "properties": {
+                "household": s("household slug"),
+            }, "required": ["household"]}),
+            route: Arc::new(|a| Ok((Method::GET, path(a, "training-context", &[])?, None))),
+        },
+        McpTool {
+            name: "list_catalog",
+            description: "List built-in and custom exercise, stretch, or cardio activity IDs. Filter exercises by q, muscle_group, equipment, or pack. Disabled specialty packs are hidden unless include_disabled_packs is true or pack is set.",
+            input_schema: json!({"type": "object", "properties": {
+                "household": s("household slug"),
+                "type": {"type": "string", "enum": ["exercise", "stretch", "cardio_activity"]},
+                "q": s("search text"),
+                "muscle_group": s("filter by muscle group or stretch category"),
+                "equipment": s("exercise equipment filter: barbell, dumbbell, kettlebell, machine, other"),
+                "pack": s("exercise pack filter, or \"core\" for built-in non-pack exercises"),
+                "include_disabled_packs": {"type": "boolean"},
+                "limit": {"type": "integer", "description": "at most 500 entries"},
+            }, "required": ["household", "type"]}),
+            route: Arc::new(|a| {
+                let mut q = vec![format!("type={}", enc(arg(a, "type")?))];
+                for k in ["q", "muscle_group", "equipment", "pack"] {
+                    if let Some(v) = a.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                        q.push(format!("{k}={}", enc(v)));
+                    }
+                }
+                if let Some(v) = a.get("include_disabled_packs").and_then(Value::as_bool) {
+                    q.push(format!("include_disabled_packs={v}"));
+                }
+                if let Some(v) = a.get("limit").and_then(Value::as_i64) {
+                    q.push(format!("limit={v}"));
+                }
+                Ok((Method::GET, path(a, "catalog", &q)?, None))
+            }),
+        },
+        McpTool {
+            name: "check_workout",
+            description: "Validate a planned workout object against the catalog, phone compatibility rules, home-gym equipment, and training profile before saving a draft. Returns errors, warnings, and estimated duration.",
+            input_schema: json!({"type": "object", "properties": {
+                "household": s("household slug"),
+                "workout": {"type": "object", "description": "workout object with name and segments"},
+            }, "required": ["household", "workout"]}),
+            route: Arc::new(|a| {
+                let workout = a.get("workout").cloned().ok_or("workout is required")?;
+                if !workout.is_object() {
+                    return Err("workout must be an object".into());
+                }
+                Ok((Method::POST, path(a, "drafts/check-workout", &[])?, Some(json!({"workout": workout}))))
+            }),
+        },
+        McpTool {
+            name: "list_drafts",
+            description: "List this agent's pending drafts waiting for approval.",
+            input_schema: json!({"type": "object", "properties": {
+                "household": s("household slug"),
+            }, "required": ["household"]}),
+            route: Arc::new(|a| Ok((Method::GET, path(a, "drafts", &[])?, None))),
+        },
+        McpTool {
+            name: "revise_draft",
+            description: "Replace the content (and optionally note) of one of this agent's pending drafts.",
+            input_schema: json!({"type": "object", "properties": {
+                "household": s("household slug"),
+                "draft_id": s("id from create_draft or list_drafts"),
+                "content": {"type": "object"},
+                "note": s("updated rationale shown to the person"),
+            }, "required": ["household", "draft_id", "content"]}),
+            route: Arc::new(|a| {
+                let content = a.get("content").cloned().ok_or("content is required")?;
+                if !content.is_object() {
+                    return Err("content must be an object".into());
+                }
+                let mut body = Map::new();
+                body.insert("content".into(), content);
+                if let Some(n) = a.get("note") {
+                    body.insert("note".into(), n.clone());
+                }
+                Ok((Method::PUT, path(a, &format!("drafts/{}", enc(arg(a, "draft_id")?)), &[])?, Some(Value::Object(body))))
+            }),
+        },
+        McpTool {
+            name: "discard_draft",
+            description: "Discard one of this agent's pending drafts before it is approved.",
+            input_schema: json!({"type": "object", "properties": {
+                "household": s("household slug"),
+                "draft_id": s("id from create_draft or list_drafts"),
+            }, "required": ["household", "draft_id"]}),
+            route: Arc::new(|a| Ok((Method::DELETE, path(a, &format!("drafts/{}", enc(arg(a, "draft_id")?)), &[])?, None))),
+        },
     ]
 }

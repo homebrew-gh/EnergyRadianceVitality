@@ -1,19 +1,101 @@
 /** What agents proposed, for a person to approve (SCHEMA §11.1). Nothing is written before that. */
 import { theApp } from "./app";
-import { entryOf, same, type Entry, type Row } from "./entries";
+import { appId, entryOf, same, type Entry, type Row } from "./entries";
 import type { DraftRow } from "./drafts";
-import { send } from "./http";
+import { send as realSend } from "./http";
+import type { Sender } from "./store";
+import type { WorkoutSegment } from "../workoutTraining";
 
 const path = (rest: string) => `/households/${encodeURIComponent(theApp().slug)}/drafts${rest}`;
 
-export const agentDrafts = async () => (await send<{ drafts: DraftRow[] }>(path("?drafted_by=agent"))).drafts;
+export type PendingApprovals = { total: number; workouts: number };
+const NO_PENDING: PendingApprovals = { total: 0, workouts: 0 };
+let pendingState: PendingApprovals = NO_PENDING;
+const pendingListeners = new Set<() => void>();
+
+const emitPending = (next: PendingApprovals) => {
+  if (next.total === pendingState.total && next.workouts === pendingState.workouts) return;
+  pendingState = next;
+  pendingListeners.forEach((f) => f());
+};
+
+export const pendingApprovalsSnapshot = (): PendingApprovals => pendingState;
+export const subscribePendingApprovals = (listener: () => void): (() => void) => {
+  pendingListeners.add(listener);
+  return () => void pendingListeners.delete(listener);
+};
+
+export function setPendingApprovalsFromDrafts(drafts: DraftRow[]) {
+  emitPending({
+    total: drafts.length,
+    workouts: drafts.filter((d) => d.record_type === "workout").length,
+  });
+}
+
+export async function refreshPendingApprovals(send: Sender = realSend): Promise<void> {
+  try {
+    const { drafts } = await send<{ drafts: DraftRow[] }>(path("?drafted_by=agent"));
+    setPendingApprovalsFromDrafts(drafts);
+  } catch {
+    // Keep the last known count when offline or unauthenticated.
+  }
+}
+
+export const agentDrafts = async () => (await realSend<{ drafts: DraftRow[] }>(path("?drafted_by=agent"))).drafts;
 /** What each agent's access is called, by the id its drafts carry. */
 export const agentNames = async () => {
-  const { tokens } = await send<{ tokens: { id: string; label: string }[] }>("/auth/tokens");
+  const { tokens } = await realSend<{ tokens: { id: string; label: string }[] }>("/auth/tokens");
   return new Map(tokens.map((t) => [t.id, t.label]));
 };
-export const approve = (id: string) => send<Row>(path(`/${id}/done`), { method: "POST", json: {} });
-export const refuse = (id: string) => send<void>(path(`/${id}`), { method: "DELETE" });
+export const approve = async (id: string) => {
+  const row = await realSend<Row>(path(`/${id}/done`), { method: "POST", json: {} });
+  void refreshPendingApprovals();
+  return row;
+};
+export const refuse = async (id: string) => {
+  await realSend<void>(path(`/${id}`), { method: "DELETE" });
+  void refreshPendingApprovals();
+};
+
+/**
+ * Moves an agent's workout proposal into the user's own builder drafts, flushes it to the
+ * server first, and only then removes the proposal from Approvals.
+ */
+export async function moveProposalToBuilder(
+  draft: DraftRow,
+  find: (type: string, id: string) => Row | undefined,
+): Promise<{ workoutId: string }> {
+  if (draft.record_type !== "workout") {
+    throw new Error("Only workout proposals can be opened in the builder.");
+  }
+  const proposed = proposedWorkout(draft, find);
+  if (!proposed) {
+    throw new Error("Could not read this workout proposal.");
+  }
+  const target = draft.target_id ? find("workout", draft.target_id) : undefined;
+  if (draft.target_id && !target) {
+    throw new Error("The workout this proposal edits no longer exists.");
+  }
+  const workoutId = target ? appId(target) : crypto.randomUUID();
+  const baseVersion = target ? target.version : null;
+  const app = theApp();
+  app.drafts.update((prev) => ({
+    ...prev,
+    [workoutId]: {
+      id: workoutId,
+      name: typeof proposed.name === "string" ? proposed.name : "",
+      segments: Array.isArray(proposed.segments) ? (proposed.segments as WorkoutSegment[]) : [],
+      savedAtMs: Date.now(),
+      baseVersion,
+    },
+  }));
+  await app.drafts.flush();
+  if (app.drafts.unsent) {
+    throw new Error("Could not save the builder draft right now. The proposal is still in Approvals.");
+  }
+  await refuse(draft.id);
+  return { workoutId };
+}
 
 export type Change = { field: string; was: unknown; now: unknown };
 export type Proposal = {
