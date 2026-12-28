@@ -4,6 +4,7 @@ import com.erv.app.cardio.CardioHrScaffolding
 import com.erv.app.cardio.CardioTimerSessionDraft
 import com.erv.app.weighttraining.WeightSet
 import com.erv.app.weighttraining.WeightSetLoggingStyle
+import com.erv.app.weighttraining.isWarmup
 import com.erv.app.weighttraining.repsShadowText
 import com.erv.app.weighttraining.setLoggingStyle
 import java.util.UUID
@@ -481,6 +482,9 @@ fun WorkoutWeightPrescription.repRangeLabel(): String? {
 
 fun WorkoutWeightPrescription.effectiveTargetWeightKg(): Double? =
     targetWeightKg?.takeIf { it > 0 }
+        ?: sets.filterNot { it.isWarmup() }.firstNotNullOfOrNull { set ->
+            set.targetWeightKg?.takeIf { it > 0 } ?: set.weightKg?.takeIf { it > 0 }
+        }
         ?: sets.firstNotNullOfOrNull { set ->
             set.targetWeightKg?.takeIf { it > 0 } ?: set.weightKg?.takeIf { it > 0 }
         }
@@ -525,6 +529,8 @@ fun WorkoutWeightPrescription.resolvedSets(loggingStyle: WeightSetLoggingStyle =
         // followed whatever the set before had logged.
         return sets.map { set ->
             val seeded = set.seedForLiveWorkout()
+            // Warm-up sets keep their own targets and must never inherit working-set load or reps.
+            if (seeded.isWarmup()) return@map seeded
             val ownTimed = (seeded.targetDurationSeconds ?: 0) > 0
             val reps = seeded.targetReps
                 ?: repTarget?.takeIf { !timed && !maxReps && !ownTimed && (set.repsPerSide ?: 0) <= 0 }
@@ -559,7 +565,9 @@ fun WorkoutWeightPrescription.usesPerSideReps(): Boolean =
     sets.any { (it.repsPerSide ?: 0) > 0 }
 
 fun WorkoutWeightPrescription.displaySummary(loadUnit: BodyWeightUnit): String {
-    val setTotal = setCount ?: sets.size.takeIf { it > 0 } ?: 1
+    val warmupCount = sets.count { it.isWarmup() }
+    val workingSets = if (warmupCount > 0) sets.filterNot { it.isWarmup() } else sets
+    val setTotal = if (warmupCount > 0) workingSets.size else (setCount ?: sets.size.takeIf { it > 0 } ?: 1)
     val repPart = when {
         mode == WorkoutWeightPrescriptionMode.TIME_BASED && durationSeconds != null ->
             "${durationSeconds}s hold"
@@ -568,7 +576,7 @@ fun WorkoutWeightPrescription.displaySummary(loadUnit: BodyWeightUnit): String {
         mode == WorkoutWeightPrescriptionMode.MAX_REPS ->
             "max reps"
         usesPerSideReps() -> {
-            val first = sets.firstOrNull { (it.repsPerSide ?: 0) > 0 }
+            val first = workingSets.firstOrNull { (it.repsPerSide ?: 0) > 0 }
             if (first != null) {
                 buildString {
                     append("${first.repsPerSide}/side")
@@ -578,15 +586,15 @@ fun WorkoutWeightPrescription.displaySummary(loadUnit: BodyWeightUnit): String {
                 null
             }
         }
-        sets.isNotEmpty() && sets.any { it.reps > 0 || (it.targetReps ?: 0) > 0 } -> {
-            val reps = sets.mapNotNull { s ->
+        workingSets.isNotEmpty() && workingSets.any { it.reps > 0 || (it.targetReps ?: 0) > 0 } -> {
+            val reps = workingSets.mapNotNull { s ->
                 when {
                     s.reps > 0 -> s.reps
                     (s.targetReps ?: 0) > 0 -> s.targetReps
                     else -> null
                 }
             }
-            if (reps.size == sets.size && reps.toSet().size == 1) "${reps.first()} reps" else "varied reps"
+            if (reps.size == workingSets.size && reps.toSet().size == 1) "${reps.first()} reps" else "varied reps"
         }
         targetReps != null && targetReps > 0 ->
             "$targetReps reps"
@@ -597,7 +605,11 @@ fun WorkoutWeightPrescription.displaySummary(loadUnit: BodyWeightUnit): String {
         else -> null
     }
     return buildString {
-        append("$setTotal sets")
+        if (warmupCount > 0) {
+            append("$warmupCount warm-up + $setTotal ${if (setTotal == 1) "set" else "sets"}")
+        } else {
+            append("$setTotal sets")
+        }
         repPart?.let { append(" · $it") }
         effectiveTargetWeightKg()?.let {
             append(" · ${formatWeightLoadNumber(it, loadUnit)} ${weightLoadUnitSuffix(loadUnit)}")

@@ -2,6 +2,7 @@ package com.erv.app.workouts
 
 import com.erv.app.weighttraining.WeightSet
 import com.erv.app.weighttraining.WeightWorkoutSession
+import com.erv.app.weighttraining.isWarmup
 import kotlin.math.abs
 
 /**
@@ -40,21 +41,31 @@ private fun WeightSet.targetKg(): Double? =
  * The prescription with today's [loggedSets] as its weight targets, or null when nothing would
  * change (no weight was logged, or it matches the targets already).
  *
- * - Per-set targets: each set takes the weight logged for that set; sets not logged keep theirs.
- * - One target for every set: it becomes the heaviest weight lifted today.
+ * - Per-set targets: warm-up sets match logged warm-ups in order, working sets match logged working
+ *   sets in order; sets not logged keep theirs.
+ * - One target for every set: it becomes the heaviest working set lifted today.
  */
 fun WorkoutWeightPrescription.withLoggedWeights(loggedSets: List<WeightSet>): WorkoutWeightPrescription? {
+    val loggedWarmups = loggedSets.filter { it.isWarmup() }
+    val loggedWorking = loggedSets.filterNot { it.isWarmup() }
     if (sets.isNotEmpty()) {
         var changed = false
-        val updated = sets.mapIndexed { index, set ->
-            val logged = loggedSets.getOrNull(index)?.loggedWeightKg() ?: return@mapIndexed set
-            if (sameKg(set.targetKg(), logged)) return@mapIndexed set
+        val hasWarmups = sets.any { it.isWarmup() }
+        var wIdx = 0
+        var sIdx = 0
+        val updated = sets.map { set ->
+            val logged = if (hasWarmups && set.isWarmup()) {
+                loggedWarmups.getOrNull(wIdx++)?.loggedWeightKg()
+            } else {
+                loggedWorking.getOrNull(sIdx++)?.loggedWeightKg()
+            } ?: return@map set
+            if (sameKg(set.targetKg(), logged)) return@map set
             changed = true
             set.copy(targetWeightKg = logged)
         }
         return if (changed) copy(sets = updated) else null
     }
-    val heaviest = loggedSets.mapNotNull { it.loggedWeightKg() }.maxOrNull() ?: return null
+    val heaviest = loggedWorking.mapNotNull { it.loggedWeightKg() }.maxOrNull() ?: return null
     if (sameKg(effectiveTargetWeightKg(), heaviest)) return null
     return copy(targetWeightKg = heaviest)
 }
@@ -65,12 +76,14 @@ private fun WorkoutWeightPrescription.targetWeightsKg(): List<Double?> =
 private fun WorkoutSegment.isRoundBased(): Boolean =
     kind == WorkoutSegmentKind.SUPERSET || kind == WorkoutSegmentKind.CIRCUIT
 
-/** How many logged sets this item used: one per round in a superset or circuit. */
-private fun WorkoutItem.Weight.plannedSetCount(segment: WorkoutSegment): Int =
+/** How many working sets this item used: one per round in a superset or circuit. */
+private fun WorkoutItem.Weight.plannedWorkingSetCount(segment: WorkoutSegment): Int =
     if (segment.isRoundBased()) {
         segment.effectiveRounds()
+    } else if (prescription.sets.isNotEmpty()) {
+        prescription.sets.count { !it.isWarmup() }.coerceAtLeast(1)
     } else {
-        prescription.sets.size.takeIf { it > 0 } ?: prescription.setCount?.coerceAtLeast(1) ?: 1
+        prescription.setCount?.coerceAtLeast(1) ?: 1
     }
 
 /**
@@ -98,14 +111,28 @@ fun proposeWorkoutTargetWeightChanges(
                 setsByExercise[entry.exerciseId] = setsByExercise[entry.exerciseId].orEmpty() + entry.sets
             }
         }
+        val weightItems = segment.items.filterIsInstance<WorkoutItem.Weight>()
+        val countsByExercise = weightItems.groupingBy { it.exerciseId }.eachCount()
         val usedByExercise = mutableMapOf<String, Int>()
-        segment.items.filterIsInstance<WorkoutItem.Weight>().forEach { item ->
+        weightItems.forEach { item ->
             if ((segment.id to item.id) in skippedItemKeys) return@forEach
             val all = setsByExercise[item.exerciseId] ?: return@forEach
-            val start = usedByExercise[item.exerciseId] ?: 0
-            val count = item.plannedSetCount(segment)
-            usedByExercise[item.exerciseId] = start + count
-            val logged = all.drop(start).take(count)
+            val repeated = (countsByExercise[item.exerciseId] ?: 1) > 1
+            val logged = if (!repeated) {
+                all
+            } else {
+                var cursor = usedByExercise[item.exerciseId] ?: 0
+                val workingNeeded = item.plannedWorkingSetCount(segment)
+                var workingSeen = 0
+                val slice = mutableListOf<WeightSet>()
+                while (cursor < all.size && workingSeen < workingNeeded) {
+                    val s = all[cursor++]
+                    slice += s
+                    if (!s.isWarmup()) workingSeen++
+                }
+                usedByExercise[item.exerciseId] = cursor
+                slice
+            }
             if (logged.isEmpty()) return@forEach
             val updated = item.prescription.withLoggedWeights(logged) ?: return@forEach
             changes.add(

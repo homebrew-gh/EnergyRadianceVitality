@@ -40,7 +40,7 @@ export function progressionIncrementKg(
 }
 
 function pickRepresentativeSet(sets: WeightSet[]): WeightSet | null {
-  const working = sets.filter((s) => s.reps > 0 && (s.weightKg ?? 0) > 0);
+  const working = sets.filter((s) => s.warmup !== true && s.reps > 0 && (s.weightKg ?? 0) > 0);
   if (working.length === 0) return null;
   const inRange = working.filter((s) => s.reps >= 4 && s.reps <= 12);
   const pool = inRange.length > 0 ? inRange : working;
@@ -86,11 +86,15 @@ export function setPrescriptionTargetWeightKg(
     targetWeightKg: targetKg,
   };
   if (prescription.sets?.length) {
-    next.sets = prescription.sets.map((s) => ({
-      ...s,
-      targetWeightKg: targetKg,
-      weightKg: targetKg,
-    }));
+    next.sets = prescription.sets.map((s) =>
+      s.warmup === true
+        ? s
+        : {
+            ...s,
+            targetWeightKg: targetKg,
+            weightKg: targetKg,
+          },
+    );
   }
   return next;
 }
@@ -147,10 +151,11 @@ function resolveProgressedTargetKg(
   const fromSnapshot = suggestedTargetWeightKg(exerciseId, snapshot, incrementKg, unit);
   if (fromSnapshot != null) return fromSnapshot;
 
+  const workingSets = (prescription?.sets ?? []).filter((s) => s.warmup !== true);
   const existing =
     prescription?.targetWeightKg ??
-    prescription?.sets?.find((s) => (s.targetWeightKg ?? s.weightKg ?? 0) > 0)?.targetWeightKg ??
-    prescription?.sets?.find((s) => (s.weightKg ?? 0) > 0)?.weightKg ??
+    workingSets.find((s) => (s.targetWeightKg ?? s.weightKg ?? 0) > 0)?.targetWeightKg ??
+    workingSets.find((s) => (s.weightKg ?? 0) > 0)?.weightKg ??
     null;
   if (existing != null && existing > 0) return roundWeightKg(existing + incrementKg, unit);
   return null;

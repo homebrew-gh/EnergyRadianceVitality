@@ -249,6 +249,28 @@ class WorkoutRepository(context: Context) {
         }
     }
 
+    /** Prepends [addCount] warm-up sets before working set 1 for today's run (see [withSessionWarmupsAdded]). */
+    suspend fun addSessionWarmups(
+        addCount: Int,
+        liftStepIndex: Int? = null,
+        referenceWorkingWeightKg: Double? = null,
+        loadUnit: com.erv.app.data.BodyWeightUnit = com.erv.app.data.BodyWeightUnit.LB,
+        barWeightKg: Double? = null,
+    ) {
+        updateState { state ->
+            val run = state.activeRun ?: return@updateState state
+            state.copy(
+                activeRun = run.withSessionWarmupsAdded(
+                    addCount = addCount,
+                    liftStepIndex = liftStepIndex,
+                    referenceWorkingWeightKg = referenceWorkingWeightKg,
+                    loadUnit = loadUnit,
+                    barWeightKg = barWeightKg,
+                ),
+            )
+        }
+    }
+
     /**
      * Logs the set after the rest on screen, cutting the rest short (see [withSessionRestCutForSet]);
      * only while the rest at [restStepIndex] is still on screen.

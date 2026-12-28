@@ -1,6 +1,7 @@
 package com.erv.app.workouts
 
 import com.erv.app.weighttraining.WeightSet
+import com.erv.app.weighttraining.isWarmup
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -416,12 +417,15 @@ private fun MutableList<WorkoutSessionStep>.addStraightSets(
                 segmentIndex, segment.id, item.id, 1, item.exerciseId, setIndex, sets.size, target,
             ),
         )
-        if (setIndex < sets.lastIndex && restBetweenSets > 0) {
-            add(
-                WorkoutSessionStep.Rest(
-                    segmentIndex, segment.id, item.id, 1, restBetweenSets, WorkoutSessionRestKind.BETWEEN_SETS,
-                ),
-            )
+        if (setIndex < sets.lastIndex) {
+            val restSec = if (target.isWarmup()) warmupRestSeconds(restBetweenSets) else restBetweenSets
+            if (restSec > 0) {
+                add(
+                    WorkoutSessionStep.Rest(
+                        segmentIndex, segment.id, item.id, 1, restSec, WorkoutSessionRestKind.BETWEEN_SETS,
+                    ),
+                )
+            }
         }
     }
     val restAfter = item.prescription.restAfterExerciseSeconds?.takeIf { it > 0 } ?: defaultRestAfter

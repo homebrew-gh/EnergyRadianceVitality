@@ -180,7 +180,7 @@ fun WorkoutActiveRun.sessionNotificationContent(
             val after = sessionUpNextLabel(names, loadUnit, plan)
             if (after == null) label else "$label · Next: $after"
         }
-        else -> describe(step, names, loadUnit)
+        else -> describe(plan, step, names, loadUnit)
     }
     val paused = activeSessionPause() != null
     val withHr = heartRateBpm?.takeIf { it > 0 }?.let { "$stepText · $it bpm" } ?: stepText
@@ -211,7 +211,7 @@ fun WorkoutActiveRun.sessionUpNextLabel(
     val next = ((state.stepIndex + 1) until plan.size)
         .firstOrNull { plan.steps[it] !is WorkoutSessionStep.Rest && state.recordFor(it) == null }
         ?: return null
-    return describe(plan.steps[next], names, loadUnit)
+    return describe(plan, plan.steps[next], names, loadUnit)
 }
 
 private fun WorkoutSessionStep.isWork(): Boolean =
@@ -225,14 +225,29 @@ fun sessionProgressLabel(plan: WorkoutSessionPlan, state: WorkoutSessionState): 
     return "Step ${current.coerceAtMost(work.size)} of ${work.size}"
 }
 
-private fun describe(step: WorkoutSessionStep, names: WorkoutSessionNames, loadUnit: BodyWeightUnit): String =
+private fun describe(
+    plan: WorkoutSessionPlan,
+    step: WorkoutSessionStep,
+    names: WorkoutSessionNames,
+    loadUnit: BodyWeightUnit,
+): String =
     when (step) {
         is WorkoutSessionStep.LiftSet -> {
             val name = names.nameFor(step) ?: step.exerciseId
             val count = when {
-                step.setCount <= 1 -> null
-                step.inRounds -> "Round ${step.round} of ${step.setCount}"
-                else -> "Set ${step.setIndex + 1} of ${step.setCount}"
+                step.target.warmup == true -> {
+                    val warmups = plan.steps.filterIsInstance<WorkoutSessionStep.LiftSet>()
+                        .filter { it.segmentId == step.segmentId && it.itemId == step.itemId && it.target.warmup == true }
+                    val pos = warmups.indexOfFirst { it.setIndex == step.setIndex }
+                    if (warmups.size > 1 && pos >= 0) "Warm-up ${pos + 1} of ${warmups.size}" else "Warm-up"
+                }
+                step.inRounds -> if (step.setCount <= 1) null else "Round ${step.round} of ${step.setCount}"
+                else -> {
+                    val working = plan.steps.filterIsInstance<WorkoutSessionStep.LiftSet>()
+                        .filter { it.segmentId == step.segmentId && it.itemId == step.itemId && it.target.warmup != true }
+                    val pos = working.indexOfFirst { it.setIndex == step.setIndex }
+                    if (working.size <= 1 || pos < 0) null else "Set ${pos + 1} of ${working.size}"
+                }
             }
             val target = liftTarget(step, loadUnit)
             listOfNotNull(name, count, target).joinToString(" · ")

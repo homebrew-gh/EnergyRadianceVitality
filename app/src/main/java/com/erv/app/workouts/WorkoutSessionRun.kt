@@ -1,11 +1,13 @@
 package com.erv.app.workouts
 
+import com.erv.app.data.BodyWeightUnit
 import com.erv.app.weighttraining.WeightExerciseFocusMark
 import com.erv.app.weighttraining.WeightHiitBlockLog
 import com.erv.app.weighttraining.WeightSet
 import com.erv.app.weighttraining.WeightWorkoutEntry
 import com.erv.app.weighttraining.WeightWorkoutSession
 import com.erv.app.weighttraining.WeightWorkoutSource
+import com.erv.app.weighttraining.isWarmup
 
 /**
  * The bookkeeping around the session engine that the rest of the app still reads: the storyboard
@@ -539,13 +541,145 @@ fun WorkoutActiveRun.withSessionRestCutForSet(set: WeightSet, nowEpochSeconds: L
     return rested.applyingSessionEvent(WorkoutSessionEvent.SetLogged(set), nowEpochSeconds)
 }
 
-/** One more set copied from the last, or the last one taken away; never fewer than one. */
+/** One more working set copied from the last working set, or the last one taken away; never fewer than one. */
 internal fun WorkoutWeightPrescription.withSetCountChange(delta: Int): WorkoutWeightPrescription {
     if (sets.isNotEmpty()) {
-        val updated = if (delta > 0) sets + sets.last() else sets.dropLast(1).ifEmpty { sets.take(1) }
-        return copy(sets = updated, setCount = setCount?.let { updated.size })
+        val updated = if (delta > 0) {
+            val template = sets.lastOrNull { !it.isWarmup() } ?: sets.last().copy(warmup = null)
+            sets + template
+        } else {
+            sets.dropLast(1).ifEmpty { sets.take(1) }
+        }
+        return copy(sets = updated, setCount = if (sets.any { it.isWarmup() }) updated.size else setCount?.let { updated.size })
     }
     return copy(setCount = ((setCount ?: 1) + delta).coerceAtLeast(1))
+}
+
+/**
+ * True when [addCount] warm-up sets can be prepended before working set 1 on the lift at
+ * [liftStepIndex]: straight-set non-timed lift, not yet logged, room under [SESSION_MAX_SET_COUNT],
+ * and no working set of this item has been logged yet.
+ */
+fun WorkoutActiveRun.canAddSessionWarmups(
+    plan: WorkoutSessionPlan = sessionPlan(),
+    liftStepIndex: Int? = session?.stepIndex,
+): Boolean {
+    val state = session ?: return false
+    val step = liftStepIndex?.let { plan.steps.getOrNull(it) } as? WorkoutSessionStep.LiftSet ?: return false
+    if (step.inRounds) return false
+    if ((step.target.targetDurationSeconds ?: 0) > 0 && (step.target.targetReps ?: 0) <= 0) return false
+    if (itemRecaps.any { it.segmentId == step.segmentId && it.itemId == step.itemId && it.linkedEntryId != null }) {
+        return false
+    }
+    if (step.setCount >= SESSION_MAX_SET_COUNT) return false
+    val workingLogged = plan.steps.indices.any { index ->
+        val other = plan.steps[index]
+        other is WorkoutSessionStep.LiftSet &&
+            other.segmentId == step.segmentId &&
+            other.itemId == step.itemId &&
+            !other.target.isWarmup() &&
+            state.recordFor(index) != null
+    }
+    return !workingLogged
+}
+
+/**
+ * Inserts [addCount] warm-up sets right after any existing leading warm-ups on the lift at
+ * [liftStepIndex], remapping logged records without marking newly inserted warm-ups as skipped.
+ */
+fun WorkoutActiveRun.withSessionWarmupsAdded(
+    addCount: Int,
+    liftStepIndex: Int? = null,
+    referenceWorkingWeightKg: Double? = null,
+    loadUnit: BodyWeightUnit = BodyWeightUnit.LB,
+    barWeightKg: Double? = null,
+): WorkoutActiveRun {
+    val state = session ?: return this
+    val plan = sessionPlan()
+    val focusIndex = liftStepIndex ?: state.stepIndex
+    val step = plan.steps.getOrNull(focusIndex) as? WorkoutSessionStep.LiftSet ?: return this
+    if (!canAddSessionWarmups(plan, focusIndex)) return this
+    val count = addCount.coerceIn(1, (SESSION_MAX_SET_COUNT - step.setCount).coerceAtLeast(0))
+    if (count <= 0) return this
+
+    val itemSteps = plan.steps.filterIsInstance<WorkoutSessionStep.LiftSet>()
+        .filter { it.segmentId == step.segmentId && it.itemId == step.itemId }
+    val insertIndex = itemSteps.takeWhile { it.target.isWarmup() }.size
+
+    val segments = workoutSnapshot.segments.map { segment ->
+        if (segment.id != step.segmentId) return@map segment
+        segment.copy(
+            items = segment.items.map { item ->
+                if (item is WorkoutItem.Weight && item.id == step.itemId) {
+                    val workingKg = item.prescription.effectiveTargetWeightKg() ?: referenceWorkingWeightKg
+                    item.copy(
+                        prescription = item.prescription.withPrependedWarmups(
+                            addCount = count,
+                            workingWeightKg = workingKg,
+                            unit = loadUnit,
+                            barWeightKg = barWeightKg,
+                        ),
+                    )
+                } else {
+                    item
+                }
+            },
+        )
+    }
+    val newSnapshot = workoutSnapshot.copy(segments = segments)
+    val liftPrefix = "lift/${step.segmentId}/${step.itemId}/1/"
+    val restPrefix = "rest/${step.segmentId}/${step.itemId}/1/${WorkoutSessionRestKind.BETWEEN_SETS}#"
+    val renameKey: (String) -> String = { key ->
+        when {
+            key.startsWith(liftPrefix) -> {
+                val index = key.removePrefix(liftPrefix).substringBefore('#').toIntOrNull()
+                if (index != null && index >= insertIndex) "$liftPrefix${index + count}#0" else key
+            }
+            key.startsWith(restPrefix) -> {
+                val occurrence = key.removePrefix(restPrefix).toIntOrNull()
+                if (occurrence != null && occurrence >= insertIndex) "$restPrefix${occurrence + count}" else key
+            }
+            else -> key
+        }
+    }
+    val oldKeys = plan.stepKeys().map(renameKey)
+    val newPlan = WorkoutSessionPlan.from(newSnapshot, sessionRestOptions)
+    val newIndexByKey = newPlan.stepKeys().withIndex().associate { it.value to it.index }
+    val records = state.records.mapNotNull { record ->
+        oldKeys.getOrNull(record.stepIndex)?.let(newIndexByKey::get)?.let { record.copy(stepIndex = it) }
+    }
+    val oldStep = plan.steps.getOrNull(state.stepIndex)
+    val sittingOnWorkingSet1 = oldStep is WorkoutSessionStep.LiftSet &&
+        oldStep.segmentId == step.segmentId &&
+        oldStep.itemId == step.itemId &&
+        oldStep.setIndex == insertIndex
+    val firstNewWarmupIndex = newPlan.steps.indexOfFirst {
+        it is WorkoutSessionStep.LiftSet &&
+            it.segmentId == step.segmentId &&
+            it.itemId == step.itemId &&
+            it.setIndex == insertIndex
+    }.takeIf { it >= 0 }
+    val newStepIndex = if (sittingOnWorkingSet1 && firstNewWarmupIndex != null) {
+        firstNewWarmupIndex
+    } else {
+        oldKeys.getOrNull(state.stepIndex)?.let(newIndexByKey::get) ?: state.stepIndex
+    }
+    val nextState = state.copy(stepIndex = newStepIndex, records = records.sortedBy { it.stepIndex })
+    return copy(
+        workoutSnapshot = newSnapshot,
+        session = nextState,
+        position = newPlan.positionFor(newSnapshot, nextState),
+        sessionStepStartedAtEpochSeconds = if (sittingOnWorkingSet1 && firstNewWarmupIndex != null) {
+            nowWorkoutEpochSeconds()
+        } else {
+            sessionStepStartedAtEpochSeconds
+        },
+        sessionStepAwaitingStart = if (sittingOnWorkingSet1 && firstNewWarmupIndex != null) {
+            false
+        } else {
+            sessionStepAwaitingStart
+        },
+    )
 }
 
 /**
@@ -956,9 +1090,35 @@ fun Workout.describeAdjustmentsFrom(original: Workout, nameOf: (WorkoutItem) -> 
             old == null -> lines += "Added ${nameOf(item)}"
             item is WorkoutItem.Weight && old is WorkoutItem.Weight -> {
                 if (item.exerciseId != old.exerciseId) lines += "Swapped ${nameOf(old)} for ${nameOf(item)}"
-                val oldSets = old.prescription.resolvedSets().size
-                val newSets = item.prescription.resolvedSets().size
-                if (oldSets != newSets) lines += "${nameOf(item)}: $oldSets → $newSets sets"
+                val oldResolved = old.prescription.resolvedSets()
+                val newResolved = item.prescription.resolvedSets()
+                val oldWarmups = oldResolved.count { it.isWarmup() }
+                val newWarmups = newResolved.count { it.isWarmup() }
+                val oldWorking = oldResolved.size - oldWarmups
+                val newWorking = newResolved.size - newWarmups
+                if (oldWarmups != newWarmups || oldWorking != newWorking) {
+                    val line = when {
+                        oldWorking == newWorking && newWarmups > oldWarmups -> {
+                            val diff = newWarmups - oldWarmups
+                            "${nameOf(item)}: +$diff warm-up${if (diff == 1) "" else "s"}"
+                        }
+                        oldWarmups == newWarmups -> "${nameOf(item)}: $oldWorking → $newWorking sets"
+                        else -> {
+                            val beforeLabel = if (oldWarmups > 0) {
+                                "$oldWarmups warm-up + $oldWorking ${if (oldWorking == 1) "set" else "sets"}"
+                            } else {
+                                "$oldWorking"
+                            }
+                            val afterLabel = if (newWarmups > 0) {
+                                "$newWarmups warm-up + $newWorking ${if (newWorking == 1) "set" else "sets"}"
+                            } else {
+                                "$newWorking sets"
+                            }
+                            "${nameOf(item)}: $beforeLabel → $afterLabel"
+                        }
+                    }
+                    lines += line
+                }
             }
         }
     }
