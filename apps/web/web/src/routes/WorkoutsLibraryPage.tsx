@@ -1,4 +1,4 @@
-import { words } from "../lib/backend";
+import { SERVER, words } from "../lib/backend";
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import clsx from "clsx";
@@ -6,6 +6,7 @@ import { PageHeader } from "../components/PageHeader";
 import { RoutineFormAlerts } from "../components/RoutineFormAlerts";
 import { WorkoutImportPreviewDialog } from "../components/WorkoutImportPreviewDialog";
 import { RowMenu, type RowMenuAction } from "../components/workoutEditor/RowMenu";
+import { usePendingApprovals } from "../hooks/usePendingApprovals";
 import { useFreshWorkouts, useWorkoutDrafts } from "../hooks/useWorkoutDrafts";
 import { useTraining } from "../lib/trainingData";
 import { useTrainingHistory } from "../lib/trainingHistoryData";
@@ -54,6 +55,7 @@ export function WorkoutsLibraryPage() {
   const { profile } = useTrainingProfile();
   const [weightLoadUnit] = useWeightLoadUnit();
   const { drafts, updateDrafts, removeDraft } = useWorkoutDrafts();
+  const pendingApprovals = usePendingApprovals();
   useFreshWorkouts(reload);
   const [query, setQuery] = useState("");
   const [importOpen, setImportOpen] = useState(false);
@@ -168,6 +170,21 @@ export function WorkoutsLibraryPage() {
         <p className="text-sm card p-3 border-l-4 border-amber-500" role="status">
           {workoutLibraryNotice}
         </p>
+      ) : null}
+      {SERVER && pendingApprovals.workouts > 0 ? (
+        <div
+          className="card flex flex-wrap items-center justify-between gap-3 border-l-4 border-[var(--erv-primary)] px-4 py-3 text-sm"
+          role="status"
+        >
+          <span>
+            {pendingApprovals.workouts === 1
+              ? "1 workout proposal from your agent waiting for review."
+              : `${pendingApprovals.workouts} workout proposals from your agent waiting for review.`}
+          </span>
+          <Link to="/app/approvals" className="btn-ghost text-xs">
+            Review in Approvals
+          </Link>
+        </div>
       ) : null}
 
       <section className="card overflow-hidden">

@@ -1,15 +1,29 @@
 /** /app/approvals: what agents drafted. A person approves each one, or it never becomes a record. */
 import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { ReviewBody } from "../components/CoachReviewCard";
+import { SectionHeader } from "../components/FieldLabel";
 import { PageHeader } from "../components/PageHeader";
+import { WorkoutDiffView } from "../components/WorkoutDiffView";
 import { WorkoutPreviewCard } from "../components/WorkoutPreviewCard";
+import { useEquipment } from "../lib/equipmentData";
 import { reviewOf } from "../lib/server/agents";
 import { theApp } from "../lib/server/app";
-import { agentDrafts, agentNames, approve, proposal, proposedWorkout, refuse } from "../lib/server/approvals";
+import {
+  agentDrafts,
+  agentNames,
+  approve,
+  moveProposalToBuilder,
+  proposal,
+  proposedWorkout,
+  refuse,
+  setPendingApprovalsFromDrafts,
+} from "../lib/server/approvals";
 import type { DraftRow } from "../lib/server/drafts";
 import { useTraining } from "../lib/trainingData";
 import { useTrainingHistory } from "../lib/trainingHistoryData";
-import { useWeightLoadUnit } from "../lib/weightLoadUnit";
+import { formatWeightLoadNumber, useWeightLoadUnit, weightLoadUnitSuffix } from "../lib/weightLoadUnit";
+import { buildWorkoutProposalDiff, validateWorkoutProposal } from "../lib/workoutProposalCheck";
 import type { WorkoutSegment } from "../lib/workoutTraining";
 
 const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -29,6 +43,7 @@ export function ApprovalsPage() {
       const [waiting, known] = await Promise.all([agentDrafts(), agentNames()]);
       setNames(known);
       setDrafts(waiting);
+      setPendingApprovalsFromDrafts(waiting);
     } catch (e) {
       setError(said(e));
     }
@@ -80,13 +95,37 @@ export function ApprovalsPage() {
 }
 
 function Waiting({ draft, names, settled }: { draft: DraftRow; names: Map<string, string>; settled: (changed: boolean) => Promise<void> }) {
+  const navigate = useNavigate();
   const { exercises, catalogs, cardioRoutines } = useTraining();
+  const { equipment, gymMembership, enabledWeightExercisePackIds } = useEquipment();
   const [weightLoadUnit] = useWeightLoadUnit();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const find = (type: string, id: string) => theApp().store.all(type).find((r) => r.id === id);
   const p = proposal(draft, find, names);
+  const targetRow = draft.target_id ? find(draft.record_type, draft.target_id) : undefined;
   const workout = proposedWorkout(draft, find);
+  const validation = workout
+    ? validateWorkoutProposal(workout, {
+        exercises,
+        stretchCatalog: catalogs.stretch,
+        cardioCatalog: catalogs.cardio,
+        equipment,
+        gymMembership,
+        enabledWeightExercisePackIds,
+      })
+    : null;
+  const formatWeight = (kg: number) => `${formatWeightLoadNumber(kg, weightLoadUnit)} ${weightLoadUnitSuffix(weightLoadUnit)}`;
+  const workoutDiff =
+    workout && p.kind === "edit" && targetRow
+      ? buildWorkoutProposalDiff(
+          draft,
+          targetRow,
+          { exercises, stretchCatalog: catalogs.stretch, cardioCatalog: catalogs.cardio },
+          formatWeight,
+        )
+      : null;
+  const hasValidationErrors = (validation?.errors.length ?? 0) > 0;
   const review = draft.record_type === "coach_review" && draft.content.review !== undefined ? reviewOf(draft.content) : undefined;
   const act = async (work: () => Promise<unknown>, changed: boolean) => {
     setBusy(true);
@@ -97,6 +136,17 @@ function Waiting({ draft, names, settled }: { draft: DraftRow; names: Map<string
     } catch (e) {
       setError(said(e));
     } finally {
+      setBusy(false);
+    }
+  };
+  const editInBuilder = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const { workoutId } = await moveProposalToBuilder(draft, find);
+      navigate(`/app/workouts/${workoutId}/edit`);
+    } catch (e) {
+      setError(said(e));
       setBusy(false);
     }
   };
@@ -113,7 +163,57 @@ function Waiting({ draft, names, settled }: { draft: DraftRow; names: Map<string
       {p.outdated ? (
         <p className="text-sm text-error">This record was changed after the agent read it, so approving is off. Refuse it, and ask the agent again.</p>
       ) : null}
-      {workout ? (
+      {validation && validation.errors.length > 0 ? (
+        <div className="space-y-1 rounded-card border border-[var(--erv-error)] p-3 text-sm text-error" role="alert">
+          <SectionHeader className="text-xs font-semibold text-error">Validation issues</SectionHeader>
+          <p className="text-xs">Approving is turned off until these are fixed. Open it in the builder to fix them, or refuse it.</p>
+          <ul className="list-disc pl-5 text-xs">
+            {validation.errors.map((issue, i) => (
+              <li key={`${issue.path}-${i}`}>
+                {issue.path ? <span className="font-mono">{issue.path}: </span> : null}
+                {issue.message}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {validation && validation.warnings.length > 0 ? (
+        <div className="space-y-1 rounded-card border border-amber-500/60 bg-amber-500/10 p-3 text-xs text-heading">
+          <SectionHeader className="text-xs font-semibold text-heading">Compatibility checks</SectionHeader>
+          <ul className="list-disc pl-5 space-y-0.5 text-muted">
+            {validation.warnings.map((issue, i) => (
+              <li key={`${issue.path}-${i}`}>
+                {issue.path ? <span className="font-mono">{issue.path}: </span> : null}
+                {issue.message}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {workout && workoutDiff ? (
+        <>
+          <WorkoutDiffView
+            preview={workoutDiff}
+            currentLabel="Current workout"
+            incomingLabel="Proposed workout"
+            subtitle={`Updates "${workoutDiff.existingName ?? workoutDiff.name}" when you approve.`}
+          />
+          <details>
+            <summary className="cursor-pointer text-sm text-muted">Full workout preview</summary>
+            <div className="mt-2">
+              <WorkoutPreviewCard
+                name={String(workout.name ?? "")}
+                segments={(Array.isArray(workout.segments) ? workout.segments : []) as WorkoutSegment[]}
+                exercises={exercises}
+                stretchCatalog={catalogs.stretch}
+                cardioCatalog={catalogs.cardio}
+                cardioRoutines={cardioRoutines}
+                weightLoadUnit={weightLoadUnit}
+              />
+            </div>
+          </details>
+        </>
+      ) : workout ? (
         <WorkoutPreviewCard
           name={String(workout.name ?? "")}
           segments={(Array.isArray(workout.segments) ? workout.segments : []) as WorkoutSegment[]}
@@ -144,9 +244,24 @@ function Waiting({ draft, names, settled }: { draft: DraftRow; names: Map<string
         </p>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="btn-primary text-sm" disabled={busy || p.outdated || p.kind === "gone"} onClick={() => void act(() => approve(draft.id), true)}>
+        <button
+          type="button"
+          className="btn-primary text-sm"
+          disabled={busy || p.outdated || p.kind === "gone" || hasValidationErrors}
+          onClick={() => void act(() => approve(draft.id), true)}
+        >
           {busy ? "Working…" : "Approve"}
         </button>
+        {workout ? (
+          <button
+            type="button"
+            className="btn-ghost text-sm"
+            disabled={busy || p.outdated || p.kind === "gone"}
+            onClick={() => void editInBuilder()}
+          >
+            Edit in Builder
+          </button>
+        ) : null}
         <button type="button" className="btn-ghost text-sm" disabled={busy} onClick={() => void act(() => refuse(draft.id), false)}>
           Refuse
         </button>

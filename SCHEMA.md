@@ -658,6 +658,13 @@ The six common tools come from the crate. ERV adds:
 | `list_records` `{household, type, filters?, limit?, cursor?}` | `GET …/<plural>` | `read` |
 | `exercise_history` `{household, exercise_id, from?, to?}` | `GET …/weight-workouts?exercise_id=` | `read` |
 | `coach_guide` `{}` | `GET /coach-guide` | `read` |
+| `workout_guide` `{}` | `GET /workout-guide` | `read` |
+| `training_context` `{household}` | `GET …/training-context` | `read` |
+| `list_catalog` `{household, type, q?, muscle_group?, equipment?, pack?, include_disabled_packs?, limit?}` | `GET …/catalog` | `read` |
+| `check_workout` `{household, workout}` | `POST …/drafts/check-workout` | `read` |
+| `list_drafts` `{household}` | `GET …/drafts` | `read` |
+| `revise_draft` `{household, draft_id, content, note?}` | `PUT …/drafts/{id}` | `draft` |
+| `discard_draft` `{household, draft_id}` | `DELETE …/drafts/{id}` | `draft` |
 | `heart_rate` `{household, type, id, points?}` | `GET …/<plural>/{id}/series?role=heart_rate` | `read`, and heart rate allowed |
 
 Agents draft every type except the two unified ones, and Sam approves. No tool returns GPS points, a

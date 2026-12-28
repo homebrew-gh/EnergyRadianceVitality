@@ -1,11 +1,13 @@
 /** The app on ERV's own server: sign-in, then the pages. */
 import { setTheme, useTheme } from "../lib/theme";
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import clsx from "clsx";
 import { AuthCard } from "../components/AuthCard";
 import { NavIcon } from "../components/NavIcon";
+import { usePendingApprovals } from "../hooks/usePendingApprovals";
 import { closeApp, openApp } from "../lib/server/app";
+import { refreshPendingApprovals } from "../lib/server/approvals";
 import { AppFrame, NAV_GROUPS, sidebarLinkClass } from "../routes/AppFrame";
 import { appRoutes } from "../routes/appRoutes";
 import { ApprovalsPage } from "./ApprovalsPage";
@@ -55,11 +57,13 @@ function Unreachable({ message, again }: { message: string; again: () => Promise
 /** Everything of the open household, once its records are here. */
 function Household() {
   const { me, household } = useHousehold();
+  const pending = usePendingApprovals();
   const [state, setState] = useState<{ ready?: true; error?: string }>({});
   const load = useCallback(async () => {
     setState({});
     try {
       await openApp(household.slug, me.id);
+      void refreshPendingApprovals();
       setState({ ready: true });
     } catch (e) {
       setState({ error: e instanceof Error ? e.message : String(e) });
@@ -69,13 +73,31 @@ function Household() {
     void load();
     return closeApp;
   }, [load]);
+  useEffect(() => {
+    if (!state.ready) return;
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refreshPendingApprovals();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [state.ready]);
+  const groups = useMemo(
+    () =>
+      GROUPS.map((g) => ({
+        ...g,
+        items: g.items.map((item) =>
+          item.to === "/app/approvals" ? { ...item, badge: pending.total } : item,
+        ),
+      })),
+    [pending.total],
+  );
 
   if (state.error) return <Unreachable message={state.error} again={load} />;
   if (!state.ready) return <Loading />;
   return (
     <Routes>
       {appRoutes(
-        <AppFrame groups={GROUPS} footer={(collapsed) => (
+        <AppFrame groups={groups} footer={(collapsed) => (
             <>
               <ThemeSwitch collapsed={collapsed} />
               <SignOut collapsed={collapsed} />

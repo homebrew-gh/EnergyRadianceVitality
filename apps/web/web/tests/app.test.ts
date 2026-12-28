@@ -3,7 +3,17 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { closeApp, openApp, recordings, series, theApp, type GpsPoint } from "../src/lib/server/app";
-import { agentDrafts, agentNames, approve, proposal, proposedWorkout, refuse } from "../src/lib/server/approvals";
+import {
+  agentDrafts,
+  agentNames,
+  approve,
+  moveProposalToBuilder,
+  pendingApprovalsSnapshot,
+  proposal,
+  proposedWorkout,
+  refuse,
+  refreshPendingApprovals,
+} from "../src/lib/server/approvals";
 import type { Row } from "../src/lib/server/entries";
 import { startServer, type Sender, type TestServer } from "./server";
 
@@ -91,6 +101,86 @@ it("shows what an agent proposed by the agent's name, and writes it only once ap
   expect(proposal(late!, find, names).outdated).toBe(true);
   await expect(approve(late!.id)).rejects.toMatchObject({ status: 409 });
   expect(await send<Row>(`${home}/workouts/${w.id}`)).toMatchObject({ name: "Mine" });
+  await refuse(late!.id);
+});
+
+it("moves agent workout proposals into builder drafts and supports MCP authoring tools", async () => {
+  const { token } = await send<{ token: string }>("/auth/tokens", {
+    json: { kind: "mcp", label: "Builder Agent", scopes: ["read", "draft"], allowed_visibilities: ["private", "household"] },
+  });
+  const callTool = async (name: string, args: object) => {
+    const r = await fetch("/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+    });
+    expect(r.status).toBe(200);
+    const { result } = (await r.json()) as { result: { isError: boolean; content: { text: string }[] } };
+    return { error: result.isError, data: JSON.parse(result.content[0]!.text.split("\n").slice(1).join("\n")) as Record<string, unknown> };
+  };
+
+  const ctx = await callTool("training_context", { household: "home" });
+  expect(ctx.error).toBe(false);
+  expect(ctx.data.private_records_visible).toBe(true);
+
+  const cat = await callTool("list_catalog", { household: "home", type: "exercise", q: "bench" });
+  expect(cat.error).toBe(false);
+  expect((cat.data.entries as { id: string }[]).some((e) => e.id === "erv-weight-exercise-bench-v1")).toBe(true);
+
+  const proposedNew = {
+    name: "Agent Upper",
+    segments: [
+      {
+        id: "seg-1",
+        kind: "straight_sets",
+        items: [{ id: "item-1", type: "weight", exerciseId: "erv-weight-exercise-bench-v1", prescription: { setCount: 3, targetReps: 8 } }],
+      },
+    ],
+  };
+  const checked = await callTool("check_workout", { household: "home", workout: proposedNew });
+  expect(checked.error).toBe(false);
+  expect(checked.data.valid).toBe(true);
+
+  // Create and revise draft via MCP.
+  const created = await callTool("create_draft", { household: "home", record_type: "workout", content: proposedNew, note: "Initial" });
+  const draftId = String(created.data.id);
+  const revised = await callTool("revise_draft", {
+    household: "home",
+    draft_id: draftId,
+    content: { ...proposedNew, name: "Agent Upper Revised" },
+    note: "Renamed",
+  });
+  expect(revised.error).toBe(false);
+
+  await open();
+  await refreshPendingApprovals();
+  expect(pendingApprovalsSnapshot().workouts).toBeGreaterThanOrEqual(1);
+
+  const beforeLiveCount = await count();
+  const waiting = await agentDrafts();
+  const newDraft = waiting.find((d) => d.id === draftId)!;
+  const movedNew = await moveProposalToBuilder(newDraft, find);
+  expect(theApp().drafts.current[movedNew.workoutId]?.name).toBe("Agent Upper Revised");
+  expect((await agentDrafts()).some((d) => d.id === draftId)).toBe(false);
+  expect(await count()).toBe(beforeLiveCount);
+
+  // Move an edit proposal onto an existing workout and verify baseVersion is preserved.
+  const existing = await send<Row>(`${home}/workouts`, {
+    json: { name: "Existing", segments: [{ id: "s1", kind: "straight_sets", items: [] }], external_id: "client:w-edit-me", visibility: "private" },
+  });
+  const editRes = await callTool("create_draft", {
+    household: "home",
+    record_type: "workout",
+    target_id: existing.id,
+    content: { name: "Existing Tweaked" },
+  });
+  const editDraftId = String(editRes.data.id);
+  await open();
+  const editDraft = (await agentDrafts()).find((d) => d.id === editDraftId)!;
+  const movedEdit = await moveProposalToBuilder(editDraft, find);
+  expect(movedEdit.workoutId).toBe("w-edit-me");
+  expect(theApp().drafts.current["w-edit-me"]).toMatchObject({ name: "Existing Tweaked", baseVersion: existing.version });
+  expect((await agentDrafts()).some((d) => d.id === editDraftId)).toBe(false);
 });
 
 const count = async () => (await send<{ workouts?: Row[]; items?: Row[]; records?: Row[] }>(`${home}/workouts`).then((r) => Object.values(r).find(Array.isArray) as Row[])).length;

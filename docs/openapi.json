@@ -1276,6 +1276,23 @@
         ]
       }
     },
+    "/api/v1/households/{slug}/catalog": {
+      "get": {
+        "operationId": "get_households_slug_catalog",
+        "summary": "Merged built-in and custom exercise, stretch, or cardio catalog with filters",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/households/{slug}/changes": {
       "get": {
         "operationId": "get_households_slug_changes",
@@ -1489,6 +1506,23 @@
         "operationId": "post_households_slug_drafts",
         "summary": "Propose a create or an edit (agents only draft)",
         "x-access": "token:draft",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/drafts/check-workout": {
+      "post": {
+        "operationId": "post_households_slug_drafts_check_workout",
+        "summary": "Validate a planned workout against the catalog, phone rules, equipment, and profile",
+        "x-access": "token:read",
         "parameters": [
           {
             "name": "slug",
@@ -5341,6 +5375,23 @@
         ]
       }
     },
+    "/api/v1/households/{slug}/training-context": {
+      "get": {
+        "operationId": "get_households_slug_training_context",
+        "summary": "Safe training profile, goals, equipment, workouts, programs, and recent lifts",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/households/{slug}/training-profiles": {
       "get": {
         "operationId": "get_households_slug_training_profiles",
@@ -6893,6 +6944,13 @@
             }
           }
         ]
+      }
+    },
+    "/api/v1/workout-guide": {
+      "get": {
+        "operationId": "get_workout_guide",
+        "summary": "How an agent creates or edits a workout draft: workflow, rules, schema, and examples",
+        "x-access": "token:read"
       }
     },
     "/mcp": {
