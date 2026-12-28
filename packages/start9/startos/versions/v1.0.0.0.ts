@@ -2,9 +2,9 @@ import { VersionInfo } from '@start9labs/start-sdk'
 
 /** `build.sh` raises the number after the colon when a package of this version was already built. */
 export const v_1_0_0_0 = VersionInfo.of({
-  version: '1.0.0:1',
+  version: '1.0.0:2',
   releaseNotes: {
-    en_US: "Ready for the phone to connect.",
+    en_US: "updated backend. no longer reliant on nostr relays.",
   },
   migrations: {
     // 0.1 kept its records on relays, and its sealed key and settings in files beside where the new
