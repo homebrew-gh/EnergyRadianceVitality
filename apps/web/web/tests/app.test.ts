@@ -7,13 +7,21 @@ import {
   agentDrafts,
   agentNames,
   approve,
+  approveProgramWithPendingWorkouts,
   moveProposalToBuilder,
   pendingApprovalsSnapshot,
+  pendingWorkoutDraftRefs,
   proposal,
+  proposedProgram,
   proposedWorkout,
   refuse,
   refreshPendingApprovals,
 } from "../src/lib/server/approvals";
+import {
+  createCoachRequest,
+  listCoachRequests,
+  updateCoachRequestStatus,
+} from "../src/lib/server/coachRequests";
 import type { Row } from "../src/lib/server/entries";
 import { startServer, type Sender, type TestServer } from "./server";
 
@@ -181,6 +189,104 @@ it("moves agent workout proposals into builder drafts and supports MCP authoring
   expect(movedEdit.workoutId).toBe("w-edit-me");
   expect(theApp().drafts.current["w-edit-me"]).toMatchObject({ name: "Existing Tweaked", baseVersion: existing.version });
   expect((await agentDrafts()).some((d) => d.id === editDraftId)).toBe(false);
+});
+
+it("queues coach requests, validates weekly program drafts with pending workouts, and approves together", async () => {
+  const { token } = await send<{ token: string }>("/auth/tokens", {
+    json: { kind: "mcp", label: "Weekly Agent", scopes: ["read", "draft"], allowed_visibilities: ["private", "household"] },
+  });
+  const callTool = async (name: string, args: object) => {
+    const r = await fetch("/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+    });
+    expect(r.status).toBe(200);
+    const { result } = (await r.json()) as { result: { isError: boolean; content: { text: string }[] } };
+    return { error: result.isError, data: JSON.parse(result.content[0]!.text.split("\n").slice(1).join("\n")) as Record<string, unknown> };
+  };
+
+  await open();
+  const req = await createCoachRequest({
+    kind: "plan_suggest",
+    prompt: "Build me a weekly split with a new upper workout.",
+    chips: ["Build new workouts too"],
+  });
+  expect((await listCoachRequests("open")).some((r) => r.id === req.id)).toBe(true);
+
+  const guide = await callTool("program_guide", {});
+  expect(guide.error).toBe(false);
+
+  const reqList = await callTool("list_requests", { household: "home" });
+  expect(reqList.error).toBe(false);
+  expect((reqList.data.requests as { id: string }[]).some((r) => r.id === req.id)).toBe(true);
+
+  const wDraft = await callTool("create_draft", {
+    household: "home",
+    record_type: "workout",
+    content: {
+      external_id: "client:weekly-upper-a",
+      name: "Weekly Upper A",
+      segments: [
+        {
+          id: "seg-1",
+          kind: "straight_sets",
+          items: [{ id: "item-1", type: "weight", exerciseId: "erv-weight-exercise-bench-v1", prescription: { setCount: 3, targetReps: 8 } }],
+        },
+      ],
+    },
+  });
+  expect(wDraft.error).toBe(false);
+  const wDraftId = String(wDraft.data.id);
+
+  const program = {
+    name: "Agent Weekly Plan",
+    weekly_schedule: [
+      { dayOfWeek: 1, blocks: [{ id: "b1", kind: "workout", workoutId: "weekly-upper-a", title: "Weekly Upper A" }] },
+      { dayOfWeek: 2, blocks: [] },
+      { dayOfWeek: 3, blocks: [{ id: "b2", kind: "workout", workoutId: "weekly-upper-a", title: "Weekly Upper A" }] },
+      { dayOfWeek: 4, blocks: [] },
+      { dayOfWeek: 5, blocks: [] },
+      { dayOfWeek: 6, blocks: [] },
+      { dayOfWeek: 7, blocks: [] },
+    ],
+  };
+
+  const checked = await callTool("check_program", { household: "home", program });
+  expect(checked.error).toBe(false);
+  expect(checked.data.valid).toBe(true);
+  expect((checked.data.referenced_pending_drafts as { draft_id: string }[])[0]?.draft_id).toBe(wDraftId);
+
+  const pDraft = await callTool("create_draft", {
+    household: "home",
+    record_type: "program",
+    content: program,
+  });
+  expect(pDraft.error).toBe(false);
+  const pDraftId = String(pDraft.data.id);
+
+  const done = await callTool("complete_request", {
+    household: "home",
+    request_id: req.id,
+    fulfilled_draft_id: pDraftId,
+  });
+  expect(done.error).toBe(false);
+  expect(done.data.status).toBe("fulfilled");
+
+  const waiting = await agentDrafts();
+  const refs = pendingWorkoutDraftRefs(waiting, find);
+  expect(refs.some((r) => r.draftId === wDraftId && r.workoutId === "weekly-upper-a")).toBe(true);
+
+  const pRow = waiting.find((d) => d.id === pDraftId)!;
+  expect(proposedProgram(pRow, find)?.name).toBe("Agent Weekly Plan");
+
+  await approveProgramWithPendingWorkouts(pRow, [wDraftId], find, { makeActive: true });
+  await theApp().store.refresh();
+  expect(theApp().store.all("program").some((p) => p.name === "Agent Weekly Plan")).toBe(true);
+  expect(theApp().store.all("workout").some((w) => w.external_id === "client:weekly-upper-a")).toBe(true);
+
+  const dismissed = await createCoachRequest({ kind: "workout_create", prompt: "Test dismiss" });
+  expect((await updateCoachRequestStatus(dismissed.id, "dismissed")).status).toBe("dismissed");
 });
 
 const count = async () => (await send<{ workouts?: Row[]; items?: Row[]; records?: Row[] }>(`${home}/workouts`).then((r) => Object.values(r).find(Array.isArray) as Row[])).length;

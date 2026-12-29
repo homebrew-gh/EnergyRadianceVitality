@@ -1,0 +1,513 @@
+import { completeAi } from "./aiClient";
+import { equipmentForReview, profileForReview } from "./aiContext";
+import { buildLiftFacts, buildWeeklySetsByMuscle, buildWeeklyTraining } from "./coachFacts";
+import type { BodyWeightUnit } from "./fitnessEquipment";
+import { ISO_WEEK_DAYS, type FitnessProgram } from "./programTraining";
+import type { TrainingContextBundleInput } from "./trainingContextBundle";
+import { addDays, formatIsoDate } from "./trainingHistory";
+import {
+  parseWorkoutImportEnvelope,
+  workoutImportHasErrors,
+  type WorkoutImportCatalogs,
+} from "./workoutImport";
+import { buildWorkoutPreview } from "./workoutPreview";
+import { validateWorkoutProposal } from "./workoutProposalCheck";
+import { segmentItems, type Workout } from "./workoutTraining";
+
+const AI_META_PREFIX = "erv-ai-draft-meta:";
+
+export type AiDraftMeta = {
+  modelId: string;
+  promptVersion: string;
+  generatedAtIso: string;
+  sourceLabel: string;
+  rationale?: string[];
+  changes?: string[];
+};
+
+export function readAiDraftMeta(workoutId: string): AiDraftMeta | null {
+  try {
+    const raw = window.localStorage.getItem(`${AI_META_PREFIX}${workoutId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<AiDraftMeta>;
+    if (!parsed.modelId || !parsed.sourceLabel) return null;
+    return {
+      modelId: parsed.modelId,
+      promptVersion: parsed.promptVersion ?? "",
+      generatedAtIso: parsed.generatedAtIso ?? "",
+      sourceLabel: parsed.sourceLabel,
+      rationale: Array.isArray(parsed.rationale) ? parsed.rationale : [],
+      changes: Array.isArray(parsed.changes) ? parsed.changes : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeAiDraftMeta(workoutId: string, meta: AiDraftMeta): void {
+  try {
+    window.localStorage.setItem(`${AI_META_PREFIX}${workoutId}`, JSON.stringify(meta));
+  } catch {
+    // Non-critical web-only sidecar.
+  }
+}
+
+export function clearAiDraftMeta(workoutId: string): void {
+  try {
+    window.localStorage.removeItem(`${AI_META_PREFIX}${workoutId}`);
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+export type AuthoringContextBundle = {
+  context: Record<string, unknown>;
+  json: string;
+  byteLength: number;
+};
+
+function stripJsonFence(raw: string): string {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  return (match ? match[1]! : trimmed).trim();
+}
+
+function collectSubjectIds(workout: Workout | null | undefined): {
+  exerciseIds: Set<string>;
+  stretchIds: Set<string>;
+  cardioIds: Set<string>;
+} {
+  const exerciseIds = new Set<string>();
+  const stretchIds = new Set<string>();
+  const cardioIds = new Set<string>();
+  if (!workout) return { exerciseIds, stretchIds, cardioIds };
+  for (const seg of workout.segments) {
+    for (const item of segmentItems(seg)) {
+      if (item.type === "weight") {
+        exerciseIds.add(item.exerciseId);
+        for (const alt of item.alternativeExerciseIds ?? []) exerciseIds.add(alt);
+      } else if (item.type === "mobility") {
+        stretchIds.add(item.mobility.catalogId);
+      } else if (item.type === "cardio") {
+        cardioIds.add(item.cardio.activity);
+      }
+    }
+  }
+  return { exerciseIds, stretchIds, cardioIds };
+}
+
+function toBundle(context: Record<string, unknown>): AuthoringContextBundle {
+  const json = JSON.stringify(context);
+  return {
+    context,
+    json,
+    byteLength: new TextEncoder().encode(json).length,
+  };
+}
+
+/**
+ * Compact workout-authoring context with valid catalog IDs, equipment, profile, and lift facts.
+ * Stays well below the server's 64 KiB cap.
+ */
+export function buildWorkoutAuthoringContext(
+  input: TrainingContextBundleInput,
+  options: { subjectWorkout?: Workout | null; todayIso?: string } = {},
+): AuthoringContextBundle {
+  const unit: BodyWeightUnit = input.equipmentUnit ?? "LB";
+  const today = options.todayIso ?? formatIsoDate(new Date());
+  const enabledPacks = new Set(input.equipment.enabledWeightExercisePackIds ?? []);
+  const used = collectSubjectIds(options.subjectWorkout);
+
+  const exercises = input.exercises
+    .filter((ex) => {
+      if (used.exerciseIds.has(ex.id)) return true;
+      if (ex.exercisePackId && !enabledPacks.has(ex.exercisePackId)) return false;
+      return true;
+    })
+    .slice(0, 140)
+    .map((ex) => ({
+      id: ex.id,
+      name: ex.name,
+      muscle: ex.muscleGroup,
+      eq: ex.equipment,
+    }));
+
+  const stretches = input.stretchCatalog
+    .filter((s, idx) => used.stretchIds.has(s.id) || idx < 45)
+    .map((s) => ({
+      id: s.id,
+      name: s.name,
+      cat: s.category,
+    }));
+
+  const cardio = input.cardioCatalog.map((c) => ({
+    id: c.id,
+    name: c.displayName,
+  }));
+
+  const lifts = buildLiftFacts({
+    weightLogs: input.weightLogs ?? [],
+    exercises: input.exercises,
+    workouts: input.workouts,
+    unit,
+    today,
+    liftLimit: 12,
+    sessionsPerLift: 3,
+  });
+
+  const context: Record<string, unknown> = {
+    ervTrainingContextVersion: 1,
+    contextLevel: "STANDARD",
+    units: { weight: unit === "KG" ? "kg" : "lb", storageWeight: "kg" },
+    today,
+    profile: profileForReview(input.profile),
+    equipment: equipmentForReview(input.equipment, unit),
+    savedWorkouts: input.workouts.slice(0, 20).map((w) => ({ id: w.id, name: w.name, tags: w.tags ?? [] })),
+    liftTrends: lifts,
+    catalogs: {
+      exercises,
+      stretches,
+      cardio,
+    },
+  };
+
+  let bundle = toBundle(context);
+  if (bundle.byteLength > 55_000) {
+    // Trim recent lift sessions first so catalog IDs stay intact.
+    const slim = {
+      ...context,
+      liftTrends: lifts.slice(0, 6),
+    };
+    bundle = toBundle(slim);
+  }
+  return bundle;
+}
+
+/** Compact weekly-plan authoring context listing only saved workouts (with ids) and volume/schedule signals. */
+export function buildPlanAuthoringContext(
+  input: TrainingContextBundleInput,
+  activeProgram: FitnessProgram | null,
+  options: { todayIso?: string } = {},
+): AuthoringContextBundle {
+  const unit: BodyWeightUnit = input.equipmentUnit ?? "LB";
+  const today = options.todayIso ?? formatIsoDate(new Date());
+  const periodStart = addDays(today, -27);
+  const exById = new Map(input.exercises.map((e) => [e.id, e]));
+
+  const savedWorkouts = input.workouts.map((w) => {
+    const preview = buildWorkoutPreview(w.segments, {
+      exercises: input.exercises,
+      stretchCatalog: input.stretchCatalog,
+      cardioCatalog: input.cardioCatalog,
+      cardioRoutines: input.cardioRoutines,
+    });
+    const muscles = new Set<string>();
+    for (const seg of w.segments) {
+      for (const item of segmentItems(seg)) {
+        if (item.type === "weight") {
+          const mg = exById.get(item.exerciseId)?.muscleGroup;
+          if (mg) muscles.add(mg);
+        }
+      }
+    }
+    return {
+      id: w.id,
+      name: w.name,
+      tags: w.tags ?? [],
+      estimatedMinutes: Math.ceil(preview.estimatedSeconds / 60),
+      muscleGroups: [...muscles],
+    };
+  });
+
+  const context: Record<string, unknown> = {
+    ervTrainingContextVersion: 1,
+    contextLevel: "STANDARD",
+    units: { weight: unit === "KG" ? "kg" : "lb" },
+    today,
+    profile: profileForReview(input.profile),
+    equipment: equipmentForReview(input.equipment, unit),
+    savedWorkouts,
+    activeProgram: activeProgram
+      ? {
+          id: activeProgram.id,
+          name: activeProgram.name,
+          days: activeProgram.weeklySchedule.map((d) => ({
+            dayOfWeek: d.dayOfWeek,
+            workoutIds: d.blocks
+              .filter((b) => b.kind === "workout" && b.workoutId)
+              .map((b) => b.workoutId!),
+          })),
+        }
+      : null,
+    weeklyTraining: buildWeeklyTraining({
+      weightLogs: input.weightLogs ?? [],
+      cardioLogs: input.cardioLogs ?? [],
+      today,
+      periodStart,
+      plannedDaysPerWeek: input.profile.typicalTrainingDaysPerWeek ?? null,
+    }),
+    weeklySetsByMuscle: buildWeeklySetsByMuscle({
+      weightLogs: input.weightLogs ?? [],
+      exercises: input.exercises,
+      today,
+      periodStart,
+    }),
+  };
+
+  return toBundle(context);
+}
+
+export type MapleWorkoutResult = {
+  workout: Workout;
+  rationale: string[];
+  changes: string[];
+  warnings: string[];
+  model: string;
+  promptVersion: string;
+  generatedAtIso: string;
+};
+
+function readStringArray(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((x): x is string => typeof x === "string" && x.trim().length > 0).map((s) => s.trim());
+}
+
+export function parseMapleWorkoutResponse(
+  rawText: string,
+  catalogs: WorkoutImportCatalogs,
+  options: {
+    expectedWorkoutId?: string;
+    equipment: TrainingContextBundleInput["equipment"];
+  },
+): { ok: true; workout: Workout; rationale: string[]; changes: string[]; warnings: string[] } | { ok: false; errors: string[] } {
+  const cleaned = stripJsonFence(rawText);
+  let rawObj: Record<string, unknown> | null = null;
+  try {
+    const parsed = JSON.parse(cleaned);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      rawObj = parsed as Record<string, unknown>;
+    }
+  } catch {
+    return { ok: false, errors: ["Model response was not valid JSON."] };
+  }
+  if (!rawObj) {
+    return { ok: false, errors: ["Model response must be a JSON object."] };
+  }
+
+  const envelope = parseWorkoutImportEnvelope(cleaned, catalogs);
+  if (workoutImportHasErrors(envelope.issues) || envelope.workouts.length === 0) {
+    const msgs = envelope.issues
+      .filter((i) => i.severity === "error")
+      .map((i) => (i.path ? `${i.path}: ${i.message}` : i.message));
+    return { ok: false, errors: msgs.length ? msgs : ["Response did not contain a valid workout."] };
+  }
+
+  const workout = envelope.workouts[0]!;
+  if (options.expectedWorkoutId && workout.id !== options.expectedWorkoutId) {
+    return {
+      ok: false,
+      errors: [`workouts[0].id must equal "${options.expectedWorkoutId}" (got "${workout.id}").`],
+    };
+  }
+
+  const check = validateWorkoutProposal(workout as unknown as Record<string, unknown>, {
+    ...catalogs,
+    equipment: options.equipment.equipment,
+    gymMembership: options.equipment.gymMembership,
+    enabledWeightExercisePackIds: options.equipment.enabledWeightExercisePackIds,
+  });
+  if (check.errors.length > 0) {
+    return {
+      ok: false,
+      errors: check.errors.map((e) => (e.path ? `${e.path}: ${e.message}` : e.message)),
+    };
+  }
+
+  const rationale = readStringArray(rawObj.rationale);
+  const changes = readStringArray(rawObj.changes);
+  const warnings = [
+    ...envelope.issues.filter((i) => i.severity === "warning").map((i) => i.message),
+    ...check.warnings.map((w) => w.message),
+  ];
+  return { ok: true, workout, rationale, changes, warnings };
+}
+
+export async function runMapleWorkoutSuggestion(options: {
+  task: "workout_suggest_changes" | "workout_generate";
+  context: Record<string, unknown>;
+  subjectWorkout?: Workout | null;
+  userPrompt: string;
+  modelId?: string;
+  catalogs: WorkoutImportCatalogs;
+  equipment: TrainingContextBundleInput["equipment"];
+  onStatus?: (message: string) => void;
+}): Promise<MapleWorkoutResult> {
+  const subject = options.subjectWorkout ? { workout: options.subjectWorkout } : undefined;
+  let prompt = options.userPrompt.trim();
+  let lastErrors: string[] = [];
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    options.onStatus?.(attempt === 0 ? "Asking Maple…" : "Fixing validation issues and retrying once…");
+    const completion = await completeAi({
+      task: options.task,
+      model_id: options.modelId || undefined,
+      context: options.context,
+      subject,
+      user_prompt: prompt,
+      response_format: "json",
+    });
+    const parsed = parseMapleWorkoutResponse(completion.content, options.catalogs, {
+      expectedWorkoutId: options.task === "workout_suggest_changes" ? options.subjectWorkout?.id : undefined,
+      equipment: options.equipment,
+    });
+    if (parsed.ok) {
+      return {
+        workout:
+          options.task === "workout_generate"
+            ? { ...parsed.workout, sourceLabel: parsed.workout.sourceLabel ?? "AI · Maple" }
+            : parsed.workout,
+        rationale: parsed.rationale,
+        changes: parsed.changes,
+        warnings: parsed.warnings,
+        model: completion.model,
+        promptVersion: completion.prompt_version,
+        generatedAtIso: new Date().toISOString(),
+      };
+    }
+    lastErrors = parsed.errors;
+    prompt = `${options.userPrompt.trim()}\n\nYour previous JSON had these validation errors. Fix all of them and reply with the corrected JSON object only:\n- ${parsed.errors.join("\n- ")}`.slice(0, 2000);
+  }
+
+  throw new Error(`Could not produce a valid workout: ${lastErrors.join(" · ")}`);
+}
+
+export type MaplePlanResult = {
+  program: FitnessProgram;
+  rationale: string[];
+  dayNotes: Record<number, string>;
+  warnings: string[];
+  model: string;
+  promptVersion: string;
+  generatedAtIso: string;
+};
+
+export function parseMaplePlanResponse(
+  rawText: string,
+  savedWorkouts: Workout[],
+  fallbackProgram?: FitnessProgram | null,
+): { ok: true; program: FitnessProgram; rationale: string[]; dayNotes: Record<number, string>; warnings: string[] } | { ok: false; errors: string[] } {
+  const cleaned = stripJsonFence(rawText);
+  let raw: Record<string, unknown> | null = null;
+  try {
+    const parsed = JSON.parse(cleaned);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      raw = parsed as Record<string, unknown>;
+    }
+  } catch {
+    return { ok: false, errors: ["Model response was not valid JSON."] };
+  }
+  if (!raw || !Array.isArray(raw.days)) {
+    return { ok: false, errors: ["Response must include a days array with 7 days (dayOfWeek 1..7)."] };
+  }
+
+  const byId = new Map(savedWorkouts.map((w) => [w.id, w]));
+  const warnings: string[] = [];
+  const dayNotes: Record<number, string> = {};
+  const byDay = new Map<number, string[]>();
+
+  for (const d of raw.days) {
+    if (!d || typeof d !== "object") continue;
+    const obj = d as Record<string, unknown>;
+    const dow = typeof obj.dayOfWeek === "number" ? Math.round(obj.dayOfWeek) : 0;
+    if (dow < 1 || dow > 7) continue;
+    if (typeof obj.note === "string" && obj.note.trim()) dayNotes[dow] = obj.note.trim();
+    const rawIds = Array.isArray(obj.workoutIds) ? obj.workoutIds : [];
+    const validIds: string[] = [];
+    for (const id of rawIds) {
+      if (typeof id !== "string") continue;
+      if (byId.has(id)) {
+        validIds.push(id);
+      } else {
+        warnings.push(`Dropped unknown workout id "${id}" on day ${dow}.`);
+      }
+    }
+    byDay.set(dow, validIds);
+  }
+
+  const totalValid = [...byDay.values()].reduce((sum, list) => sum + list.length, 0);
+  if (totalValid === 0) {
+    return { ok: false, errors: ["Suggested plan had no valid workoutIds matching your saved workouts."] };
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const program: FitnessProgram = {
+    id: fallbackProgram?.id ?? crypto.randomUUID(),
+    name: typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : fallbackProgram?.name ?? "Weekly Plan",
+    description:
+      typeof raw.description === "string" && raw.description.trim()
+        ? raw.description.trim()
+        : fallbackProgram?.description ?? null,
+    sourceLabel: "AI · Maple",
+    weeklySchedule: ISO_WEEK_DAYS.map((day) => ({
+      dayOfWeek: day.value,
+      blocks: (byDay.get(day.value) ?? []).map((wid, idx) => ({
+        id: `ai-d${day.value}-${idx + 1}`,
+        kind: "workout" as const,
+        workoutId: wid,
+        title: byId.get(wid)?.name ?? wid,
+        notes: dayNotes[day.value] ?? null,
+      })),
+    })),
+    createdAtEpochSeconds: fallbackProgram?.createdAtEpochSeconds ?? now,
+    lastModifiedEpochSeconds: now,
+  };
+
+  return {
+    ok: true,
+    program,
+    rationale: readStringArray(raw.rationale),
+    dayNotes,
+    warnings,
+  };
+}
+
+export async function runMaplePlanSuggestion(options: {
+  context: Record<string, unknown>;
+  activeProgram?: FitnessProgram | null;
+  savedWorkouts: Workout[];
+  userPrompt: string;
+  modelId?: string;
+  onStatus?: (message: string) => void;
+}): Promise<MaplePlanResult> {
+  const subject = options.activeProgram ? { program: options.activeProgram } : undefined;
+  let prompt = options.userPrompt.trim();
+  let lastErrors: string[] = [];
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    options.onStatus?.(attempt === 0 ? "Asking Maple for a weekly plan…" : "Fixing plan format and retrying once…");
+    const completion = await completeAi({
+      task: "plan_suggest",
+      model_id: options.modelId || undefined,
+      context: options.context,
+      subject,
+      user_prompt: prompt,
+      response_format: "json",
+    });
+    const parsed = parseMaplePlanResponse(completion.content, options.savedWorkouts, options.activeProgram);
+    if (parsed.ok) {
+      return {
+        program: parsed.program,
+        rationale: parsed.rationale,
+        dayNotes: parsed.dayNotes,
+        warnings: parsed.warnings,
+        model: completion.model,
+        promptVersion: completion.prompt_version,
+        generatedAtIso: new Date().toISOString(),
+      };
+    }
+    lastErrors = parsed.errors;
+    prompt = `${options.userPrompt.trim()}\n\nPrevious response had these errors. Fix them using only savedWorkouts[].id values:\n- ${parsed.errors.join("\n- ")}`.slice(0, 2000);
+  }
+
+  throw new Error(`Could not produce a valid weekly plan: ${lastErrors.join(" · ")}`);
+}

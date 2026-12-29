@@ -19,7 +19,7 @@ const CONTEXT: &[&str] = &[
     "ervTrainingContextVersion", "exportedAtEpochSeconds", "profile", "progressionGuardrails", "snapshot", "equipment", "savedWorkouts",
     "savedWeightRoutines", "savedCardioRoutineNames", "savedStretchRoutineNames", "customExerciseNames", "contextLevel", "units", "today",
     "periodWeeks", "periodStart", "periodEnd", "recentSessionSummaries", "recentExerciseRows", "liftTrends", "weeklyTraining",
-    "weeklySetsByMuscle", "bodyWeight", "wellness",
+    "weeklySetsByMuscle", "bodyWeight", "wellness", "catalogs", "activeProgram",
 ];
 
 /// Where a person was, and pictures. At any depth, however they are spelled.
@@ -55,7 +55,7 @@ pub async fn prepare(s: &State, user: &str, b: &Bytes) -> ApiResult<Call> {
     }
     let subject = m.get("subject").filter(|v| !v.is_null());
     match subject {
-        Some(v) => object(v, &["workout"], "subject")?,
+        Some(v) => object(v, &["workout", "program"], "subject")?,
         None if task == "workout_suggest_changes" => return Err(invalid("subject")),
         None => {}
     }

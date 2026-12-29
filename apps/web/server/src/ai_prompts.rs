@@ -1,6 +1,21 @@
 //! Server-owned coach prompts. The browser cannot replace these.
 
-pub const PROMPT_VERSION: &str = "3";
+pub const PROMPT_VERSION: &str = "4";
+
+const WORKOUT_SCHEMA_GUIDE: &str = "\
+Workout schema (inside ervWorkoutImportVersion: 1 envelope):\n\
+- Use ONLY exerciseId, catalogId (stretch), and cardio.activity values supplied in context.catalogs (or already present in subject.workout). Never invent IDs.\n\
+- Store ALL weights in kilograms (targetWeightKg, weightKg). Convert from pounds using 1 lb = 0.45359237 kg.\n\
+- Segment kinds: straight_sets, superset, circuit, composite, cardio, mobility, interval.\n\
+  Fields: id, kind, title, notes, rounds (>= 1 for superset/circuit), restPolicy ({restBetweenItemsSeconds, restAfterRoundSeconds}), restAfterSeconds, items (array).\n\
+- Item types:\n\
+  - weight: {id, type: \"weight\", exerciseId, alternativeExerciseIds?, prescription: {mode?, setCount?, targetReps?, repRangeMin?, repRangeMax?, targetWeightKg?, targetRir?, durationSeconds?, restBetweenSetsSeconds?, restAfterExerciseSeconds?, sets?: [...]}}\n\
+  - cardio: {id, type: \"cardio\", cardio: {activity, mode?, durationMinutes?, durationSeconds?, legs?}}\n\
+  - mobility: {id, type: \"mobility\", catalogId, holdSeconds?, perSide?}\n\
+  - rest: {id, type: \"rest\", durationSeconds}\n\
+  - note: {id, type: \"note\", text}\n\
+- Warm-up sets: place leading {warmup: true, reps, targetReps, weightKg, targetWeightKg} entries before working sets in prescription.sets, and set setCount to the total length of sets. Only use warm-up sets inside straight_sets segments (supersets and circuits run one set per round without warm-ups or per-lift rest).\n\
+- Respect equipment (when gym access is false, stick to listed home gear), avoidMovementPatterns, typicalSessionMinutes, and style preset hints.";
 
 pub fn system_prompt(task: &str, json_object: bool) -> String {
     let mut prompt = if task == "analysis" && json_object {
@@ -10,30 +25,47 @@ pub fn system_prompt(task: &str, json_object: bool) -> String {
     } else {
         format!(
             "{SHARED_PREAMBLE}\n\
-You only use exercise, stretch, and cardio ids supplied in the context. \
-Do not invent catalog ids."
+You only use exercise, stretch, cardio, and workout ids supplied in the context or subject. \
+Do not invent catalog or workout ids."
         )
     };
     prompt.push_str(match task {
         "analysis" => "",
         "workout_suggest_changes" => {
-            "\n\nThe athlete wants changes to the workout in the subject. \
-Return one full replacement workout inside an ervWorkoutImportVersion 1 envelope. \
-Keep the same workout id. Change only what they asked for and leave other segments alone. \
-Include rationale and changes arrays explaining each edit."
+            "\n\nThe athlete wants changes to subject.workout.\n\
+Return one JSON object with this exact shape:\n\
+{\"ervWorkoutImportVersion\":1,\"workouts\":[<full replacement workout>],\"rationale\":[\"...\"],\"changes\":[\"...\"]}\n\
+Rules:\n\
+- Keep workouts[0].id equal to subject.workout.id.\n\
+- Preserve segment and item id values for everything kept or modified so the UI builds a clean diff.\n\
+- Change only what the athlete asked for and leave untouched segments alone.\n\
+- rationale and changes must be concise string arrays explaining each edit and citing numbers from context where relevant.\n\n"
         }
         "workout_generate" => {
-            "\n\nBuild one new workout from the request and the athlete context. \
-Return an ervWorkoutImportVersion 1 envelope with a new id and sourceLabel \"AI · Maple\". \
-Match the session length and split implied by the profile."
+            "\n\nBuild one new workout from the request and athlete context.\n\
+Return one JSON object with this exact shape:\n\
+{\"ervWorkoutImportVersion\":1,\"workouts\":[<new workout>],\"rationale\":[\"...\"],\"changes\":[\"...\"]}\n\
+Rules:\n\
+- Give the workout a new UUID-style id and set sourceLabel to \"AI · Maple\".\n\
+- Give every segment and item a stable id.\n\
+- Match the session length, primaryGoal, training styles, equipment, and avoidMovementPatterns from context.profile and context.equipment.\n\n"
         }
         "plan_suggest" => {
-            "\n\nSuggest one training week. Return JSON with seven days. \
-Each day lists workout ids that already exist in the context, plus a short note. \
-Do not exceed the profile's sessions per week."
+            "\n\nSuggest one weekly training plan using ONLY workouts in context.savedWorkouts.\n\
+Return one JSON object with this exact shape:\n\
+{\"name\":\"...\",\"description\":\"...\",\"rationale\":[\"...\"],\"days\":[{\"dayOfWeek\":1,\"workoutIds\":[\"<savedWorkouts[].id>\"],\"note\":\"...\"}]}\n\
+Rules:\n\
+- days must contain all 7 days (dayOfWeek 1 = Monday through 7 = Sunday).\n\
+- Use ONLY exact id values from context.savedWorkouts[].id in workoutIds (empty array for rest days).\n\
+- Respect context.profile.typicalTrainingDaysPerWeek (do not exceed it by more than 1 day).\n\
+- Avoid scheduling the exact same workout on consecutive days (including Sunday -> Monday).\n\
+- Consider weeklySetsByMuscle, weeklyTraining, and context.activeProgram if present."
         }
         _ => "",
     });
+    if task == "workout_suggest_changes" || task == "workout_generate" {
+        prompt.push_str(WORKOUT_SCHEMA_GUIDE);
+    }
     if json_object {
         prompt.push_str("\n\nReply with one JSON object only. Do not wrap it in Markdown fences.");
     }
@@ -176,5 +208,19 @@ mod tests {
         let prompt = system_prompt("analysis", false);
         assert!(prompt.contains("## Suggested focus next week"));
         assert!(prompt.contains("liftTrends"));
+    }
+
+    #[test]
+    fn authoring_prompts_name_contracts() {
+        let suggest = system_prompt("workout_suggest_changes", true);
+        assert!(suggest.contains("ervWorkoutImportVersion"));
+        assert!(suggest.contains("subject.workout.id"));
+        assert!(suggest.contains("context.catalogs"));
+        let generate = system_prompt("workout_generate", true);
+        assert!(generate.contains("AI · Maple"));
+        assert!(generate.contains("targetWeightKg"));
+        let plan = system_prompt("plan_suggest", true);
+        assert!(plan.contains("context.savedWorkouts"));
+        assert!(plan.contains("dayOfWeek"));
     }
 }

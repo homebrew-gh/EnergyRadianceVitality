@@ -49,6 +49,8 @@ const CONTEXT_KEYS: &[&str] = &[
     "weeklySetsByMuscle",
     "bodyWeight",
     "wellness",
+    "catalogs",
+    "activeProgram",
 ];
 
 #[derive(Debug, Deserialize)]
@@ -425,7 +427,7 @@ fn validate_subject(task: &str, subject: Option<&Value>) -> Result<(), AppError>
             "Subject must be a JSON object.".into(),
         ));
     };
-    reject_unknown_keys(object, &["workout"], "subject").map_err(AppError::BadRequest)?;
+    reject_unknown_keys(object, &["workout", "program"], "subject").map_err(AppError::BadRequest)?;
     let bytes = serde_json::to_vec(subject)
         .map(|value| value.len())
         .unwrap_or(usize::MAX);

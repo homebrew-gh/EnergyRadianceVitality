@@ -237,5 +237,62 @@ pub fn tools() -> Vec<McpTool> {
             }, "required": ["household", "draft_id"]}),
             route: Arc::new(|a| Ok((Method::DELETE, path(a, &format!("drafts/{}", enc(arg(a, "draft_id")?)), &[])?, None))),
         },
+        McpTool {
+            name: "program_guide",
+            description: "Read this before building or editing a full weekly program: how to pair new workout drafts (external_id client:<id>) with a 7-day weekly_schedule program draft, schema, and examples.",
+            input_schema: json!({"type": "object", "properties": {}}),
+            route: Arc::new(|_| Ok((Method::GET, "/api/v1/program-guide".into(), None))),
+        },
+        McpTool {
+            name: "check_program",
+            description: "Validate a weekly program object (name and 7-day weekly_schedule) against saved workouts, this agent's pending workout drafts, and training profile before saving a draft.",
+            input_schema: json!({"type": "object", "properties": {
+                "household": s("household slug"),
+                "program": {"type": "object", "description": "program object with name and weekly_schedule"},
+            }, "required": ["household", "program"]}),
+            route: Arc::new(|a| {
+                let program = a.get("program").cloned().ok_or("program is required")?;
+                if !program.is_object() {
+                    return Err("program must be an object".into());
+                }
+                Ok((Method::POST, path(a, "drafts/check-program", &[])?, Some(json!({"program": program}))))
+            }),
+        },
+        McpTool {
+            name: "list_requests",
+            description: "List coaching requests and draft feedback queued by the athlete in the web app (defaults to status=open).",
+            input_schema: json!({"type": "object", "properties": {
+                "household": s("household slug"),
+                "status": {"type": "string", "enum": ["open", "fulfilled", "dismissed", "all"]},
+            }, "required": ["household"]}),
+            route: Arc::new(|a| {
+                let mut q = Vec::new();
+                if let Some(status) = a.get("status").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    q.push(format!("status={}", enc(status)));
+                }
+                Ok((Method::GET, path(a, "coach-requests", &q)?, None))
+            }),
+        },
+        McpTool {
+            name: "complete_request",
+            description: "Mark one of the athlete's queued coaching requests as fulfilled after creating or revising a draft for it.",
+            input_schema: json!({"type": "object", "properties": {
+                "household": s("household slug"),
+                "request_id": s("id from list_requests or training_context.open_requests"),
+                "fulfilled_draft_id": s("optional id of the draft that fulfills this request"),
+            }, "required": ["household", "request_id"]}),
+            route: Arc::new(|a| {
+                let mut body = Map::new();
+                body.insert("status".into(), json!("fulfilled"));
+                if let Some(did) = a.get("fulfilled_draft_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    body.insert("fulfilled_draft_id".into(), json!(did));
+                }
+                Ok((
+                    Method::PATCH,
+                    path(a, &format!("coach-requests/{}", enc(arg(a, "request_id")?)), &[])?,
+                    Some(Value::Object(body)),
+                ))
+            }),
+        },
     ]
 }

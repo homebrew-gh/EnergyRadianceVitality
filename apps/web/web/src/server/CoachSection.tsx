@@ -161,11 +161,14 @@ function AgentKeysSection({ chosen }: { chosen: boolean }) {
             <p>The agent connects to this address over MCP, with the key as its bearer token:</p>
             <p className="select-all break-all font-mono text-xs">{`${window.location.origin}/mcp`}</p>
             <p>
-              Ask it to read <code className="font-mono text-xs">coach_guide</code> for training reviews, or{" "}
+              Ask it to read <code className="font-mono text-xs">coach_guide</code> for training reviews,{" "}
               <code className="font-mono text-xs">workout_guide</code> to add or edit workouts (using{" "}
               <code className="font-mono text-xs">training_context</code>,{" "}
               <code className="font-mono text-xs">list_catalog</code>, and{" "}
-              <code className="font-mono text-xs">check_workout</code>).
+              <code className="font-mono text-xs">check_workout</code>), or{" "}
+              <code className="font-mono text-xs">program_guide</code> to build full weekly plans (with{" "}
+              <code className="font-mono text-xs">check_program</code> and{" "}
+              <code className="font-mono text-xs">list_requests</code>).
             </p>
           </div>
         ) : null}

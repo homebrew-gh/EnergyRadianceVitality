@@ -55,15 +55,25 @@ const FORBIDDEN_KEYS: &[&str] = &[
 
 pub fn register(t: &mut RouteTable) {
     t.add(Method::GET, "/workout-guide", Access::Token(Scope::Read), workout_guide_route);
+    t.add(Method::GET, "/program-guide", Access::Token(Scope::Read), program_guide_route);
     t.add(Method::GET, "/households/{slug}/catalog", Access::Token(Scope::Read), catalog_route);
     t.add(Method::GET, "/households/{slug}/training-context", Access::Token(Scope::Read), training_context_route);
     t.add(Method::POST, "/households/{slug}/drafts/check-workout", Access::Token(Scope::Read), check_workout_route);
+    t.add(Method::POST, "/households/{slug}/drafts/check-program", Access::Token(Scope::Read), check_program_route);
 }
 
 async fn workout_guide_route() -> ApiResult<Response> {
     Ok(Json(json!({
         "guide": prompts::workout_guide(),
         "guide_version": prompts::WORKOUT_GUIDE_VERSION,
+    }))
+    .into_response())
+}
+
+async fn program_guide_route() -> ApiResult<Response> {
+    Ok(Json(json!({
+        "guide": prompts::program_guide(),
+        "guide_version": prompts::PROGRAM_GUIDE_VERSION,
     }))
     .into_response())
 }
@@ -526,6 +536,117 @@ fn recent_lifts(
         .collect())
 }
 
+struct PendingWorkoutDraft {
+    draft_id: String,
+    target_id: Option<String>,
+    workout_app_id: Option<String>,
+    name: String,
+    segment_count: usize,
+    note: Option<String>,
+    updated_utc: String,
+    drafted_by: Option<String>,
+}
+
+fn load_pending_workout_drafts(
+    tx: &Transaction<'_>,
+    caller: &Caller,
+    household_id: &str,
+    saved_by_id: &HashMap<String, (String, String, usize)>,
+) -> rusqlite::Result<Vec<PendingWorkoutDraft>> {
+    let tok = if caller.is_person() { None } else { caller.token_id.clone() };
+    let mut stmt = tx.prepare(
+        "SELECT id, target_id, content_json, note, updated_utc, drafted_by
+         FROM drafts
+         WHERE household_id = ?1 AND user_id = ?2 AND record_type = 'workout'
+           AND ((?3 IS NULL) OR (drafted_by_token_id IS ?3))
+         ORDER BY updated_utc DESC, id DESC",
+    )?;
+    let rows = stmt.query_map(params![household_id, caller.user_id, tok], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, Option<String>>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, Option<String>>(3)?,
+            r.get::<_, String>(4)?,
+            r.get::<_, Option<String>>(5)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (draft_id, target_id, content_json, note, updated_utc, drafted_by) = row?;
+        let content: Value = serde_json::from_str(&content_json).unwrap_or(Value::Null);
+        let saved = target_id.as_deref().and_then(|tid| saved_by_id.get(tid));
+        let ext_app_id = content
+            .get("external_id")
+            .and_then(Value::as_str)
+            .and_then(|s| s.strip_prefix("client:"))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let content_id = content
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let workout_app_id = ext_app_id
+            .or(content_id)
+            .or_else(|| saved.map(|(aid, _, _)| aid.clone()));
+        let name = content
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| saved.map(|(_, n, _)| n.clone()))
+            .unwrap_or_default();
+        let segment_count = content
+            .get("segments")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .or_else(|| saved.map(|(_, _, len)| *len))
+            .unwrap_or(0);
+        out.push(PendingWorkoutDraft {
+            draft_id,
+            target_id,
+            workout_app_id,
+            name,
+            segment_count,
+            note,
+            updated_utc,
+            drafted_by,
+        });
+    }
+    Ok(out)
+}
+
+fn latest_coach_review_summary(
+    tx: &Transaction<'_>,
+    st: &State,
+    caller: &Caller,
+    household_id: &str,
+) -> ApiResult<Value> {
+    if !private_allowed(caller) {
+        return Ok(Value::Null);
+    }
+    let Some(rec) = load_visible_own_records(tx, st, caller, household_id, "coach_review", "generated_utc DESC, id DESC")?
+        .into_iter()
+        .next()
+    else {
+        return Ok(Value::Null);
+    };
+    let review = rec.fields.get("review").unwrap_or(&Value::Null);
+    Ok(json!({
+        "period_label": rec.fields.get("period_label").cloned().unwrap_or(Value::Null),
+        "generated_utc": rec.fields.get("generated_utc").cloned().unwrap_or(Value::Null),
+        "model": rec.fields.get("model").cloned().unwrap_or(Value::Null),
+        "weight_unit": rec.fields.get("weight_unit").cloned().unwrap_or(Value::Null),
+        "headline": review.get("headline").cloned().unwrap_or(Value::Null),
+        "next_week": review.get("nextWeek").cloned().unwrap_or_else(|| json!([])),
+        "lift_targets": rec.fields.get("lift_targets").cloned().unwrap_or_else(|| json!([])),
+    }))
+}
+
 async fn training_context_route(
     AxState(s): AxState<State>,
     Extension(ctx): Extension<Ctx>,
@@ -583,7 +704,15 @@ async fn training_context_route(
                 })
                 .collect();
 
-            let workouts: Vec<Value> = load_visible_own_records(tx, &st, &caller, &h.id, "workout", "name ASC, id ASC")?
+            let saved_workout_recs = load_visible_own_records(tx, &st, &caller, &h.id, "workout", "name ASC, id ASC")?;
+            let saved_by_id: HashMap<String, (String, String, usize)> = saved_workout_recs
+                .iter()
+                .map(|r| {
+                    let seg_len = r.fields.get("segments").and_then(Value::as_array).map_or(0, Vec::len);
+                    (r.id.clone(), (app_id(r).to_string(), r.str("name").unwrap_or("").to_string(), seg_len))
+                })
+                .collect();
+            let workouts: Vec<Value> = saved_workout_recs
                 .into_iter()
                 .map(|r| {
                     let segs = r.fields.get("segments").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
@@ -620,6 +749,23 @@ async fn training_context_route(
                 })
                 .collect();
 
+            let open_requests = crate::coach_requests::load_open_requests(tx, &h.id, &caller.user_id)?;
+            let pending_workout_drafts: Vec<Value> = load_pending_workout_drafts(tx, &caller, &h.id, &saved_by_id)?
+                .into_iter()
+                .map(|d| {
+                    json!({
+                        "draft_id": d.draft_id,
+                        "target_id": d.target_id,
+                        "workout_id": d.workout_app_id,
+                        "name": d.name,
+                        "segment_count": d.segment_count,
+                        "note": d.note,
+                        "updated_utc": d.updated_utc,
+                        "drafted_by": d.drafted_by,
+                    })
+                })
+                .collect();
+            let latest_coach_review = latest_coach_review_summary(tx, &st, &caller, &h.id)?;
             let lifts = recent_lifts(tx, &st, &caller, &h.id, &now_utc, &ex_names)?;
 
             Ok(json!({
@@ -640,6 +786,9 @@ async fn training_context_route(
                 "program_strategy": prefs.program_strategy,
                 "workouts": workouts,
                 "programs": programs,
+                "open_requests": open_requests,
+                "pending_workout_drafts": pending_workout_drafts,
+                "latest_coach_review": latest_coach_review,
                 "recent_lifts": lifts,
             }))
         })
@@ -1146,6 +1295,231 @@ async fn check_workout_route(
                 "estimated_minutes": estimated_minutes,
                 "segment_count": segment_count,
                 "item_count": item_count,
+            }))
+        })
+        .await?;
+    Ok(Json(out).into_response())
+}
+
+const PROGRAM_BLOCK_KINDS: &[&str] = &[
+    "workout",
+    "rest",
+    "custom",
+    "weight",
+    "cardio",
+    "stretch_routine",
+    "stretch_catalog",
+    "heat_cold",
+    "flex_training",
+    "other",
+];
+
+async fn check_program_route(
+    AxState(s): AxState<State>,
+    Extension(ctx): Extension<Ctx>,
+    Path(slug): Path<String>,
+    b: Bytes,
+) -> ApiResult<Response> {
+    let caller = ctx.caller()?.clone();
+    let root = json_object(&b)?;
+    let program_obj = match root.get("program") {
+        Some(Value::Object(m)) => m.clone(),
+        Some(_) => return Err(invalid("program")),
+        None => root,
+    };
+    let st = s.clone();
+    let out = s
+        .db
+        .read(move |tx| -> ApiResult<Value> {
+            let h = household_tx(tx, &caller, &slug)?;
+            let saved_workout_recs = load_visible_own_records(tx, &st, &caller, &h.id, "workout", "name ASC, id ASC")?;
+            let mut saved_by_id: HashMap<String, (String, String, usize)> = HashMap::new();
+            let mut saved_by_app_id: HashMap<String, (String, String, usize)> = HashMap::new();
+            for rec in &saved_workout_recs {
+                let aid = app_id(rec).to_string();
+                let name = rec.str("name").unwrap_or("").to_string();
+                let seg_len = rec.fields.get("segments").and_then(Value::as_array).map_or(0, Vec::len);
+                saved_by_id.insert(rec.id.clone(), (aid.clone(), name.clone(), seg_len));
+                saved_by_app_id.insert(aid, (rec.id.clone(), name, seg_len));
+            }
+
+            let pending_drafts = load_pending_workout_drafts(tx, &caller, &h.id, &saved_by_id)?;
+            let mut pending_by_app_id: HashMap<String, &PendingWorkoutDraft> = HashMap::new();
+            let mut pending_by_draft_id: HashMap<String, &PendingWorkoutDraft> = HashMap::new();
+            for d in &pending_drafts {
+                pending_by_draft_id.insert(d.draft_id.clone(), d);
+                if let Some(ref wid) = d.workout_app_id {
+                    pending_by_app_id.entry(wid.clone()).or_insert(d);
+                }
+            }
+
+            let profile = load_visible_own_records(tx, &st, &caller, &h.id, "training_profile", "updated_utc DESC, id DESC")?
+                .into_iter()
+                .next()
+                .and_then(|r| r.fields.get("profile").and_then(Value::as_object).cloned());
+            let typical_days = profile.as_ref().and_then(|p| p.get("typicalTrainingDaysPerWeek")).and_then(as_pos_int);
+
+            let mut errors = Vec::new();
+            let mut warnings = Vec::new();
+            scan_forbidden_keys(&Value::Object(program_obj.clone()), "", &mut errors);
+
+            match program_obj.get("name").and_then(Value::as_str).map(str::trim) {
+                Some(n) if !n.is_empty() && n.chars().count() <= 200 => {}
+                Some(n) if n.chars().count() > 200 => push_err(&mut errors, "name", "Program name must be at most 200 characters."),
+                _ => push_err(&mut errors, "name", "Program name is required."),
+            }
+
+            let mut seen_days: BTreeSet<i64> = BTreeSet::new();
+            let mut scheduled_days: BTreeSet<i64> = BTreeSet::new();
+            let mut day_workouts: BTreeMap<i64, Vec<String>> = BTreeMap::new();
+            let mut referenced_workout_ids: BTreeSet<String> = BTreeSet::new();
+            let mut referenced_pending_map: BTreeMap<String, Value> = BTreeMap::new();
+            let mut total_workout_blocks: usize = 0;
+
+            let schedule_val = match program_obj.get("weekly_schedule") {
+                Some(v) => Some(v),
+                None if program_obj.contains_key("weeklySchedule") => {
+                    push_err(&mut errors, "weekly_schedule", "Use snake_case 'weekly_schedule' instead of 'weeklySchedule'.");
+                    None
+                }
+                None => {
+                    push_err(&mut errors, "weekly_schedule", "weekly_schedule must be an array of day objects.");
+                    None
+                }
+            };
+
+            if let Some(val) = schedule_val {
+                match val.as_array() {
+                    None => push_err(&mut errors, "weekly_schedule", "weekly_schedule must be an array."),
+                    Some(days) => {
+                        for (di, day_val) in days.iter().enumerate() {
+                            let dp = format!("weekly_schedule[{di}]");
+                            let Some(day) = day_val.as_object() else {
+                                push_err(&mut errors, &dp, "Each day entry must be an object.");
+                                continue;
+                            };
+                            let dow = match day.get("dayOfWeek").and_then(as_pos_int) {
+                                Some(n) if (1..=7).contains(&n) => {
+                                    if !seen_days.insert(n) {
+                                        push_err(&mut errors, format!("{dp}.dayOfWeek"), format!("Duplicate dayOfWeek {n}."));
+                                        continue;
+                                    }
+                                    n
+                                }
+                                _ => {
+                                    push_err(&mut errors, format!("{dp}.dayOfWeek"), "dayOfWeek must be an integer from 1 (Monday) to 7 (Sunday).");
+                                    continue;
+                                }
+                            };
+                            let Some(blocks) = day.get("blocks").and_then(Value::as_array) else {
+                                push_err(&mut errors, format!("{dp}.blocks"), "blocks must be an array.");
+                                continue;
+                            };
+                            let mut seen_on_day: BTreeSet<String> = BTreeSet::new();
+                            for (bi, block_val) in blocks.iter().enumerate() {
+                                let bp = format!("{dp}.blocks[{bi}]");
+                                let Some(block) = block_val.as_object() else {
+                                    push_err(&mut errors, &bp, "Block must be an object.");
+                                    continue;
+                                };
+                                if block.get("id").and_then(Value::as_str).map(str::trim).is_none_or(str::is_empty) {
+                                    push_warn(&mut warnings, format!("{bp}.id"), "missing_id", "Add a stable id to each block so edits diff cleanly.");
+                                }
+                                let kind = block.get("kind").and_then(Value::as_str).unwrap_or("");
+                                if !PROGRAM_BLOCK_KINDS.contains(&kind) {
+                                    push_err(&mut errors, format!("{bp}.kind"), format!("Unknown block kind '{kind}'."));
+                                    continue;
+                                }
+                                if kind != "workout" && kind != "rest" {
+                                    push_warn(&mut warnings, format!("{bp}.kind"), "planner_visibility", "The web Planner currently displays 'workout' blocks; other block kinds remain stored in the schedule.");
+                                }
+                                if kind != "workout" {
+                                    continue;
+                                }
+                                total_workout_blocks += 1;
+                                scheduled_days.insert(dow);
+                                let wid = block.get("workoutId").and_then(Value::as_str).map(str::trim).unwrap_or("");
+                                if wid.is_empty() {
+                                    push_err(&mut errors, format!("{bp}.workoutId"), "workoutId is required for workout blocks.");
+                                    continue;
+                                }
+                                if let Some((_, name, seg_len)) = saved_by_app_id.get(wid) {
+                                    referenced_workout_ids.insert(wid.to_string());
+                                    if *seg_len == 0 {
+                                        push_warn(&mut warnings, format!("{bp}.workoutId"), "empty_workout", format!("Saved workout '{name}' has no segments yet."));
+                                    }
+                                } else if let Some((aid, name, _)) = saved_by_id.get(wid).filter(|(aid, _, _)| aid != wid) {
+                                    push_err(&mut errors, format!("{bp}.workoutId"), format!("Use workout app_id '{aid}' for '{name}' instead of its server record id."));
+                                    continue;
+                                } else if let Some(draft) = pending_by_app_id.get(wid) {
+                                    referenced_workout_ids.insert(wid.to_string());
+                                    referenced_pending_map.entry(draft.draft_id.clone()).or_insert_with(|| {
+                                        json!({
+                                            "draft_id": draft.draft_id,
+                                            "workout_id": wid,
+                                            "name": draft.name,
+                                        })
+                                    });
+                                    if draft.segment_count == 0 {
+                                        push_warn(&mut warnings, format!("{bp}.workoutId"), "empty_workout", format!("Pending workout draft '{}' has no segments yet.", draft.name));
+                                    }
+                                } else if pending_by_draft_id.contains_key(wid) {
+                                    push_err(&mut errors, format!("{bp}.workoutId"), "Do not use a draft id as workoutId; set external_id: \"client:<id>\" on the workout draft and reference <id>.");
+                                    continue;
+                                } else {
+                                    push_err(&mut errors, format!("{bp}.workoutId"), format!("Unknown workoutId '{wid}'. Use a saved workout app_id or a pending workout draft's client id."));
+                                    continue;
+                                }
+
+                                if !seen_on_day.insert(wid.to_string()) {
+                                    push_warn(&mut warnings, format!("{bp}.workoutId"), "duplicate_workout_on_day", format!("Workout '{wid}' is scheduled more than once on day {dow}."));
+                                }
+                                day_workouts.entry(dow).or_default().push(wid.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+
+            let planned_days = scheduled_days.len() as i64;
+            let rest_days = (7 - planned_days).max(0);
+            if total_workout_blocks == 0 && errors.is_empty() {
+                push_warn(&mut warnings, "weekly_schedule", "empty_schedule", "This weekly plan has no workout blocks scheduled.");
+            }
+            for (d1, d2) in [(1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 1)] {
+                let s1: BTreeSet<&str> = day_workouts.get(&d1).into_iter().flatten().map(String::as_str).collect();
+                let s2: BTreeSet<&str> = day_workouts.get(&d2).into_iter().flatten().map(String::as_str).collect();
+                for wid in s1.intersection(&s2) {
+                    push_warn(&mut warnings, "weekly_schedule", "consecutive_repeat", format!("Workout '{wid}' is scheduled on consecutive days ({d1} and {d2})."));
+                }
+            }
+            if let Some(target_days) = typical_days {
+                if planned_days > target_days + 1 {
+                    push_warn(
+                        &mut warnings,
+                        "weekly_schedule",
+                        "profile_alignment",
+                        format!("Planned training days ({planned_days}) exceed typicalTrainingDaysPerWeek ({target_days}) by more than 1 day."),
+                    );
+                } else if target_days >= 2 && planned_days < target_days - 1 {
+                    push_warn(
+                        &mut warnings,
+                        "weekly_schedule",
+                        "profile_alignment",
+                        format!("Planned training days ({planned_days}) are fewer than typicalTrainingDaysPerWeek ({target_days}) by more than 1 day."),
+                    );
+                }
+            }
+
+            Ok(json!({
+                "valid": errors.is_empty(),
+                "errors": errors,
+                "warnings": warnings,
+                "planned_days": planned_days,
+                "rest_days": rest_days,
+                "total_workout_blocks": total_workout_blocks,
+                "referenced_workout_ids": referenced_workout_ids.into_iter().collect::<Vec<_>>(),
+                "referenced_pending_drafts": referenced_pending_map.into_values().collect::<Vec<_>>(),
             }))
         })
         .await?;

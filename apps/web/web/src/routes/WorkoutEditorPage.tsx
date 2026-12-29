@@ -41,7 +41,24 @@ import { useTraining } from "../lib/trainingData";
 import { useTrainingHistory } from "../lib/trainingHistoryData";
 import { buildTrainingSnapshot, snapshotHasData } from "../lib/trainingSnapshot";
 import { useTrainingProfile } from "../lib/trainingProfileData";
+import { AskCoachModal } from "../components/AskCoachModal";
 import { RowMenu } from "../components/workoutEditor/RowMenu";
+import { useCoachMode } from "../hooks/useCoachMode";
+import { usePendingApprovals } from "../hooks/usePendingApprovals";
+import {
+  clearAiDraftMeta,
+  readAiDraftMeta,
+  writeAiDraftMeta,
+  type AiDraftMeta,
+} from "../lib/aiAuthoring";
+import {
+  applyCoachTargetToPrescription,
+  evaluateBuilderCoachChecks,
+  parseCoachTargetPrescription,
+  parseLatestCoachReview,
+} from "../lib/coachBuilderSignals";
+import type { CoachLiftTarget } from "../lib/coachReviewSync";
+import type { TrainingContextBundleInput } from "../lib/trainingContextBundle";
 import type { WeightExercisePickerFilter } from "../lib/weightExerciseAvailability";
 import { exerciseLabel } from "../lib/weightTraining";
 import { useWeightLoadUnit } from "../lib/weightLoadUnit";
@@ -245,11 +262,26 @@ export function NewWorkoutRedirect() {
  */
 export function WorkoutEditorPage() {
   const { workoutId = "" } = useParams();
-  const { workouts, workoutVersions, exercises, catalogs, cardioRoutines, loading, saving, error, saveWorkouts, reload } = useTraining();
-  const { equipment, enabledWeightExercisePackIds } = useEquipment();
-  const { weightLogs, cardioLogs, lastLoadedAt } = useTrainingHistory();
+  const {
+    workouts,
+    workoutVersions,
+    exercises,
+    catalogs,
+    routines,
+    stretchRoutines,
+    cardioRoutines,
+    loading,
+    saving,
+    error,
+    saveWorkouts,
+    reload,
+  } = useTraining();
+  const { equipment, gymMembership, enabledWeightExercisePackIds } = useEquipment();
+  const { weightLogs, cardioLogs, relayRecords, lastLoadedAt } = useTrainingHistory();
   const [weightLoadUnit] = useWeightLoadUnit();
   const { drafts, updateDrafts, loads, unsent } = useWorkoutDrafts();
+  const coachMode = useCoachMode();
+  const pendingApprovals = usePendingApprovals();
   useFreshWorkouts(reload);
   const navigate = useNavigate();
 
@@ -257,6 +289,26 @@ export function WorkoutEditorPage() {
     () => buildTrainingSnapshot({ weightLogs, cardioLogs, exercises, computedAtMs: lastLoadedAt ?? Date.now() }),
     [weightLogs, cardioLogs, exercises, lastLoadedAt],
   );
+  const latestCoachReview = useMemo(
+    () => parseLatestCoachReview(relayRecords, exercises),
+    [relayRecords, exercises],
+  );
+  const coachTargets = useMemo(() => {
+    if (!latestCoachReview || latestCoachReview.isStale || latestCoachReview.byExerciseId.size === 0) {
+      return undefined;
+    }
+    const map = new Map<string, { target: CoachLiftTarget; weightUnit: "lb" | "kg" }>();
+    for (const [exId, target] of latestCoachReview.byExerciseId) {
+      map.set(exId, { target, weightUnit: latestCoachReview.weightUnit });
+    }
+    return map;
+  }, [latestCoachReview]);
+  const [coachOpen, setCoachOpen] = useState(false);
+  const [coachChecksOpen, setCoachChecksOpen] = useState(false);
+  const [aiMeta, setAiMeta] = useState<AiDraftMeta | null>(() => readAiDraftMeta(workoutId));
+  useEffect(() => {
+    setAiMeta(readAiDraftMeta(workoutId));
+  }, [workoutId]);
 
 
   const published = workouts.find((w) => w.id === workoutId);
@@ -663,6 +715,8 @@ export function WorkoutEditorPage() {
     const workout = workoutToPublish(editor.draft, workoutId, published, Math.floor(Date.now() / 1000));
     try {
       await saveWorkouts(upsertWorkout(workouts, workout));
+      clearAiDraftMeta(workoutId);
+      setAiMeta(null);
       // The saved version becomes known with the reload; until then nothing here clashes with it.
       setBaseVersion(null);
       dispatch({ type: "load", name: workout.name, segments: workout.segments });
@@ -693,6 +747,8 @@ export function WorkoutEditorPage() {
 
   const useTheirs = () => {
     showSaved(published, version);
+    clearAiDraftMeta(workoutId);
+    setAiMeta(null);
     setMessage({ tone: "ok", text: "Showing the saved version. Your changes were dropped." });
     if (published) return;
     updateDrafts((prev) => {
@@ -727,9 +783,118 @@ export function WorkoutEditorPage() {
     });
   };
 
+  const applyCoachTargets = () => {
+    if (!coachTargets) return;
+    let applied = 0;
+    const nextSegments = segments.map((seg) => ({
+      ...seg,
+      items: segmentItems(seg).map((item) => {
+        if (item.type !== "weight") return item;
+        const entry = coachTargets.get(item.exerciseId);
+        if (!entry) return item;
+        const parsed = parseCoachTargetPrescription(entry.target.next, entry.weightUnit);
+        if (!parsed) return item;
+        applied += 1;
+        return {
+          ...item,
+          prescription: applyCoachTargetToPrescription(item.prescription, parsed, weightLoadUnit),
+        };
+      }),
+    }));
+    if (applied > 0) {
+      dispatch({ type: "replaceSegments", segments: nextSegments });
+      setMessage({
+        tone: "ok",
+        text: `Applied coach targets to ${applied} ${applied === 1 ? "lift" : "lifts"}. Ctrl+Z undoes it.`,
+      });
+    }
+  };
+
+  const coachChecks = useMemo(
+    () =>
+      segments.length === 0
+        ? { errors: [], warnings: [] }
+        : evaluateBuilderCoachChecks(
+            { id: workoutId, name: name.trim() || "Untitled", segments },
+            {
+              exercises,
+              stretchCatalog: catalogs.stretch,
+              cardioCatalog: catalogs.cardio,
+              cardioRoutines,
+              equipment,
+              gymMembership,
+              enabledWeightExercisePackIds,
+              profile,
+            },
+          ),
+    [
+      workoutId,
+      name,
+      segments,
+      exercises,
+      catalogs.stretch,
+      catalogs.cardio,
+      cardioRoutines,
+      equipment,
+      gymMembership,
+      enabledWeightExercisePackIds,
+      profile,
+    ],
+  );
+  const coachIssueCount = coachChecks.errors.length + coachChecks.warnings.length;
+  const hasCoachLiftMatch = useMemo(
+    () =>
+      Boolean(
+        coachTargets &&
+          segments.some((seg) =>
+            segmentItems(seg).some((item) => item.type === "weight" && coachTargets.has(item.exerciseId)),
+          ),
+      ),
+    [coachTargets, segments],
+  );
+  const bundleInput = useMemo<TrainingContextBundleInput>(
+    () => ({
+      profile,
+      snapshot,
+      equipment: { gymMembership, equipment, enabledWeightExercisePackIds },
+      exercises,
+      stretchCatalog: catalogs.stretch,
+      cardioCatalog: catalogs.cardio,
+      workouts,
+      weightRoutines: routines,
+      cardioRoutines,
+      stretchRoutines,
+      weightLogs,
+      cardioLogs,
+      equipmentUnit: weightLoadUnit,
+    }),
+    [
+      profile,
+      snapshot,
+      gymMembership,
+      equipment,
+      enabledWeightExercisePackIds,
+      exercises,
+      catalogs.stretch,
+      catalogs.cardio,
+      workouts,
+      routines,
+      cardioRoutines,
+      stretchRoutines,
+      weightLogs,
+      cardioLogs,
+      weightLoadUnit,
+    ],
+  );
+  const showCoachButton = coachMode.mapleEnabled || (SERVER && coachMode.coach === "AGENT");
+  const coachButtonLabel = coachMode.coach === "AGENT" && SERVER ? "Ask Agent" : "Suggest Changes";
+  const hasPendingAgentProposal = SERVER && pendingApprovals.workoutTargetAppIds.includes(workoutId);
+
   const discard = () => {
     const what = published ? words("Go back to the published version?", "Go back to the saved version?") : words("Delete this workout? It was never published.", "Delete this workout? It was never saved.");
     if (!window.confirm(`${what} Your ${words("unpublished", "unsaved")} changes are thrown away.`)) return;
+    clearAiDraftMeta(workoutId);
+    setAiMeta(null);
     dispatch({
       type: "load",
       name: published?.name ?? "",
@@ -829,6 +994,16 @@ export function WorkoutEditorPage() {
           ) : (
             <span className="rounded-pill bg-[var(--erv-surface-variant)] px-2 py-0.5 text-muted">Phone Check OK</span>
           )}
+          {coachIssueCount > 0 ? (
+            <button
+              type="button"
+              className="rounded-pill border border-amber-500/70 bg-amber-500/10 px-2 py-0.5 font-semibold text-heading"
+              onClick={() => setCoachChecksOpen((v) => !v)}
+              title="Toggle live equipment, movement, and duration checks"
+            >
+              Coach Check: {coachIssueCount}
+            </button>
+          ) : null}
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <button type="button" className="btn-ghost px-3 py-1 text-xs" onClick={undo} disabled={!canUndo(editor)} title="Undo (Ctrl+Z)">
               Undo
@@ -836,16 +1011,33 @@ export function WorkoutEditorPage() {
             <button type="button" className="btn-ghost px-3 py-1 text-xs" onClick={redo} disabled={!canRedo(editor)} title="Redo (Ctrl+Shift+Z)">
               Redo
             </button>
-            {hasBaseline && segments.some((segment) => segmentItems(segment).some((item) => item.type === "weight")) ? (
+            {(hasBaseline || hasCoachLiftMatch) && segments.some((segment) => segmentItems(segment).some((item) => item.type === "weight")) ? (
               <RowMenu
                 label="Fill in weights"
                 buttonText="Loads"
                 buttonClassName="btn-ghost px-3 py-1 text-xs"
                 actions={[
-                  { label: "Use Baseline Loads", onSelect: () => applyBaseline(0) },
-                  { label: `Baseline + Progress (${progressIncrementLabel})`, onSelect: () => applyBaseline(progressIncrement) },
+                  ...(hasCoachLiftMatch
+                    ? [{ label: "Use Coach Targets", onSelect: applyCoachTargets }]
+                    : []),
+                  ...(hasBaseline
+                    ? [
+                        { label: "Use Baseline Loads", onSelect: () => applyBaseline(0) },
+                        { label: `Baseline + Progress (${progressIncrementLabel})`, onSelect: () => applyBaseline(progressIncrement) },
+                      ]
+                    : []),
                 ]}
               />
+            ) : null}
+            {showCoachButton ? (
+              <button
+                type="button"
+                className="btn-ghost px-3 py-1 text-xs"
+                onClick={() => setCoachOpen(true)}
+                disabled={!loaded}
+              >
+                {coachButtonLabel}
+              </button>
             ) : null}
             {dirty ? (
               <button type="button" className="btn-ghost px-3 py-1 text-xs" onClick={discard}>
@@ -867,6 +1059,99 @@ export function WorkoutEditorPage() {
         ) : null}
         {error && !clash ? <p className="mt-2 text-sm text-[var(--erv-error)]">{error}</p> : null}
       </div>
+
+      {hasPendingAgentProposal ? (
+        <div
+          className="card flex flex-wrap items-center justify-between gap-3 border-l-4 border-[var(--erv-primary)] px-4 py-3 text-sm"
+          role="status"
+        >
+          <span>Your agent has a pending proposal for this workout. Reviewing it first avoids version conflicts.</span>
+          <Link to="/app/approvals" className="btn-ghost text-xs">
+            Review in Approvals
+          </Link>
+        </div>
+      ) : null}
+
+      {aiMeta ? (
+        <div className="card flex flex-wrap items-start justify-between gap-3 border-l-4 border-[var(--erv-primary)] px-4 py-3 text-sm">
+          <div className="min-w-0 space-y-1">
+            <p className="font-semibold text-heading">
+              AI Draft · {aiMeta.sourceLabel}
+            </p>
+            <p className="text-xs text-muted">
+              Generated by {aiMeta.modelId}
+              {aiMeta.promptVersion ? ` · Prompt ${aiMeta.promptVersion}` : ""}. Review before {words("publishing", "saving")}.
+            </p>
+            {aiMeta.rationale && aiMeta.rationale.length > 0 ? (
+              <ul className="list-disc pl-5 text-xs text-muted">
+                {aiMeta.rationale.map((line, i) => (
+                  <li key={i}>{line}</li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            className="btn-ghost px-2 py-1 text-xs"
+            onClick={() => {
+              clearAiDraftMeta(workoutId);
+              setAiMeta(null);
+            }}
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+
+      {coachChecksOpen && coachIssueCount > 0 ? (
+        <div className="card space-y-2 border-l-4 border-amber-500 p-4 text-xs">
+          <div className="flex items-center justify-between">
+            <p className="font-semibold text-heading">Coach Check</p>
+            <button type="button" className="btn-ghost px-2 py-0.5 text-xs" onClick={() => setCoachChecksOpen(false)}>
+              Close
+            </button>
+          </div>
+          <ul className="list-disc space-y-1 pl-5 text-muted">
+            {coachChecks.errors.map((issue, i) => (
+              <li key={`err-${i}`} className="text-error">
+                {issue.path ? <span className="font-mono">{issue.path}: </span> : null}
+                {issue.message}
+              </li>
+            ))}
+            {coachChecks.warnings.map((issue, i) => (
+              <li key={`warn-${i}`}>
+                {issue.path ? <span className="font-mono">{issue.path}: </span> : null}
+                {issue.message}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {latestCoachReview && !latestCoachReview.isStale && (latestCoachReview.headline || latestCoachReview.nextWeek.length > 0) ? (
+        <details className="card px-4 py-3 text-sm">
+          <summary className="cursor-pointer font-medium text-heading">
+            Latest Coach Review
+            <span className="ml-2 text-xs font-normal text-muted">
+              {latestCoachReview.periodLabel}
+              {latestCoachReview.model ? ` · ${latestCoachReview.model}` : ""}
+            </span>
+          </summary>
+          <div className="mt-2 space-y-2 text-xs">
+            {latestCoachReview.headline ? <p className="text-heading">{latestCoachReview.headline}</p> : null}
+            {latestCoachReview.nextWeek.length > 0 ? (
+              <ul className="list-disc space-y-0.5 pl-5 text-muted">
+                {latestCoachReview.nextWeek.map((item, idx) => (
+                  <li key={idx}>
+                    <span className="font-medium text-heading">{item.action}</span>
+                    {item.why ? ` — ${item.why}` : ""}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        </details>
+      ) : null}
 
       {clash ? (
         <WorkoutClash
@@ -1047,6 +1332,7 @@ export function WorkoutEditorPage() {
                   weightFilter={weightFilter}
                   onWeightFilterChange={setWeightFilter}
                   onQuickPick={(kind, id) => pickIntoSegment(segment, kind, id)}
+                  coachTargets={coachTargets}
                 />
               );
             })}
@@ -1102,6 +1388,33 @@ export function WorkoutEditorPage() {
             />
           </div>
         </div>
+      ) : null}
+
+      {coachOpen ? (
+        <AskCoachModal
+          mode="workout_edit"
+          coach={coachMode.coach}
+          mapleEnabled={coachMode.mapleEnabled}
+          settings={coachMode.settings}
+          models={coachMode.models}
+          bundleInput={bundleInput}
+          weightLoadUnit={weightLoadUnit}
+          subjectWorkout={{ id: workoutId, name, segments }}
+          onClose={() => setCoachOpen(false)}
+          onApplyWorkout={(nextWorkout, meta) => {
+            dispatch({
+              type: "load",
+              name: nextWorkout.name,
+              segments: withStableIds(structuredClone(nextWorkout.segments), workoutId),
+            });
+            writeAiDraftMeta(workoutId, meta);
+            setAiMeta(meta);
+            setMessage({
+              tone: "ok",
+              text: `Applied selected AI changes to your draft. Review and click ${words("Publish Changes", "Save Changes")} when ready.`,
+            });
+          }}
+        />
       ) : null}
     </div>
   );

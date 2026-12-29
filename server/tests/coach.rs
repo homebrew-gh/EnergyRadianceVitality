@@ -184,7 +184,7 @@ async fn coach_context_is_what_was_shown() {
     assert!(got.starts_with("event: delta\ndata: Good\ndata: week\n\nevent: delta\ndata:  ✓\n\nevent: done\n"), "{got}");
     assert!(got.contains("\"finishReason\":\"stop\"") && got.contains("\"reasoningChars\":14") && !got.contains("hidden thought"), "{got}");
     let r = w.ts.post("/api/v1/ai/complete", web(&w.owner), &json!({"task": "analysis", "context": {"ervTrainingContextVersion": 1}, "user_prompt": "Hi"})).await;
-    assert_eq!((&r.json["content"], &r.json["model"], &r.json["prompt_version"]), (&json!("Fine."), &json!("m-1"), &json!("3")));
+    assert_eq!((&r.json["content"], &r.json["model"], &r.json["prompt_version"]), (&json!("Fine."), &json!("m-1"), &json!("4")));
     // Nothing of it was kept.
     for t in ["coach_reviews", "drafts", "jobs"] {
         assert_eq!(w.ts.count(&format!("SELECT count(*) FROM {t}")), 0, "{t}");
@@ -342,4 +342,51 @@ async fn another_coach_means_nothing_is_sent() {
     assert_eq!(choose(&w.owner, json!("MAPLE")).await, 200);
     assert_eq!(stream(&w, &w.owner, &question()).await.0, 200);
     assert_eq!(m.seen.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn maple_authoring_accepts_catalogs_and_program_subject() {
+    let (w, _, m) = coached().await;
+    let ts = &w.ts;
+
+    let workout_edit = json!({
+        "task": "workout_suggest_changes",
+        "context": {
+            "ervTrainingContextVersion": 1,
+            "today": "2026-12-28",
+            "catalogs": {"exercises": [{"id": "erv-weight-exercise-bench-v1", "name": "Bench Press"}], "stretches": [], "cardio": []}
+        },
+        "subject": {"workout": {"id": "w-1", "name": "Upper", "segments": []}},
+        "user_prompt": "Make it shorter.",
+        "response_format": "json"
+    });
+    assert_eq!(ts.post("/api/v1/ai/complete", web(&w.owner), &workout_edit).await.code(), 200);
+
+    let workout_gen = json!({
+        "task": "workout_generate",
+        "context": {
+            "ervTrainingContextVersion": 1,
+            "today": "2026-12-28",
+            "catalogs": {"exercises": [{"id": "erv-weight-exercise-squat-v1", "name": "Squat"}], "stretches": [], "cardio": []}
+        },
+        "user_prompt": "45-min lower workout.",
+        "response_format": "json"
+    });
+    assert_eq!(ts.post("/api/v1/ai/complete", web(&w.owner), &workout_gen).await.code(), 200);
+
+    let plan = json!({
+        "task": "plan_suggest",
+        "context": {
+            "ervTrainingContextVersion": 1,
+            "today": "2026-12-28",
+            "savedWorkouts": [{"id": "w-1", "name": "Upper"}],
+            "activeProgram": {"id": "p-1", "name": "Current Week", "days": []}
+        },
+        "subject": {"program": {"id": "p-1", "name": "Current Week", "weeklySchedule": []}},
+        "user_prompt": "Build a 3-day week.",
+        "response_format": "json"
+    });
+    assert_eq!(ts.post("/api/v1/ai/complete", web(&w.owner), &plan).await.code(), 200);
+
+    assert_eq!(m.seen.lock().unwrap().len(), 3);
 }

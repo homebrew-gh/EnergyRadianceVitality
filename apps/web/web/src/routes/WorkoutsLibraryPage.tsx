@@ -2,12 +2,17 @@ import { SERVER, words } from "../lib/backend";
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import clsx from "clsx";
+import { AskCoachModal } from "../components/AskCoachModal";
 import { PageHeader } from "../components/PageHeader";
 import { RoutineFormAlerts } from "../components/RoutineFormAlerts";
 import { WorkoutImportPreviewDialog } from "../components/WorkoutImportPreviewDialog";
 import { RowMenu, type RowMenuAction } from "../components/workoutEditor/RowMenu";
+import { useCoachMode } from "../hooks/useCoachMode";
 import { usePendingApprovals } from "../hooks/usePendingApprovals";
 import { useFreshWorkouts, useWorkoutDrafts } from "../hooks/useWorkoutDrafts";
+import { writeAiDraftMeta } from "../lib/aiAuthoring";
+import { useEquipment } from "../lib/equipmentData";
+import type { TrainingContextBundleInput } from "../lib/trainingContextBundle";
 import { useTraining } from "../lib/trainingData";
 import { useTrainingHistory } from "../lib/trainingHistoryData";
 import { useTrainingProfile } from "../lib/trainingProfileData";
@@ -50,15 +55,31 @@ function rowWorkout(row: WorkoutLibraryRow): Workout {
  */
 export function WorkoutsLibraryPage() {
   const navigate = useNavigate();
-  const { workouts, exercises, catalogs, cardioRoutines, loading, saving, error, workoutLibraryNotice, saveWorkouts, reload } = useTraining();
+  const {
+    workouts,
+    exercises,
+    catalogs,
+    routines,
+    stretchRoutines,
+    cardioRoutines,
+    loading,
+    saving,
+    error,
+    workoutLibraryNotice,
+    saveWorkouts,
+    reload,
+  } = useTraining();
+  const { equipment, gymMembership, enabledWeightExercisePackIds } = useEquipment();
   const { weightLogs, cardioLogs, lastLoadedAt } = useTrainingHistory();
   const { profile } = useTrainingProfile();
   const [weightLoadUnit] = useWeightLoadUnit();
   const { drafts, updateDrafts, removeDraft } = useWorkoutDrafts();
   const pendingApprovals = usePendingApprovals();
+  const coachMode = useCoachMode();
   useFreshWorkouts(reload);
   const [query, setQuery] = useState("");
   const [importOpen, setImportOpen] = useState(false);
+  const [coachOpen, setCoachOpen] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -67,6 +88,42 @@ export function WorkoutsLibraryPage() {
     [weightLogs, cardioLogs, exercises, lastLoadedAt],
   );
   const canProgress = weightLogs.length > 0 || snapshotHasData(snapshot);
+  const bundleInput = useMemo<TrainingContextBundleInput>(
+    () => ({
+      profile,
+      snapshot,
+      equipment: { gymMembership, equipment, enabledWeightExercisePackIds },
+      exercises,
+      stretchCatalog: catalogs.stretch,
+      cardioCatalog: catalogs.cardio,
+      workouts,
+      weightRoutines: routines,
+      cardioRoutines,
+      stretchRoutines,
+      weightLogs,
+      cardioLogs,
+      equipmentUnit: weightLoadUnit,
+    }),
+    [
+      profile,
+      snapshot,
+      gymMembership,
+      equipment,
+      enabledWeightExercisePackIds,
+      exercises,
+      catalogs.stretch,
+      catalogs.cardio,
+      workouts,
+      routines,
+      cardioRoutines,
+      stretchRoutines,
+      weightLogs,
+      cardioLogs,
+      weightLoadUnit,
+    ],
+  );
+  const showCoachButton = coachMode.mapleEnabled || (SERVER && coachMode.coach === "AGENT");
+  const coachButtonLabel = coachMode.coach === "AGENT" && SERVER ? "Ask Agent" : "Create With AI";
 
   const rows = useMemo(() => workoutLibraryRows(workouts, drafts), [workouts, drafts]);
   const shown = useMemo(() => {
@@ -148,6 +205,11 @@ export function WorkoutsLibraryPage() {
             <button type="button" className="btn-ghost text-sm" onClick={() => setImportOpen(true)} disabled={saving}>
               Import
             </button>
+            {showCoachButton ? (
+              <button type="button" className="btn-ghost text-sm" onClick={() => setCoachOpen(true)} disabled={saving}>
+                {coachButtonLabel}
+              </button>
+            ) : null}
             <Link to="/app/workouts/new" className="btn-primary text-sm">
               New Workout
             </Link>
@@ -292,6 +354,33 @@ export function WorkoutsLibraryPage() {
                 : `${words("Published", "Saved")} ${imported.length} imported workouts.`,
             );
             setImportOpen(false);
+          }}
+        />
+      ) : null}
+
+      {coachOpen ? (
+        <AskCoachModal
+          mode="workout_create"
+          coach={coachMode.coach}
+          mapleEnabled={coachMode.mapleEnabled}
+          settings={coachMode.settings}
+          models={coachMode.models}
+          bundleInput={bundleInput}
+          weightLoadUnit={weightLoadUnit}
+          onClose={() => setCoachOpen(false)}
+          onApplyWorkout={(workout, meta) => {
+            const id = workout.id || crypto.randomUUID();
+            writeAiDraftMeta(id, meta);
+            updateDrafts((prev) => ({
+              ...prev,
+              [id]: {
+                id,
+                name: workout.name,
+                segments: workout.segments,
+                savedAtMs: Date.now(),
+              },
+            }));
+            navigate(`/app/workouts/${id}/edit`);
           }}
         />
       ) : null}

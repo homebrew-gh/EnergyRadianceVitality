@@ -414,27 +414,27 @@ stopped, the test reports "proxy not running".
 **Acceptance:** Progress → Review my training → preview → streamed review appears; changing the
 period or logging a new session on Android (after sync) invalidates the cache.
 
-### M4 — Workout recommendations
+### M4 — Workout recommendations (Maple + Agent Connector)
 
-- [ ] `AiDraftValidator` for `workout_suggest_changes` / `workout_generate` (envelope parse, id
-      checks, equipment check, guardrail deltas, one auto-retry with errors)
-- [ ] **Suggest changes** sheet + quick chips on saved workouts
-- [ ] **Create with AI** entry in builder toolbar
-- [ ] Side-by-side exercise picker: current workout vs suggestion. User selects current exercises
-      to remove and suggested exercises to add (current items start kept; suggestions start off).
-      Save the composed draft or discard. Iterate on the controls after the first version.
-- [ ] Diff rows for prescription and load changes on exercises the user keeps
-- [ ] "AI draft" banner + `sourceLabel` + `aiMeta`
-- [ ] Publish path unchanged; confirm `aiMeta` handling per §12
+- [x] `AiDraftValidator` / `aiAuthoring.ts` for `workout_suggest_changes` / `workout_generate` (envelope parse, id
+      checks, equipment check, guardrail checks, one auto-retry with errors)
+- [x] **Suggest changes** modal + quick chips on saved workouts (Maple + Agent request queue + copy prompt)
+- [x] **Create with AI** entry in library toolbar (Maple + Agent request queue + copy prompt)
+- [x] Side-by-side exercise picker (`WorkoutChangePicker`): current workout vs suggestion, shared between Maple and Agent Approvals. User selects current exercises to remove, suggested exercises to add, and prescription changes to accept.
+- [x] Diff rows for prescription and load changes on exercises the user keeps
+- [x] "AI draft" banner + `sourceLabel` + web-only `aiMeta` sidecar (`localStorage`, stripped from sync payload)
+- [x] Live builder signals: latest `coach_review` `liftTargets` + 1-click Apply, live equipment/avoided-pattern/duration Coach Check, and pending agent proposal banner
+- [x] Publish path unchanged; `aiMeta` stays a web-only sidecar per §12 default (b)
 
 **Acceptance:** ask for "shorter, no barbell" on a saved workout → side-by-side picker shows the
 barbell items and the suggested replacements → user removes the barbell items and adds the chosen
 replacements → save draft → publish → Android syncs the updated workout and runs it.
 
-### M5 — Planner recommendations
+### M5 — Planner recommendations (Maple + Agent Connector)
 
-- [ ] `plan_suggest` task, validator against library ids and profile days/week
-- [ ] Planner "Suggest week" → highlighted preview → publish
+- [x] `plan_suggest` task + `programProposalCheck.ts` validator against library ids, pending workout drafts, and profile days/week
+- [x] Planner "Suggest week" / "Ask Agent" → `ProgramWeekDiffView` preview → apply locally to draft (never auto-publish)
+- [x] MCP weekly program authoring: `program_guide`, `check_program`, `list_requests`, `complete_request`, paired workout drafts via `external_id: "client:<id>"`, and combined "Approve Plan + N Workouts" in Approvals
 
 **Acceptance:** Phase 3 acceptance test still passes after accepting an AI-suggested week.
 
