@@ -282,6 +282,14 @@ internal fun adjustQuickInt(
     maxValue: Int = 9999,
 ): Int = ((current ?: 0) + delta).coerceIn(minValue, maxValue)
 
+private val LEADING_POSITIVE_INT = Regex("^\\s*(\\d+)")
+
+internal fun quickAdjustBaseInt(current: Int?, placeholder: String?): Int? =
+    current?.takeIf { it > 0 }
+        ?: placeholder?.let {
+            LEADING_POSITIVE_INT.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { n -> n > 0 }
+        }
+
 internal fun adjustQuickWeightKg(
     currentKg: Double?,
     unit: BodyWeightUnit,
@@ -328,7 +336,7 @@ internal fun WorkoutSessionExerciseCard(
     onAddWarmup: ((Int) -> Unit)? = null,
     /** A superset or circuit takes away a whole round; null hides the button. */
     onRemoveRound: (() -> Unit)? = null,
-    /** Skip Set and Skip Exercise: only for a workout run from a training block. */
+    /** Skip Set (rounds only, where per-set remove is disabled) and Skip Exercise: only for a workout run from a training block. */
     onSkipSet: (() -> Unit)? = null,
     onSkipExercise: (() -> Unit)? = null,
     /** "Barbell", "Dumbbell" and so on, under the name. */
@@ -548,6 +556,7 @@ private fun SessionSetRow(
         mutableStateOf(logged?.isWarmup() ?: row.step.target.isWarmup())
     }
     val amount = inputs.amount.trim().toIntOrNull()?.takeIf { it > 0 } ?: suggestion.amount
+    val amountPlaceholder = suggestion.amount?.toString() ?: suggestion.repRange
     val weightKg = if (inputs.load.isBlank()) suggestion.weightKg else inputs.loadKg(loadUnit)
     val warmupFlag = if (warmup) true else null
     /** The set as it would be logged with [effort], or null while there is no amount to log. */
@@ -637,7 +646,7 @@ private fun SessionSetRow(
                     touched = true
                     inputs.amount = text.filter { it.isDigit() }.take(4)
                 },
-                placeholder = suggestion.amount?.toString() ?: suggestion.repRange,
+                placeholder = amountPlaceholder,
                 keyboardType = KeyboardType.Number,
                 modifier = Modifier.weight(RepsColumnWeight),
             )
@@ -700,7 +709,11 @@ private fun SessionSetRow(
             onAdjustAmount = { delta ->
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 touched = true
-                val next = adjustQuickInt(amount, delta, minValue = if (timed) 5 else 1)
+                val next = adjustQuickInt(
+                    quickAdjustBaseInt(amount, amountPlaceholder),
+                    delta,
+                    minValue = if (timed) 5 else 1,
+                )
                 inputs.amount = next.toString()
             },
             onAdjustWeight = { stepSign ->
