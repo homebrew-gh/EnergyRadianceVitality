@@ -171,7 +171,10 @@ internal class TestPhone(private val dir: File, private val real: Net, private v
     /** What isn't on the server as it is here. */
     fun waiting(): List<String> = db.sql.query("SELECT part || ' ' || app_id || ' ' || state || ' ' || COALESCE(note, '') || ' ' || COALESCE(server_id, '-') || ' ' || ask FROM records WHERE state NOT IN ('same', 'copy', 'built_in')") { it.text(0)!! }
 
-    override fun close() = db.sql.close()
+    override fun close() {
+        ErvData.clearInTest(context)
+        db.sql.close()
+    }
 }
 
 /** The app's own exercises, which the weight repository puts in its list. */

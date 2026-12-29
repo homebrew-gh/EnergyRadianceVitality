@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -103,6 +104,7 @@ import com.erv.app.workouts.isStarted
 import com.erv.app.workouts.linkFor
 import com.erv.app.workouts.sessionPlan
 import java.time.LocalDate
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -1136,9 +1138,6 @@ fun ErvNavHost(
     val summaryDark = if (darkTheme) ErvDarkTherapyRedDark else ErvLightTherapyRedDark
     val summaryMid = if (darkTheme) ErvDarkTherapyRedMid else ErvLightTherapyRedMid
     val summaryGlow = if (darkTheme) ErvDarkTherapyRedGlow else ErvLightTherapyRedGlow
-    val loadUnit by userPreferences.weightTrainingLoadUnit.collectAsState(initial = BodyWeightUnit.LB)
-    val distanceUnit by userPreferences.cardioDistanceUnit.collectAsState(initial = CardioDistanceUnit.MILES)
-    val weightState by weightRepository.state.collectAsState(initial = WeightLibraryState())
 
     when (val summary = pendingSummary) {
         is PendingWorkoutSummary.Stretch -> {
@@ -1171,100 +1170,167 @@ fun ErvNavHost(
             )
         }
         is PendingWorkoutSummary.Cardio -> if (!summary.fromWorkoutRun) {
-            CardioWorkoutSummaryFullScreen(
-                session = summary.session,
-                logDate = summary.logDate,
-                repository = cardioRepository,
-                elapsedSeconds = summary.elapsedSeconds,
-                distanceUnit = distanceUnit,
-                dark = summaryDark,
-                mid = summaryMid,
-                glow = summaryGlow,
+            PendingCardioSummaryOverlay(
+                summary = summary,
+                cardioRepository = cardioRepository,
+                userPreferences = userPreferences,
+                workoutSummaryViewModel = workoutSummaryViewModel,
+                keyManager = keyManager,
                 relayPool = relayPool,
                 signer = signer,
-                userPreferences = userPreferences,
-                logged = summary.logged,
-                onLogWorkout = if (!summary.logged) {
-                    {
-                        rootScope.launch {
-                            cardioRepository.addSession(summary.logDate, summary.session)
-                            workoutSummaryViewModel.markCardioLogged(summary.key)
-                            if (relayPool != null && signer != null) {
-                                val urls = keyManager.relayUrlsForKind30078Publish()
-                                launch {
-                                    runCatching {
-                                        cardioRepository.currentState().logFor(summary.logDate)?.let { log ->
-                                            com.erv.app.cardio.CardioSync.publishDailyLog(
-                                                appContext,
-                                                relayPool,
-                                                signer,
-                                                log,
-                                                urls,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    null
-                },
-                onDone = { workoutSummaryViewModel.dismiss(summary.key) },
+                summaryDark = summaryDark,
+                summaryMid = summaryMid,
+                summaryGlow = summaryGlow,
+                rootScope = rootScope,
+                appContext = appContext,
             )
         }
         is PendingWorkoutSummary.Weight -> if (!summary.fromWorkoutRun) {
-            WeightWorkoutSummaryFullScreen(
-                session = summary.session,
-                logDate = summary.logDate,
-                library = weightState,
-                loadUnit = loadUnit,
+            PendingWeightSummaryOverlay(
+                summary = summary,
+                weightRepository = weightRepository,
                 userPreferences = userPreferences,
-                dark = summaryDark,
-                mid = summaryMid,
-                glow = summaryGlow,
+                workoutSummaryViewModel = workoutSummaryViewModel,
+                keyManager = keyManager,
                 relayPool = relayPool,
                 signer = signer,
-                repository = weightRepository,
-                onAfterRoutineSync = {
-                    if (relayPool != null && signer != null) {
-                        val urls = keyManager.relayUrlsForKind30078Publish()
-                        rootScope.launch {
-                            val s = weightRepository.currentState()
-                            WeightSync.publishExercises(appContext, relayPool, signer, s.exercises, urls)
-                            WeightSync.publishRoutines(appContext, relayPool, signer, s.routines, urls)
-                        }
-                    }
-                },
-                onRemoveFromLog = {
-                    workoutSummaryViewModel.dismiss(summary.key)
-                    rootScope.launch {
-                        weightRepository.deleteWorkout(summary.logDate, summary.session.id)
-                        if (relayPool != null && signer != null) {
-                            val urls = keyManager.relayUrlsForKind30078Publish()
-                            runCatching {
-                                weightRepository.currentState().logFor(summary.logDate)?.let { log ->
-                                    WeightSync.publishDayLog(appContext, relayPool, signer, log, urls)
-                                }
-                            }
-                        }
-                    }
-                },
-                onOpenLog = {
-                    workoutSummaryViewModel.dismiss(summary.key)
-                    navController.navigate(Routes.weightTrainingLog) { launchSingleTop = true }
-                },
-                onStretchForToday = {
-                    workoutSummaryViewModel.dismiss(summary.key)
-                    com.erv.app.ui.stretching.StretchBuildForTodayRequests.request()
-                    navController.navigate(Routes.stretchingCategoryTab("Routines")) { launchSingleTop = true }
-                },
-                onDone = { workoutSummaryViewModel.dismiss(summary.key) },
+                navController = navController,
+                summaryDark = summaryDark,
+                summaryMid = summaryMid,
+                summaryGlow = summaryGlow,
+                rootScope = rootScope,
+                appContext = appContext,
             )
         }
         is PendingWorkoutSummary.Composed, null -> Unit
     }
     }
+}
+
+@Composable
+private fun PendingCardioSummaryOverlay(
+    summary: PendingWorkoutSummary.Cardio,
+    cardioRepository: CardioRepository,
+    userPreferences: UserPreferences,
+    workoutSummaryViewModel: WorkoutSummaryViewModel,
+    keyManager: KeyManager,
+    relayPool: RelayPool?,
+    signer: EventSigner?,
+    summaryDark: Color,
+    summaryMid: Color,
+    summaryGlow: Color,
+    rootScope: CoroutineScope,
+    appContext: android.content.Context,
+) {
+    val distanceUnit by userPreferences.cardioDistanceUnit.collectAsState(initial = CardioDistanceUnit.MILES)
+    CardioWorkoutSummaryFullScreen(
+        session = summary.session,
+        logDate = summary.logDate,
+        repository = cardioRepository,
+        elapsedSeconds = summary.elapsedSeconds,
+        distanceUnit = distanceUnit,
+        dark = summaryDark,
+        mid = summaryMid,
+        glow = summaryGlow,
+        relayPool = relayPool,
+        signer = signer,
+        userPreferences = userPreferences,
+        logged = summary.logged,
+        onLogWorkout = if (!summary.logged) {
+            {
+                rootScope.launch {
+                    cardioRepository.addSession(summary.logDate, summary.session)
+                    workoutSummaryViewModel.markCardioLogged(summary.key)
+                    if (relayPool != null && signer != null) {
+                        val urls = keyManager.relayUrlsForKind30078Publish()
+                        launch {
+                            runCatching {
+                                cardioRepository.currentState().logFor(summary.logDate)?.let { log ->
+                                    com.erv.app.cardio.CardioSync.publishDailyLog(
+                                        appContext,
+                                        relayPool,
+                                        signer,
+                                        log,
+                                        urls,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            null
+        },
+        onDone = { workoutSummaryViewModel.dismiss(summary.key) },
+    )
+}
+
+@Composable
+private fun PendingWeightSummaryOverlay(
+    summary: PendingWorkoutSummary.Weight,
+    weightRepository: WeightRepository,
+    userPreferences: UserPreferences,
+    workoutSummaryViewModel: WorkoutSummaryViewModel,
+    keyManager: KeyManager,
+    relayPool: RelayPool?,
+    signer: EventSigner?,
+    navController: NavHostController,
+    summaryDark: Color,
+    summaryMid: Color,
+    summaryGlow: Color,
+    rootScope: CoroutineScope,
+    appContext: android.content.Context,
+) {
+    val loadUnit by userPreferences.weightTrainingLoadUnit.collectAsState(initial = BodyWeightUnit.LB)
+    val weightState by weightRepository.state.collectAsState(initial = WeightLibraryState())
+    WeightWorkoutSummaryFullScreen(
+        session = summary.session,
+        logDate = summary.logDate,
+        library = weightState,
+        loadUnit = loadUnit,
+        userPreferences = userPreferences,
+        dark = summaryDark,
+        mid = summaryMid,
+        glow = summaryGlow,
+        relayPool = relayPool,
+        signer = signer,
+        repository = weightRepository,
+        onAfterRoutineSync = {
+            if (relayPool != null && signer != null) {
+                val urls = keyManager.relayUrlsForKind30078Publish()
+                rootScope.launch {
+                    val s = weightRepository.currentState()
+                    WeightSync.publishExercises(appContext, relayPool, signer, s.exercises, urls)
+                    WeightSync.publishRoutines(appContext, relayPool, signer, s.routines, urls)
+                }
+            }
+        },
+        onRemoveFromLog = {
+            workoutSummaryViewModel.dismiss(summary.key)
+            rootScope.launch {
+                weightRepository.deleteWorkout(summary.logDate, summary.session.id)
+                if (relayPool != null && signer != null) {
+                    val urls = keyManager.relayUrlsForKind30078Publish()
+                    runCatching {
+                        weightRepository.currentState().logFor(summary.logDate)?.let { log ->
+                            WeightSync.publishDayLog(appContext, relayPool, signer, log, urls)
+                        }
+                    }
+                }
+            }
+        },
+        onOpenLog = {
+            workoutSummaryViewModel.dismiss(summary.key)
+            navController.navigate(Routes.weightTrainingLog) { launchSingleTop = true }
+        },
+        onStretchForToday = {
+            workoutSummaryViewModel.dismiss(summary.key)
+            com.erv.app.ui.stretching.StretchBuildForTodayRequests.request()
+            navController.navigate(Routes.stretchingCategoryTab("Routines")) { launchSingleTop = true }
+        },
+        onDone = { workoutSummaryViewModel.dismiss(summary.key) },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

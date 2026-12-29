@@ -120,6 +120,10 @@ object ErvData {
         place = CompletableDeferred(Place(context, stores))
         synchronized(inTest) { inTest[context] = Place(context, stores) }
     }
+    /** Removes a test context registered by [useInTest] so closed phones do not accumulate in memory. */
+    internal fun clearInTest(context: Context) {
+        synchronized(inTest) { inTest.remove(context) }
+    }
     /** Several made-up phones at once. Empty in the app. */
     private val inTest = java.util.IdentityHashMap<Context, Place>()
 

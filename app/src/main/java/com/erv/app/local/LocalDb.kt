@@ -298,9 +298,11 @@ class LocalDb(internal val sql: Sql, internal val details: DetailFiles, private 
     /** Drops samples whose workout has ended; they are in its record by now. */
     fun dropFinishedSamples() {
         val draft = load("erv_prefs").asMap().any { it.key.name == "live_weight_workout_draft_json_v1" }
+        val splitActiveRun = sql.query("SELECT value FROM settings WHERE store = 'erv_workouts' AND key = 'workout_active_run_state'") { it.text(0)!! }.singleOrNull()
+        val hasSplitRun = !splitActiveRun.isNullOrBlank() && splitActiveRun.trimStart().startsWith('{')
         val library = sql.query("SELECT value FROM settings WHERE store = 'erv_workouts' AND key = 'workout_library_state' AND kind = '$RECORDS'") { it.text(0)!! }.singleOrNull()
-        val run = library != null && RawJson.fields(library).any { it.key == "activeRun" && library[it.start] == '{' }
-        if (draft || run || live(CARDIO_TIMER) != null) return
+        val hasLegacyRun = library != null && RawJson.fields(library).any { it.key == "activeRun" && library[it.start] == '{' }
+        if (draft || hasSplitRun || hasLegacyRun || live(CARDIO_TIMER) != null) return
         sql.transaction { sql.exec("DELETE FROM live"); sql.exec("DELETE FROM live_samples") }
     }
 
