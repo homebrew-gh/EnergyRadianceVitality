@@ -2,6 +2,11 @@ import { Fragment, useState, type KeyboardEvent, type ReactNode } from "react";
 import clsx from "clsx";
 import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import {
+  applyCoachTargetToPrescription,
+  parseCoachTargetPrescription,
+} from "../../lib/coachBuilderSignals";
+import type { CoachLiftTarget } from "../../lib/coachReviewSync";
 import { formatLastLift, formatLiftBests, lastLiftTopWeightKg, type LastLift } from "../../lib/lastLift";
 import {
   applyCardioAmount,
@@ -298,6 +303,7 @@ export function SegmentCard({
   weightFilter = "ALL",
   onWeightFilterChange,
   onQuickPick,
+  coachTargets,
 }: {
   segment: WorkoutSegment;
   /** 1-based position in the workout, for the heading. */
@@ -337,6 +343,7 @@ export function SegmentCard({
   weightFilter?: WeightExercisePickerFilter;
   onWeightFilterChange?: (filter: WeightExercisePickerFilter) => void;
   onQuickPick?: (kind: LibraryItemKind, id: string) => string | null;
+  coachTargets?: ReadonlyMap<string, { target: CoachLiftTarget; weightUnit: "lb" | "kg" }>;
 }) {
   const items = segmentItems(segment);
   const [openDetails, setOpenDetails] = useState<Set<string>>(() => new Set());
@@ -871,6 +878,11 @@ export function SegmentCard({
                   }),
                 );
               const hasLiftBelow = items.slice(index + 1).some((other) => other.type === "weight");
+              const coachEntry = coachTargets?.get(item.exerciseId);
+              const parsedCoachTarget =
+                coachEntry && supportsWeight
+                  ? parseCoachTargetPrescription(coachEntry.target.next, coachEntry.weightUnit)
+                  : null;
               return (
                 <Fragment key={rowKey}>
                   <SortableRow id={rowKey} segmentId={segmentId} index={index} className="border-t border-[var(--erv-outline-variant)] align-top">
@@ -904,6 +916,32 @@ export function SegmentCard({
                       ) : null}
                       {last && formatLiftBests(last, weightLoadUnit) ? (
                         <span className="block text-xs text-muted">{formatLiftBests(last, weightLoadUnit)}</span>
+                      ) : null}
+                      {coachEntry ? (
+                        <span
+                          className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-heading"
+                          title={coachEntry.target.why || undefined}
+                        >
+                          <span className="rounded-pill bg-[var(--erv-primary-container)]/50 px-2 py-0.5 font-medium">
+                            Coach: {coachEntry.target.next}
+                          </span>
+                          {parsedCoachTarget ? (
+                            <button
+                              type="button"
+                              tabIndex={-1}
+                              className="text-xs font-medium text-primary hover:underline"
+                              onClick={() =>
+                                setPrescription(
+                                  index,
+                                  item,
+                                  applyCoachTargetToPrescription(p, parsedCoachTarget, weightLoadUnit),
+                                )
+                              }
+                            >
+                              Apply
+                            </button>
+                          ) : null}
+                        </span>
                       ) : null}
                       {warmupsCount > 0 ? (
                         <button

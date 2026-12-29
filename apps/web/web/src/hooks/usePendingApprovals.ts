@@ -6,7 +6,7 @@ import {
   type PendingApprovals,
 } from "../lib/server/approvals";
 
-const NO_PENDING: PendingApprovals = { total: 0, workouts: 0 };
+const NO_PENDING: PendingApprovals = { total: 0, workouts: 0, programs: 0, workoutTargetAppIds: [] };
 const noopSubscribe = () => () => undefined;
 const noopSnapshot = () => NO_PENDING;
 

@@ -8,13 +8,25 @@ import type { WorkoutSegment } from "../workoutTraining";
 
 const path = (rest: string) => `/households/${encodeURIComponent(theApp().slug)}/drafts${rest}`;
 
-export type PendingApprovals = { total: number; workouts: number };
-const NO_PENDING: PendingApprovals = { total: 0, workouts: 0 };
+export type PendingApprovals = {
+  total: number;
+  workouts: number;
+  programs: number;
+  workoutTargetAppIds: string[];
+};
+const NO_PENDING: PendingApprovals = { total: 0, workouts: 0, programs: 0, workoutTargetAppIds: [] };
 let pendingState: PendingApprovals = NO_PENDING;
 const pendingListeners = new Set<() => void>();
 
+const samePending = (a: PendingApprovals, b: PendingApprovals) =>
+  a.total === b.total &&
+  a.workouts === b.workouts &&
+  a.programs === b.programs &&
+  a.workoutTargetAppIds.length === b.workoutTargetAppIds.length &&
+  a.workoutTargetAppIds.every((id, i) => id === b.workoutTargetAppIds[i]);
+
 const emitPending = (next: PendingApprovals) => {
-  if (next.total === pendingState.total && next.workouts === pendingState.workouts) return;
+  if (samePending(next, pendingState)) return;
   pendingState = next;
   pendingListeners.forEach((f) => f());
 };
@@ -25,10 +37,29 @@ export const subscribePendingApprovals = (listener: () => void): (() => void) =>
   return () => void pendingListeners.delete(listener);
 };
 
+function targetWorkoutAppIdsFromDrafts(drafts: DraftRow[]): string[] {
+  let findRow: ((id: string) => Row | undefined) | null = null;
+  try {
+    const store = theApp().store;
+    findRow = (id: string) => store.all("workout").find((r) => r.id === id);
+  } catch {
+    findRow = null;
+  }
+  const ids = new Set<string>();
+  for (const d of drafts) {
+    if (d.record_type !== "workout" || !d.target_id) continue;
+    const row = findRow?.(d.target_id);
+    if (row) ids.add(appId(row));
+  }
+  return [...ids].sort();
+}
+
 export function setPendingApprovalsFromDrafts(drafts: DraftRow[]) {
   emitPending({
     total: drafts.length,
     workouts: drafts.filter((d) => d.record_type === "workout").length,
+    programs: drafts.filter((d) => d.record_type === "program").length,
+    workoutTargetAppIds: targetWorkoutAppIdsFromDrafts(drafts),
   });
 }
 
@@ -58,33 +89,34 @@ export const refuse = async (id: string) => {
 };
 
 /**
- * Moves an agent's workout proposal into the user's own builder drafts, flushes it to the
- * server first, and only then removes the proposal from Approvals.
+ * Moves a workout (either the full proposal or a cherry-picked merge) into the user's own builder
+ * drafts, flushes it to the server first, and only then removes the proposal from Approvals.
  */
-export async function moveProposalToBuilder(
+export async function moveMergedWorkoutToBuilder(
+  merged: { name: string; segments: WorkoutSegment[] },
   draft: DraftRow,
   find: (type: string, id: string) => Row | undefined,
 ): Promise<{ workoutId: string }> {
   if (draft.record_type !== "workout") {
     throw new Error("Only workout proposals can be opened in the builder.");
   }
-  const proposed = proposedWorkout(draft, find);
-  if (!proposed) {
-    throw new Error("Could not read this workout proposal.");
-  }
   const target = draft.target_id ? find("workout", draft.target_id) : undefined;
   if (draft.target_id && !target) {
     throw new Error("The workout this proposal edits no longer exists.");
   }
-  const workoutId = target ? appId(target) : crypto.randomUUID();
+  const extAppId =
+    typeof draft.content.external_id === "string" && draft.content.external_id.startsWith("client:")
+      ? draft.content.external_id.slice("client:".length).trim()
+      : null;
+  const workoutId = target ? appId(target) : extAppId || crypto.randomUUID();
   const baseVersion = target ? target.version : null;
   const app = theApp();
   app.drafts.update((prev) => ({
     ...prev,
     [workoutId]: {
       id: workoutId,
-      name: typeof proposed.name === "string" ? proposed.name : "",
-      segments: Array.isArray(proposed.segments) ? (proposed.segments as WorkoutSegment[]) : [],
+      name: merged.name,
+      segments: merged.segments,
       savedAtMs: Date.now(),
       baseVersion,
     },
@@ -95,6 +127,90 @@ export async function moveProposalToBuilder(
   }
   await refuse(draft.id);
   return { workoutId };
+}
+
+/**
+ * Moves an agent's workout proposal into the user's own builder drafts, flushes it to the
+ * server first, and only then removes the proposal from Approvals.
+ */
+export async function moveProposalToBuilder(
+  draft: DraftRow,
+  find: (type: string, id: string) => Row | undefined,
+): Promise<{ workoutId: string }> {
+  const proposed = proposedWorkout(draft, find);
+  if (!proposed) {
+    throw new Error("Could not read this workout proposal.");
+  }
+  return moveMergedWorkoutToBuilder(
+    {
+      name: typeof proposed.name === "string" ? proposed.name : "",
+      segments: Array.isArray(proposed.segments) ? (proposed.segments as WorkoutSegment[]) : [],
+    },
+    draft,
+    find,
+  );
+}
+
+export type PendingWorkoutDraftInfo = {
+  draftId: string;
+  workoutId: string;
+  name: string;
+  segmentCount: number;
+};
+
+/** Lists pending agent workout drafts indexed with their resolved app_id / client id. */
+export function pendingWorkoutDraftRefs(
+  drafts: DraftRow[],
+  find: (type: string, id: string) => Row | undefined,
+): PendingWorkoutDraftInfo[] {
+  const out: PendingWorkoutDraftInfo[] = [];
+  for (const d of drafts) {
+    if (d.record_type !== "workout") continue;
+    const target = d.target_id ? find("workout", d.target_id) : undefined;
+    const ext =
+      typeof d.content.external_id === "string" && d.content.external_id.startsWith("client:")
+        ? d.content.external_id.slice("client:".length).trim()
+        : null;
+    const contentId = typeof d.content.id === "string" && d.content.id.trim() ? d.content.id.trim() : null;
+    const workoutId = ext || contentId || (target ? appId(target) : "");
+    if (!workoutId) continue;
+    const name =
+      (typeof d.content.name === "string" && d.content.name.trim()) ||
+      (target && typeof target.name === "string" ? target.name : "") ||
+      workoutId;
+    const segmentCount = Array.isArray(d.content.segments)
+      ? d.content.segments.length
+      : target && Array.isArray(target.segments)
+        ? target.segments.length
+        : 0;
+    out.push({ draftId: d.id, workoutId, name, segmentCount });
+  }
+  return out;
+}
+
+/**
+ * Approves referenced pending workout drafts first, then approves the program draft,
+ * and optionally sets `active_program_id` in preferences.
+ */
+export async function approveProgramWithPendingWorkouts(
+  programDraft: DraftRow,
+  pendingDraftIdsToApprove: string[],
+  find: (type: string, id: string) => Row | undefined,
+  options: { makeActive?: boolean } = {},
+): Promise<Row> {
+  for (const draftId of pendingDraftIdsToApprove) {
+    await approve(draftId);
+  }
+  const programRow = await approve(programDraft.id);
+  if (options.makeActive) {
+    const app = theApp();
+    await app.store.refresh();
+    const target = find("program", programRow.id) ?? programRow;
+    const activeId = appId(target);
+    await app.store.setPrefs({ active_program_id: activeId }, app.store.prefs);
+  }
+  void refreshPendingApprovals();
+  return programRow;
 }
 
 export type Change = { field: string; was: unknown; now: unknown };
@@ -137,4 +253,11 @@ export function proposedWorkout(d: DraftRow, find: (type: string, id: string) =>
   if (d.record_type !== "workout") return null;
   const target = d.target_id ? find("workout", d.target_id) : undefined;
   return { ...(target ? entryOf(target) : {}), ...d.content };
+}
+
+/** The program an agent's draft would leave, combining target fields with proposed content. */
+export function proposedProgram(d: DraftRow, find: (type: string, id: string) => Row | undefined): Entry | null {
+  if (d.record_type !== "program") return null;
+  const target = d.target_id ? find("program", d.target_id) : undefined;
+  return { ...(target ?? {}), ...d.content };
 }

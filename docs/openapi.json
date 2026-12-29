@@ -1310,6 +1310,86 @@
         ]
       }
     },
+    "/api/v1/households/{slug}/coach-requests": {
+      "get": {
+        "operationId": "get_households_slug_coach_requests",
+        "summary": "List the caller's queued coaching requests and draft feedback",
+        "x-access": "token:read",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "post_households_slug_coach_requests",
+        "summary": "Queue a coaching request or draft feedback for the caller's agent",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/coach-requests/{id}": {
+      "delete": {
+        "operationId": "delete_households_slug_coach_requests_id",
+        "summary": "Delete one of the caller's coaching requests",
+        "x-access": "session",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "patch_households_slug_coach_requests_id",
+        "summary": "Update a coaching request status (agents may only mark fulfilled)",
+        "x-access": "token:draft",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/households/{slug}/coach-reviews": {
       "get": {
         "operationId": "get_households_slug_coach_reviews",
@@ -1506,6 +1586,23 @@
         "operationId": "post_households_slug_drafts",
         "summary": "Propose a create or an edit (agents only draft)",
         "x-access": "token:draft",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/households/{slug}/drafts/check-program": {
+      "post": {
+        "operationId": "post_households_slug_drafts_check_program",
+        "summary": "Validate a weekly program against saved workouts, pending workout drafts, and profile",
+        "x-access": "token:read",
         "parameters": [
           {
             "name": "slug",
@@ -5378,7 +5475,7 @@
     "/api/v1/households/{slug}/training-context": {
       "get": {
         "operationId": "get_households_slug_training_context",
-        "summary": "Safe training profile, goals, equipment, workouts, programs, and recent lifts",
+        "summary": "Safe training profile, goals, equipment, workouts, programs, open requests, pending workout drafts, latest review, and recent lifts",
         "x-access": "token:read",
         "parameters": [
           {
@@ -6926,6 +7023,13 @@
       "get": {
         "operationId": "get_peer_cards",
         "summary": "Cards from the suite's other apps",
+        "x-access": "token:read"
+      }
+    },
+    "/api/v1/program-guide": {
+      "get": {
+        "operationId": "get_program_guide",
+        "summary": "How an agent builds or edits a weekly program draft paired with workout drafts",
         "x-access": "token:read"
       }
     },

@@ -377,3 +377,242 @@ async fn mcp_draft_lifecycle_and_cross_token_isolation() {
     assert_eq!(ts.post(&format!("{API}/drafts/{edit_id}/done"), b(&w.owner), &json!({})).await.code(), 200);
     assert_eq!(ts.get(&url("home", "workout", &workout_id), b(&w.owner)).await.json["name"], json!("Upper v3"));
 }
+
+#[tokio::test]
+async fn coach_requests_and_enriched_training_context() {
+    let w = world();
+    let ts = &w.ts;
+    let (_, tok) = agent(ts, &w.owner, true);
+    let (_, member_tok) = agent(ts, &w.member, true);
+
+    // Owner queues a coaching request with chips; agents cannot create or delete requests.
+    let created = ts
+        .post(
+            &format!("{API}/coach-requests"),
+            b(&w.owner),
+            &json!({"kind": "plan_suggest", "prompt": "Build a 4-day upper/lower week.", "chips": ["4-day upper/lower", "Build new workouts too"]}),
+        )
+        .await;
+    assert_eq!(created.code(), 201, "{}", said(&created));
+    let req_id = id(&created.json);
+
+    assert_eq!(
+        ts.post(
+            &format!("{API}/coach-requests"),
+            Cred::Bearer(&tok),
+            &json!({"kind": "workout_create", "prompt": "Nope"}),
+        )
+        .await
+        .code(),
+        401
+    );
+    assert_eq!(
+        ts.send("DELETE", &format!("{API}/coach-requests/{req_id}"), Cred::Bearer(&tok), None)
+            .await
+            .code(),
+        401
+    );
+
+    // Agent cannot dismiss; only mark fulfilled.
+    assert_eq!(
+        ts.send(
+            "PATCH",
+            &format!("{API}/coach-requests/{req_id}"),
+            Cred::Bearer(&tok),
+            Some(&json!({"status": "dismissed"})),
+        )
+        .await
+        .code(),
+        400
+    );
+
+    // Owner's agent sees it via list_requests and training_context; member's agent does not.
+    let (err, list_text) = mcp(ts, &tok, "list_requests", json!({"household": "home"})).await;
+    assert!(!err, "{list_text}");
+    assert!(list_text.contains(&req_id));
+    let (err, member_list) = mcp(ts, &member_tok, "list_requests", json!({"household": "home"})).await;
+    assert!(!err, "{member_list}");
+    assert!(!member_list.contains(&req_id));
+
+    // [B1] Hidden coach request equals missing id for other household members, agents, and strangers.
+    let missing_id = homebrew_server::util::new_id();
+    for (label, cred, slug, expect_patch_code, expect_del_code) in [
+        ("member", b(&w.member), "home", 404, 404),
+        ("member agent", Cred::Bearer(&member_tok), "home", 404, 401),
+        ("stranger on home", b(&w.stranger), "home", 404, 404),
+        ("stranger on away", b(&w.stranger), "away", 404, 404),
+    ] {
+        let patch_body = json!({"status": "fulfilled"});
+        let p_real = ts.send("PATCH", &format!("/api/v1/households/{slug}/coach-requests/{req_id}"), cred, Some(&patch_body)).await;
+        let p_miss = ts.send("PATCH", &format!("/api/v1/households/{slug}/coach-requests/{missing_id}"), cred, Some(&patch_body)).await;
+        assert_eq!((p_real.code(), &p_real.body), (p_miss.code(), &p_miss.body), "[B1] PATCH coach-request differed for {label}");
+        assert_eq!(p_real.code(), expect_patch_code, "[B1] PATCH coach-request status for {label}");
+
+        let d_real = ts.send("DELETE", &format!("/api/v1/households/{slug}/coach-requests/{req_id}"), cred, None).await;
+        let d_miss = ts.send("DELETE", &format!("/api/v1/households/{slug}/coach-requests/{missing_id}"), cred, None).await;
+        assert_eq!((d_real.code(), &d_real.body), (d_miss.code(), &d_miss.body), "[B1] DELETE coach-request differed for {label}");
+        assert_eq!(d_real.code(), expect_del_code, "[B1] DELETE coach-request status for {label}");
+    }
+
+    // Add a latest coach_review and ensure training_context surfaces open_requests + latest_coach_review.
+    let review = ts
+        .post(
+            &format!("{API}/coach-reviews"),
+            b(&w.owner),
+            &json!({
+                "kind": "review",
+                "period_label": "Last 4 Weeks",
+                "generated_utc": "2026-12-28T12:00:00Z",
+                "weight_unit": "lb",
+                "model": "agent-coach",
+                "review": {"headline": "Steady progress on bench.", "nextWeek": [{"action": "Add 5 lb on bench", "why": "Hit 3x8"}]},
+                "lift_targets": [{"exerciseId": "erv-weight-exercise-bench-v1", "name": "Bench Press", "trend": "up", "next": "185 x 8, 8, 8", "why": "Hit 180"}]
+            }),
+        )
+        .await;
+    assert_eq!(review.code(), 201, "{}", said(&review));
+
+    let (err, ctx_text) = mcp(ts, &tok, "training_context", json!({"household": "home"})).await;
+    assert!(!err, "{ctx_text}");
+    let ctx = parse_mcp_json(&ctx_text);
+    assert_eq!(ctx["open_requests"].as_array().unwrap().len(), 1);
+    assert_eq!(ctx["latest_coach_review"]["headline"], json!("Steady progress on bench."));
+    assert_eq!(ctx["latest_coach_review"]["lift_targets"].as_array().unwrap().len(), 1);
+
+    // Agent fulfills the request via MCP complete_request.
+    let (err, done_text) = mcp(ts, &tok, "complete_request", json!({"household": "home", "request_id": req_id})).await;
+    assert!(!err, "{done_text}");
+    let done = parse_mcp_json(&done_text);
+    assert_eq!(done["status"], json!("fulfilled"));
+    assert!(done["fulfilled_by"].as_str().unwrap().starts_with("agent:"));
+
+    // Owner deletes the request cleanly.
+    assert_eq!(ts.send("DELETE", &format!("{API}/coach-requests/{req_id}"), b(&w.owner), None).await.code(), 204);
+}
+
+#[tokio::test]
+async fn program_guide_check_program_and_full_weekly_mcp_loop() {
+    let w = world();
+    let ts = &w.ts;
+    let (_, tok1) = agent(ts, &w.owner, true);
+    let (_, tok2) = agent(ts, &w.owner, true);
+
+    // Read program_guide
+    let (err, guide_text) = mcp(ts, &tok1, "program_guide", json!({})).await;
+    assert!(!err, "{guide_text}");
+    for word in ["weekly_schedule", "external_id", "check_program", "complete_request"] {
+        assert!(guide_text.contains(word), "program_guide missing {word}");
+    }
+
+    // Profile asks for 3 days/week.
+    let _ = ts
+        .post(&format!("{API}/training-profiles"), b(&w.owner), &json!({"profile": {"typicalTrainingDaysPerWeek": 3}}))
+        .await;
+
+    // One saved workout with a distinct client app_id.
+    let saved_w = ts
+        .post(
+            &format!("{API}/workouts"),
+            b(&w.owner),
+            &json!({
+                "external_id": "client:saved-lower-a",
+                "name": "Lower A",
+                "segments": [{"id": "s1", "kind": "straight_sets", "items": [{"id": "i1", "type": "weight", "exerciseId": "erv-weight-exercise-squat-v1"}]}]
+            }),
+        )
+        .await;
+    assert_eq!(saved_w.code(), 201, "{}", said(&saved_w));
+    let saved_server_id = id(&saved_w.json);
+
+    // Agent 1 queues a new workout draft with external_id "client:draft-upper-a".
+    let (err, w_draft_text) = mcp(
+        ts,
+        &tok1,
+        "create_draft",
+        json!({
+            "household": "home",
+            "record_type": "workout",
+            "note": "New upper day",
+            "content": {
+                "external_id": "client:draft-upper-a",
+                "name": "Upper A",
+                "segments": [{"id": "seg-1", "kind": "straight_sets", "items": [{"id": "item-1", "type": "weight", "exerciseId": "erv-weight-exercise-bench-v1", "prescription": {"setCount": 3, "targetReps": 8}}]}]
+            }
+        }),
+    )
+    .await;
+    assert!(!err, "{w_draft_text}");
+    let w_draft_id = id(&parse_mcp_json(&w_draft_text));
+
+    // Agent 1 checks a weekly program referencing both saved-lower-a and draft-upper-a.
+    let good_program = json!({
+        "name": "Upper / Lower Week",
+        "weekly_schedule": [
+            {"dayOfWeek": 1, "blocks": [{"id": "b1", "kind": "workout", "workoutId": "draft-upper-a", "title": "Upper A"}]},
+            {"dayOfWeek": 2, "blocks": []},
+            {"dayOfWeek": 3, "blocks": [{"id": "b2", "kind": "workout", "workoutId": "saved-lower-a", "title": "Lower A"}]},
+            {"dayOfWeek": 4, "blocks": []},
+            {"dayOfWeek": 5, "blocks": [{"id": "b3", "kind": "workout", "workoutId": "draft-upper-a", "title": "Upper A"}]},
+            {"dayOfWeek": 6, "blocks": []},
+            {"dayOfWeek": 7, "blocks": []}
+        ]
+    });
+    let (err, check_text) = mcp(ts, &tok1, "check_program", json!({"household": "home", "program": good_program})).await;
+    assert!(!err, "{check_text}");
+    let checked = parse_mcp_json(&check_text);
+    assert_eq!(checked["valid"], json!(true), "{checked}");
+    assert_eq!(checked["planned_days"], json!(3));
+    assert_eq!(checked["rest_days"], json!(4));
+    assert_eq!(checked["referenced_pending_drafts"].as_array().unwrap().len(), 1);
+    assert_eq!(checked["referenced_pending_drafts"][0]["draft_id"], json!(w_draft_id));
+
+    // Cross-token isolation: token 2 cannot resolve token 1's pending workout draft.
+    let (err, tok2_check_text) = mcp(ts, &tok2, "check_program", json!({"household": "home", "program": good_program})).await;
+    assert!(!err, "{tok2_check_text}");
+    let tok2_checked = parse_mcp_json(&tok2_check_text);
+    assert_eq!(tok2_checked["valid"], json!(false), "{tok2_checked}");
+
+    // Bad cases: camelCase weeklySchedule, server id instead of app_id, draft id instead of client id, unknown id.
+    let bad_camel = json!({"name": "Bad", "weeklySchedule": []});
+    let bad_camel_res = parse_mcp_json(&mcp(ts, &tok1, "check_program", json!({"household": "home", "program": bad_camel})).await.1);
+    assert_eq!(bad_camel_res["valid"], json!(false));
+    assert!(bad_camel_res["errors"][0]["message"].as_str().unwrap().contains("weekly_schedule"));
+
+    let bad_ids = json!({
+        "name": "Bad IDs",
+        "weekly_schedule": [
+            {"dayOfWeek": 1, "blocks": [{"id": "b1", "kind": "workout", "workoutId": saved_server_id}]},
+            {"dayOfWeek": 2, "blocks": [{"id": "b2", "kind": "workout", "workoutId": w_draft_id}]},
+            {"dayOfWeek": 3, "blocks": [{"id": "b3", "kind": "workout", "workoutId": "nope"}]},
+            {"dayOfWeek": 4, "blocks": [{"id": "b4", "kind": "workout", "workoutId": "saved-lower-a"}, {"id": "b5", "kind": "workout", "workoutId": "saved-lower-a"}]},
+            {"dayOfWeek": 5, "blocks": [{"id": "b6", "kind": "workout", "workoutId": "saved-lower-a"}]},
+            {"dayOfWeek": 6, "blocks": [{"id": "b7", "kind": "workout", "workoutId": "saved-lower-a"}]}
+        ]
+    });
+    let bad_res = parse_mcp_json(&mcp(ts, &tok1, "check_program", json!({"household": "home", "program": bad_ids})).await.1);
+    assert_eq!(bad_res["valid"], json!(false));
+    assert_eq!(bad_res["errors"].as_array().unwrap().len(), 3, "{bad_res}");
+    let warns: Vec<&str> = bad_res["warnings"].as_array().unwrap().iter().filter_map(|x| x["code"].as_str()).collect();
+    assert!(warns.contains(&"duplicate_workout_on_day"), "{bad_res}");
+    assert!(warns.contains(&"consecutive_repeat"), "{bad_res}");
+    assert!(warns.contains(&"profile_alignment"), "{bad_res}");
+
+    // Agent 1 drafts the program; person approves the workout draft and program draft.
+    let (err, p_draft_text) = mcp(
+        ts,
+        &tok1,
+        "create_draft",
+        json!({"household": "home", "record_type": "program", "content": good_program, "note": "Weekly split"}),
+    )
+    .await;
+    assert!(!err, "{p_draft_text}");
+    let p_draft_id = id(&parse_mcp_json(&p_draft_text));
+
+    assert_eq!(ts.post(&format!("{API}/drafts/{w_draft_id}/done"), b(&w.owner), &json!({})).await.code(), 200);
+    assert_eq!(ts.post(&format!("{API}/drafts/{p_draft_id}/done"), b(&w.owner), &json!({})).await.code(), 200);
+    let workouts = ts.get(&format!("{API}/workouts"), b(&w.owner)).await.json["workouts"].clone();
+    assert!(workouts.as_array().unwrap().iter().any(|x| x["external_id"] == json!("client:draft-upper-a")));
+    let programs = ts.get(&format!("{API}/programs"), b(&w.owner)).await.json["programs"].clone();
+    assert_eq!(programs.as_array().unwrap().len(), 1);
+    assert_eq!(programs[0]["name"], json!("Upper / Lower Week"));
+}

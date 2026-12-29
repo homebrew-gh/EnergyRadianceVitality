@@ -108,8 +108,8 @@ drafts; model chosen from `/v1/models`; off by default; never auto-publish.
 | M1 | Maple detection, AI settings, connection test, model picker | Implemented — confirm on StartOS with Maple Proxy installed |
 | M2 | Server relay (`/api/ai/*`, queue, caps, SSE) | Implemented — Settings relay check sends one message |
 | M3 | Coach review (read-only analysis) on Progress | Implemented — Progress streams a sectioned review |
-| M4 | Workout suggest-changes / generate → diff preview → draft | Planned |
-| M5 | Planner week suggestions | Planned (after Phase 3) |
+| M4 | Workout suggest-changes / generate → diff preview → draft | Implemented — Maple + Agent request queue, shared cherry-pick diff, live builder signals |
+| M5 | Planner week suggestions | Implemented — Maple `plan_suggest` + MCP `program_guide` / `check_program` + combined approvals |
 | Later | Insights synced to Android, scheduled generation, agent key | Not scheduled |
 
 ## Key Nostr d-tags

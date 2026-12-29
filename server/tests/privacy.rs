@@ -126,6 +126,7 @@ const EXCLUDED: &[(&str, &str)] = &[
     ("/api/v1/households/{slug}/invitations/{id}", "invitations, crate auth suite"),
     ("/api/v1/households/{slug}/drafts/{id}", "drafts, crate sweep (a draft is not a record until approved)"),
     ("/api/v1/households/{slug}/drafts/{id}/done", "drafts, crate sweep"),
+    ("/api/v1/households/{slug}/coach-requests/{id}", "the caller's own coach requests: authoring, coach_requests_and_enriched_training_context"),
     ("/api/v1/households/{slug}/import/files/{id}", "the caller's own uploads: import_safety, others_imports_look_missing"),
     ("/api/v1/households/{slug}/import/runs/{id}", "the caller's own imports: import_safety, others_imports_look_missing"),
     ("/api/v1/auth/tokens/{id}", "the caller's own tokens"),

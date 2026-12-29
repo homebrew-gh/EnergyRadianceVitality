@@ -1152,7 +1152,9 @@ The rest of this section is about Maple.
   saved.
 - Off by default. No prompt or answer is logged. **The context never holds GPS points, places, photos or notes from the body
   log.** AI output is always a draft the person saves.
-- Workout suggestions (AI M4, M5) come after the move, on top of the builder's drafts.
+- Workout and weekly-plan suggestions (AI M4, M5) share the builder's drafts and approvals across both Maple and MCP agents:
+  agents read `program_guide`, validate paired workout/program drafts (`external_id: "client:<id>"`) with `check_program`,
+  and check/fulfill queued athlete requests and draft feedback via `coach_requests` (`list_requests` / `complete_request`).
 
 ### 11.3 What stays on Nostr
 

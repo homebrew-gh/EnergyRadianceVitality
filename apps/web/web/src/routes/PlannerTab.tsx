@@ -1,8 +1,18 @@
-import { words } from "../lib/backend";
+import { SERVER, words } from "../lib/backend";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { AskCoachModal } from "../components/AskCoachModal";
 import { FieldLabel, SectionHeader } from "../components/FieldLabel";
+import { useCoachMode } from "../hooks/useCoachMode";
+import { usePendingApprovals } from "../hooks/usePendingApprovals";
 import { useUnsavedChangesWarning } from "../hooks/useUnsavedChangesWarning";
+import { useEquipment } from "../lib/equipmentData";
+import type { TrainingContextBundleInput } from "../lib/trainingContextBundle";
 import { useTraining } from "../lib/trainingData";
+import { useTrainingHistory } from "../lib/trainingHistoryData";
+import { useTrainingProfile } from "../lib/trainingProfileData";
+import { buildTrainingSnapshot } from "../lib/trainingSnapshot";
+import { useWeightLoadUnit } from "../lib/weightLoadUnit";
 import {
   createEmptyFitnessProgram,
   emptyProgramMaster,
@@ -64,6 +74,11 @@ type DayMeta = (typeof ISO_WEEK_DAYS)[number];
 export function PlannerTab() {
   const {
     workouts,
+    exercises,
+    catalogs,
+    routines,
+    stretchRoutines,
+    cardioRoutines,
     programMaster,
     saveProgramMaster,
     saving,
@@ -71,6 +86,14 @@ export function PlannerTab() {
     error,
     reload,
   } = useTraining();
+  const { equipment, gymMembership, enabledWeightExercisePackIds } = useEquipment();
+  const { weightLogs, cardioLogs, lastLoadedAt } = useTrainingHistory();
+  const { profile } = useTrainingProfile();
+  const [weightLoadUnit] = useWeightLoadUnit();
+  const coachMode = useCoachMode();
+  const pendingApprovals = usePendingApprovals();
+  const [coachOpen, setCoachOpen] = useState(false);
+
   const baseMaster = useMemo(
     () => (programMaster.programs.length > 0 ? programMaster : emptyProgramMaster()),
     [programMaster],
@@ -85,6 +108,47 @@ export function PlannerTab() {
   const [selectedDay, setSelectedDay] = useState<number>(1);
   const [librarySearch, setLibrarySearch] = useState("");
   const libraryRef = useRef<HTMLElement | null>(null);
+
+  const snapshot = useMemo(
+    () => buildTrainingSnapshot({ weightLogs, cardioLogs, exercises, computedAtMs: lastLoadedAt ?? Date.now() }),
+    [weightLogs, cardioLogs, exercises, lastLoadedAt],
+  );
+  const bundleInput = useMemo<TrainingContextBundleInput>(
+    () => ({
+      profile,
+      snapshot,
+      equipment: { gymMembership, equipment, enabledWeightExercisePackIds },
+      exercises,
+      stretchCatalog: catalogs.stretch,
+      cardioCatalog: catalogs.cardio,
+      workouts,
+      weightRoutines: routines,
+      cardioRoutines,
+      stretchRoutines,
+      weightLogs,
+      cardioLogs,
+      equipmentUnit: weightLoadUnit,
+    }),
+    [
+      profile,
+      snapshot,
+      gymMembership,
+      equipment,
+      enabledWeightExercisePackIds,
+      exercises,
+      catalogs.stretch,
+      catalogs.cardio,
+      workouts,
+      routines,
+      cardioRoutines,
+      stretchRoutines,
+      weightLogs,
+      cardioLogs,
+      weightLoadUnit,
+    ],
+  );
+  const showCoachButton = coachMode.mapleEnabled || (SERVER && coachMode.coach === "AGENT");
+  const coachButtonLabel = coachMode.coach === "AGENT" && SERVER ? "Ask Agent" : "Suggest Week";
 
   useEffect(() => {
     if (loading) return;
@@ -204,6 +268,11 @@ export function PlannerTab() {
             <button type="button" className="btn-ghost text-sm" onClick={() => void reload(true)}>
               Reload
             </button>
+            {showCoachButton ? (
+              <button type="button" className="btn-ghost text-sm" onClick={() => setCoachOpen(true)}>
+                {coachButtonLabel}
+              </button>
+            ) : null}
             <button
               type="button"
               className="btn-primary text-sm"
@@ -220,6 +289,64 @@ export function PlannerTab() {
         {publishError ? <p className="text-sm text-red-600">{publishError}</p> : null}
         {message ? <p className="text-sm text-green-700">{message}</p> : null}
       </PageHeader>
+
+      {SERVER && pendingApprovals.programs > 0 ? (
+        <div
+          className="card flex flex-wrap items-center justify-between gap-3 border-l-4 border-[var(--erv-primary)] px-4 py-3 text-sm"
+          role="status"
+        >
+          <span>
+            {pendingApprovals.programs === 1
+              ? "1 weekly plan proposal from your agent waiting for review."
+              : `${pendingApprovals.programs} weekly plan proposals from your agent waiting for review.`}
+          </span>
+          <Link to="/app/approvals" className="btn-ghost text-xs">
+            Review in Approvals
+          </Link>
+        </div>
+      ) : null}
+
+      {baseMaster.programs.length > 1 ? (
+        <section className="card flex flex-wrap items-end justify-between gap-3 p-4">
+          <label className="flex flex-col gap-1">
+            <span className="label">
+              <FieldLabel>Selected program</FieldLabel>
+            </span>
+            <select
+              className="input min-w-[14rem] py-1.5 text-sm"
+              value={draftProgram.id}
+              onChange={(e) => {
+                const next = baseMaster.programs.find((p) => p.id === e.target.value);
+                if (!next) return;
+                setDraftProgram(next);
+                setLastSavedFingerprint(fingerprint(replaceProgram(baseMaster, next)));
+                setMessage(null);
+              }}
+            >
+              {baseMaster.programs.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                  {p.id === baseMaster.activeProgramId ? " (Active)" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          {draftProgram.id !== baseMaster.activeProgramId ? (
+            <button
+              type="button"
+              className="btn-ghost text-xs"
+              disabled={saving}
+              onClick={() => void onPublish()}
+            >
+              Set As Active Plan
+            </button>
+          ) : (
+            <span className="rounded-pill bg-[var(--erv-primary-container)] px-3 py-1 text-xs font-medium text-heading">
+              Active Weekly Plan
+            </span>
+          )}
+        </section>
+      ) : null}
 
       {/* Week at a glance */}
       <section className="hero-card space-y-3">
@@ -471,6 +598,31 @@ export function PlannerTab() {
           />
         </label>
       </details>
+
+      {coachOpen ? (
+        <AskCoachModal
+          mode="plan_suggest"
+          coach={coachMode.coach}
+          mapleEnabled={coachMode.mapleEnabled}
+          settings={coachMode.settings}
+          models={coachMode.models}
+          bundleInput={bundleInput}
+          weightLoadUnit={weightLoadUnit}
+          activeProgram={draftProgram}
+          onClose={() => setCoachOpen(false)}
+          onApplyProgram={(program, meta) => {
+            setDraftProgram({
+              ...program,
+              id: draftProgram.id,
+              createdAtEpochSeconds: draftProgram.createdAtEpochSeconds,
+              lastModifiedEpochSeconds: Math.floor(Date.now() / 1000),
+            });
+            setMessage(
+              `Applied suggested week from ${meta.model}. Review and click ${words("Publish planner", "Save planner")} when ready.`,
+            );
+          }}
+        />
+      ) : null}
     </div>
   );
 }

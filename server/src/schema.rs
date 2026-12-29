@@ -310,4 +310,24 @@ CREATE TABLE coach_choices (
   coach   TEXT NOT NULL CHECK (coach IN ('MAPLE', 'AGENT', 'OFF'))
 );
 ",
+}, Migration {
+    id: "erv_0004",
+    sql: "CREATE TABLE coach_requests (
+  id                 TEXT PRIMARY KEY,
+  household_id       TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  user_id            TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind               TEXT NOT NULL CHECK (kind IN ('workout_edit', 'workout_create', 'plan_suggest', 'draft_feedback')),
+  status             TEXT NOT NULL CHECK (status IN ('open', 'fulfilled', 'dismissed')),
+  target_workout_id  TEXT,
+  target_program_id  TEXT,
+  target_draft_id    TEXT,
+  prompt             TEXT NOT NULL CHECK (length(trim(prompt)) BETWEEN 1 AND 2000),
+  chips_json         TEXT NOT NULL DEFAULT '[]',
+  fulfilled_draft_id TEXT,
+  fulfilled_by       TEXT,
+  created_utc        TEXT NOT NULL,
+  updated_utc        TEXT NOT NULL
+);
+CREATE INDEX idx_coach_requests_user ON coach_requests (household_id, user_id, status, created_utc DESC, id DESC);
+",
 }];

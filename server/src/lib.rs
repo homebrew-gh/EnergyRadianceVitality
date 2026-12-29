@@ -17,6 +17,7 @@ mod authoring;
 pub mod cards;
 pub mod catalogs;
 pub mod check;
+mod coach_requests;
 pub mod files;
 pub mod import;
 pub mod mcp;
@@ -35,6 +36,7 @@ pub fn app() -> App {
         ai::register(t);
         agents::register(t);
         authoring::register(t);
+        coach_requests::register(t);
     }));
     a.mcp_tools = mcp::tools();
     a.file_refs = vec![("record_files", "sha256"), ("import_items", "kept_sha256")];
