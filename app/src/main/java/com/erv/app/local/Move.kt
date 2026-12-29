@@ -55,7 +55,17 @@ class OldStores(private val filesDir: File) {
     fun workoutInProgress(): Boolean {
         if (File(filesDir, "cardio_live_session.json").exists()) return true
         if (!read("erv_prefs")[stringPreferencesKey("live_weight_workout_draft_json_v1")].isNullOrBlank()) return true
-        val run = read("erv_workouts")[stringPreferencesKey("workout_library_state")] ?: return false
+        val workouts = read("erv_workouts")
+        val splitRun = workouts[stringPreferencesKey("workout_active_run_state")]
+        if (!splitRun.isNullOrBlank()) {
+            val started = try {
+                splitRun.startsWith("{") && RawJson.fields(splitRun).any { it.key == "startedAtEpochSeconds" && !splitRun.startsWith("null", it.start) }
+            } catch (_: RawJsonException) {
+                false
+            }
+            if (started) return true
+        }
+        val run = workouts[stringPreferencesKey("workout_library_state")] ?: return false
         return try {
             val active = RawJson.fields(run).lastOrNull { it.key == "activeRun" } ?: return false
             run[active.start] == '{' && RawJson.fields(run, active.start).any { it.key == "startedAtEpochSeconds" && !run.startsWith("null", it.start) }

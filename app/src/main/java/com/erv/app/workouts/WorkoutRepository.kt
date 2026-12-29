@@ -22,6 +22,7 @@ class WorkoutRepository(context: Context) {
 
     private object Keys {
         val STATE = stringPreferencesKey("workout_library_state")
+        val ACTIVE_RUN = stringPreferencesKey("workout_active_run_state")
     }
 
     private val json = Json {
@@ -31,15 +32,19 @@ class WorkoutRepository(context: Context) {
         prettyPrint = false
     }
 
+    private val libraryCacheLock = Any()
+    private var cachedLibraryRaw: String? = null
+    private var cachedLibraryState: WorkoutLibraryState = WorkoutLibraryState()
+
     val state: Flow<WorkoutLibraryState> = appContext.workoutDataStore.data.map { prefs ->
-        decodeState(prefs[Keys.STATE])
+        decodePrefs(prefs)
     }
 
     suspend fun currentState(): WorkoutLibraryState =
-        decodeState(appContext.workoutDataStore.data.first()[Keys.STATE])
+        decodePrefs(appContext.workoutDataStore.data.first())
 
     suspend fun replaceAll(newState: WorkoutLibraryState) {
-        updateState { newState.sanitized() }
+        updateLibraryState { newState.sanitized() }
     }
 
     /**
@@ -48,7 +53,7 @@ class WorkoutRepository(context: Context) {
      */
     suspend fun mergeRemote(remote: WorkoutLibraryState): WorkoutLibraryState {
         var merged = WorkoutLibraryState()
-        updateState { current -> LibraryStateMerge.mergeWorkouts(current, remote).also { merged = it } }
+        updateLibraryState { current -> LibraryStateMerge.mergeWorkouts(current, remote).also { merged = it } }
         return merged
     }
 
@@ -57,7 +62,7 @@ class WorkoutRepository(context: Context) {
     }
 
     suspend fun mergeImported(envelope: WorkoutImportEnvelope) {
-        updateState { current ->
+        updateLibraryState { current ->
             mergeWorkoutImport(current, envelope).copy(
                 libraryUpdatedAtEpochSeconds = nowWorkoutEpochSeconds(),
             ).sanitized()
@@ -67,7 +72,7 @@ class WorkoutRepository(context: Context) {
     suspend fun upsertWorkout(workout: Workout) {
         val now = nowWorkoutEpochSeconds()
         val stamped = workout.copy(lastModifiedEpochSeconds = now)
-        updateState { state ->
+        updateLibraryState { state ->
             state.copy(
                 workouts = state.workouts.upsertById(stamped) { it.id },
                 libraryUpdatedAtEpochSeconds = now,
@@ -78,7 +83,7 @@ class WorkoutRepository(context: Context) {
 
     suspend fun deleteWorkout(workoutId: String) {
         val now = nowWorkoutEpochSeconds()
-        updateState { state ->
+        updateLibraryState { state ->
             state.copy(
                 workouts = state.workouts.filterNot { it.id == workoutId },
                 activeRun = state.activeRun?.takeUnless { it.workoutId == workoutId },
@@ -89,15 +94,13 @@ class WorkoutRepository(context: Context) {
     }
 
     suspend fun startRun(workoutId: String) {
-        updateState { state ->
-            val existing = state.activeRun?.takeIf { it.workoutId == workoutId }
-            if (existing != null) return@updateState state
-            val workout = state.workoutById(workoutId) ?: return@updateState state
-            state.copy(
-                activeRun = WorkoutActiveRun(
-                    workoutId = workout.id,
-                    workoutSnapshot = workout,
-                ),
+        updateActiveRunWithLibrary { library, currentRun ->
+            val existing = currentRun?.takeIf { it.workoutId == workoutId }
+            if (existing != null) return@updateActiveRunWithLibrary currentRun
+            val workout = library.workoutById(workoutId) ?: return@updateActiveRunWithLibrary currentRun
+            WorkoutActiveRun(
+                workoutId = workout.id,
+                workoutSnapshot = workout,
             )
         }
     }
@@ -114,28 +117,24 @@ class WorkoutRepository(context: Context) {
     suspend fun beginRun(workoutId: String) {
         val fromBlock = trainingBlockLaunchWorkoutId == workoutId
         if (fromBlock) trainingBlockLaunchWorkoutId = null
-        updateState { state ->
-            val run = state.activeRun?.takeIf { it.workoutId == workoutId }
+        updateActiveRunWithLibrary { library, currentRun ->
+            val run = currentRun?.takeIf { it.workoutId == workoutId }
             if (run != null) {
-                return@updateState state.copy(
-                    activeRun = if (run.startedAtEpochSeconds == null) {
-                        run.copy(
-                            startedAtEpochSeconds = nowWorkoutEpochSeconds(),
-                            fromTrainingBlock = run.fromTrainingBlock || fromBlock,
-                        )
-                    } else {
-                        run
-                    },
-                )
+                return@updateActiveRunWithLibrary if (run.startedAtEpochSeconds == null) {
+                    run.copy(
+                        startedAtEpochSeconds = nowWorkoutEpochSeconds(),
+                        fromTrainingBlock = run.fromTrainingBlock || fromBlock,
+                    )
+                } else {
+                    run
+                }
             }
-            val workout = state.workoutById(workoutId) ?: return@updateState state
-            state.copy(
-                activeRun = WorkoutActiveRun(
-                    workoutId = workout.id,
-                    workoutSnapshot = workout,
-                    startedAtEpochSeconds = nowWorkoutEpochSeconds(),
-                    fromTrainingBlock = fromBlock,
-                ),
+            val workout = library.workoutById(workoutId) ?: return@updateActiveRunWithLibrary currentRun
+            WorkoutActiveRun(
+                workoutId = workout.id,
+                workoutSnapshot = workout,
+                startedAtEpochSeconds = nowWorkoutEpochSeconds(),
+                fromTrainingBlock = fromBlock,
             )
         }
     }
@@ -146,51 +145,47 @@ class WorkoutRepository(context: Context) {
      */
     suspend fun startStandaloneRun(run: WorkoutActiveRun): Boolean {
         var started = false
-        updateState { state ->
-            if (state.activeRun?.isStarted() == true) return@updateState state
+        updateActiveRun { currentRun ->
+            if (currentRun?.isStarted() == true) return@updateActiveRun currentRun
             started = true
-            state.copy(activeRun = run)
+            run
         }
         return started
     }
 
     /** Applies the rest timer setting to the run in progress (see [withSessionRestOptions]). */
     suspend fun setSessionRestOptions(options: WorkoutSessionRestOptions) {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            if (run.session == null || run.sessionRestOptions == options) return@updateState state
-            state.copy(activeRun = run.withSessionRestOptions(options))
+        updateActiveRun { run ->
+            if (run == null || run.session == null || run.sessionRestOptions == options) return@updateActiveRun run
+            run.withSessionRestOptions(options)
         }
     }
 
     /** Takes one set (logged or still to come) out of today's run (see [withSessionSetRemoved]). */
     suspend fun removeSessionSet(stepIndex: Int) {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            state.copy(activeRun = run.withSessionSetRemoved(stepIndex))
+        updateActiveRun { run ->
+            run?.withSessionSetRemoved(stepIndex)
         }
     }
 
     /** The exercise on screen done on the interval timer (see [withSessionHiitBlockLogged]). */
     suspend fun logSessionHiitBlock(block: com.erv.app.weighttraining.WeightHiitBlockLog) {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            state.copy(activeRun = run.withSessionHiitBlockLogged(block, nowWorkoutEpochSeconds()))
+        updateActiveRun { run ->
+            run?.withSessionHiitBlockLogged(block, nowWorkoutEpochSeconds())
         }
     }
 
     suspend fun updateRunPosition(position: WorkoutRunPosition) {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            state.copy(activeRun = run.copy(position = position))
+        updateActiveRun { run ->
+            run?.copy(position = position)
         }
     }
 
     /** Starts the single-screen session on the active run (see [withSessionStarted]). */
     suspend fun startSession(workoutId: String) {
-        updateState { state ->
-            val run = state.activeRun?.takeIf { it.workoutId == workoutId } ?: return@updateState state
-            state.copy(activeRun = run.withSessionStartedAtPosition(nowWorkoutEpochSeconds()))
+        updateActiveRun { run ->
+            if (run?.workoutId != workoutId) return@updateActiveRun run
+            run.withSessionStartedAtPosition(nowWorkoutEpochSeconds())
         }
     }
 
@@ -200,10 +195,10 @@ class WorkoutRepository(context: Context) {
      * ending as Skip Rest is pressed) can't act on the step after it.
      */
     suspend fun applySessionEvent(event: WorkoutSessionEvent, atStepIndex: Int? = null) {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            if (atStepIndex != null && run.session?.stepIndex != atStepIndex) return@updateState state
-            state.copy(activeRun = run.applyingSessionEvent(event, nowWorkoutEpochSeconds()))
+        updateActiveRun { run ->
+            if (run == null) return@updateActiveRun null
+            if (atStepIndex != null && run.session?.stepIndex != atStepIndex) return@updateActiveRun run
+            run.applyingSessionEvent(event, nowWorkoutEpochSeconds())
         }
     }
 
@@ -212,28 +207,26 @@ class WorkoutRepository(context: Context) {
      * recording each of its holds). Ignored when the session has already moved off that step.
      */
     suspend fun applySessionEvents(events: List<WorkoutSessionEvent>, atStepIndex: Int) {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            if (run.session?.stepIndex != atStepIndex) return@updateState state
+        updateActiveRun { run ->
+            if (run == null || run.session?.stepIndex != atStepIndex) return@updateActiveRun run
             val now = nowWorkoutEpochSeconds()
-            state.copy(activeRun = events.fold(run) { acc, event -> acc.applyingSessionEvent(event, now) })
+            events.fold(run) { acc, event -> acc.applyingSessionEvent(event, now) }
         }
     }
 
     /** Links a lifting section to the weight log entry saved for it (see [sessionLiftSectionsToLog]). */
     suspend fun recordSessionLiftLog(section: WorkoutSessionLiftSection, logDate: String, entryId: String) {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            state.copy(activeRun = run.withSessionLiftLogged(section, logDate, entryId, nowWorkoutEpochSeconds()))
+        updateActiveRun { run ->
+            run?.withSessionLiftLogged(section, logDate, entryId, nowWorkoutEpochSeconds())
         }
     }
 
     /** Does [exerciseId] in place of the planned exercise for this item, for today only. */
     suspend fun swapSessionExercise(segmentId: String, itemId: String, exerciseId: String) {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
+        updateActiveRun { run ->
+            if (run == null) return@updateActiveRun null
             val key = sessionItemKey(segmentId, itemId)
-            state.copy(activeRun = run.copy(sessionExerciseSwaps = run.sessionExerciseSwaps + (key to exerciseId)))
+            run.copy(sessionExerciseSwaps = run.sessionExerciseSwaps + (key to exerciseId))
         }
     }
 
@@ -242,10 +235,10 @@ class WorkoutRepository(context: Context) {
      * only (see [withSessionSetCountChanged]). Ignored once [atStepIndex] has left the screen.
      */
     suspend fun changeSessionSetCount(delta: Int, atStepIndex: Int? = null, liftStepIndex: Int? = null) {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            if (atStepIndex != null && run.session?.stepIndex != atStepIndex) return@updateState state
-            state.copy(activeRun = run.withSessionSetCountChanged(delta, liftStepIndex))
+        updateActiveRun { run ->
+            if (run == null) return@updateActiveRun null
+            if (atStepIndex != null && run.session?.stepIndex != atStepIndex) return@updateActiveRun run
+            run.withSessionSetCountChanged(delta, liftStepIndex)
         }
     }
 
@@ -257,16 +250,13 @@ class WorkoutRepository(context: Context) {
         loadUnit: com.erv.app.data.BodyWeightUnit = com.erv.app.data.BodyWeightUnit.LB,
         barWeightKg: Double? = null,
     ) {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            state.copy(
-                activeRun = run.withSessionWarmupsAdded(
-                    addCount = addCount,
-                    liftStepIndex = liftStepIndex,
-                    referenceWorkingWeightKg = referenceWorkingWeightKg,
-                    loadUnit = loadUnit,
-                    barWeightKg = barWeightKg,
-                ),
+        updateActiveRun { run ->
+            run?.withSessionWarmupsAdded(
+                addCount = addCount,
+                liftStepIndex = liftStepIndex,
+                referenceWorkingWeightKg = referenceWorkingWeightKg,
+                loadUnit = loadUnit,
+                barWeightKg = barWeightKg,
             )
         }
     }
@@ -276,113 +266,102 @@ class WorkoutRepository(context: Context) {
      * only while the rest at [restStepIndex] is still on screen.
      */
     suspend fun logSessionSetOverRest(restStepIndex: Int, set: com.erv.app.weighttraining.WeightSet) {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            if (run.session?.stepIndex != restStepIndex) return@updateState state
-            state.copy(activeRun = run.withSessionRestCutForSet(set, nowWorkoutEpochSeconds()))
+        updateActiveRun { run ->
+            if (run == null || run.session?.stepIndex != restStepIndex) return@updateActiveRun run
+            run.withSessionRestCutForSet(set, nowWorkoutEpochSeconds())
         }
     }
 
     /** Adds a lift, cardio or stretch after the item on screen, for today only (see [withSessionItemAdded]). */
     suspend fun addSessionItem(addition: WorkoutSessionAddition, atStepIndex: Int? = null) {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            if (atStepIndex != null && run.session?.stepIndex != atStepIndex) return@updateState state
-            state.copy(activeRun = run.withSessionItemAdded(addition))
+        updateActiveRun { run ->
+            if (run == null) return@updateActiveRun null
+            if (atStepIndex != null && run.session?.stepIndex != atStepIndex) return@updateActiveRun run
+            run.withSessionItemAdded(addition)
         }
     }
 
     /** Adds several items after the one on screen, in order (see [withSessionItemsAdded]). */
     suspend fun addSessionItems(additions: List<WorkoutSessionAddition>) {
         if (additions.isEmpty()) return
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            state.copy(activeRun = run.withSessionItemsAdded(additions))
+        updateActiveRun { run ->
+            run?.withSessionItemsAdded(additions)
         }
     }
 
     /** Takes an item that hasn't started out of today's run (see [withSessionItemRemoved]). */
     suspend fun removeSessionItem(segmentId: String, itemId: String) {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            state.copy(activeRun = run.withSessionItemRemoved(segmentId, itemId))
+        updateActiveRun { run ->
+            run?.withSessionItemRemoved(segmentId, itemId)
         }
     }
 
     /** Moves an item that hasn't started up (-1) or down (1) in its section, for today. */
     suspend fun moveSessionItem(segmentId: String, itemId: String, delta: Int) {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            state.copy(activeRun = run.withSessionItemMoved(segmentId, itemId, delta))
+        updateActiveRun { run ->
+            run?.withSessionItemMoved(segmentId, itemId, delta)
         }
     }
 
     /** Moves a section that hasn't started up (-1) or down (1), for today. */
     suspend fun moveSessionSection(segmentId: String, delta: Int) {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            state.copy(activeRun = run.withSessionSectionMoved(segmentId, delta))
+        updateActiveRun { run ->
+            run?.withSessionSectionMoved(segmentId, delta)
         }
     }
 
     /** Starts the clock of the cardio or stretch step waiting on screen for Start. */
     suspend fun startSessionStep(atStepIndex: Int? = null) {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            if (!run.sessionStepAwaitingStart) return@updateState state
-            if (atStepIndex != null && run.session?.stepIndex != atStepIndex) return@updateState state
-            state.copy(
-                activeRun = run.copy(
-                    sessionStepAwaitingStart = false,
-                    sessionStepStartedAtEpochSeconds = nowWorkoutEpochSeconds(),
-                ),
+        updateActiveRun { run ->
+            if (run == null || !run.sessionStepAwaitingStart) return@updateActiveRun run
+            if (atStepIndex != null && run.session?.stepIndex != atStepIndex) return@updateActiveRun run
+            run.copy(
+                sessionStepAwaitingStart = false,
+                sessionStepStartedAtEpochSeconds = nowWorkoutEpochSeconds(),
             )
         }
     }
 
     /** Pauses or resumes the step on screen (a cardio leg). */
     suspend fun setSessionStepPaused(paused: Boolean) {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
+        updateActiveRun { run ->
+            if (run == null) return@updateActiveRun null
             val now = nowWorkoutEpochSeconds()
-            state.copy(activeRun = if (paused) run.withSessionStepPaused(now) else run.withSessionStepResumed(now))
+            if (paused) run.withSessionStepPaused(now) else run.withSessionStepResumed(now)
         }
     }
 
     /** Pauses the running step, or resumes it when paused. Returns true when it is now paused. */
     suspend fun toggleSessionStepPaused(): Boolean {
         var pausedNow = false
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
+        updateActiveRun { run ->
+            if (run == null) return@updateActiveRun null
             val now = nowWorkoutEpochSeconds()
             val next = if (run.activeSessionPause() != null) run.withSessionStepResumed(now) else run.withSessionStepPaused(now)
             pausedNow = next.activeSessionPause() != null
-            state.copy(activeRun = next)
+            next
         }
         return pausedNow
     }
 
     /** Marks a lap on the running cardio leg (see [withSessionLap]). */
     suspend fun markSessionLap() {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            state.copy(activeRun = run.withSessionLap(nowWorkoutEpochSeconds()))
+        updateActiveRun { run ->
+            run?.withSessionLap(nowWorkoutEpochSeconds())
         }
     }
 
     /** Links a cardio item the session finished to the cardio log entry saved for it. */
     suspend fun recordSessionCardioLog(item: WorkoutSessionCardioItem, logDate: String, entryId: String) {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            state.copy(activeRun = run.withSessionCardioLogged(item, logDate, entryId, nowWorkoutEpochSeconds()))
+        updateActiveRun { run ->
+            run?.withSessionCardioLogged(item, logDate, entryId, nowWorkoutEpochSeconds())
         }
     }
 
     /** Links a stretch section the session finished to the stretch log entry saved for it. */
     suspend fun recordSessionStretchLog(section: WorkoutSessionStretchSection, logDate: String, entryId: String) {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            state.copy(activeRun = run.withSessionStretchLogged(section, logDate, entryId, nowWorkoutEpochSeconds()))
+        updateActiveRun { run ->
+            run?.withSessionStretchLogged(section, logDate, entryId, nowWorkoutEpochSeconds())
         }
     }
 
@@ -393,30 +372,29 @@ class WorkoutRepository(context: Context) {
 
     /** Shifts the active countdown by [deltaSeconds] (completing a rest if it hits zero). */
     suspend fun adjustSessionCountdown(deltaSeconds: Int) {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            state.copy(activeRun = run.withSessionCountdownAdjusted(deltaSeconds, nowWorkoutEpochSeconds()))
+        updateActiveRun { run ->
+            run?.withSessionCountdownAdjusted(deltaSeconds, nowWorkoutEpochSeconds())
         }
     }
 
     /** Rewinds the active session to [targetStepIndex] if it is safe to undo. */
     suspend fun rewindSessionTo(targetStepIndex: Int): Boolean {
         var rewound = false
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
+        updateActiveRun { run ->
+            if (run == null) return@updateActiveRun null
             val next = run.withSessionRewoundTo(targetStepIndex, nowWorkoutEpochSeconds())
-            if (next === run) return@updateState state
+            if (next === run) return@updateActiveRun run
             rewound = true
-            state.copy(activeRun = next)
+            next
         }
         return rewound
     }
 
     suspend fun markSegmentCompleted(segmentId: String) {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
+        updateActiveRun { run ->
+            if (run == null) return@updateActiveRun null
             val completed = (run.completedSegmentIds + segmentId).distinct()
-            state.copy(activeRun = run.copy(completedSegmentIds = completed))
+            run.copy(completedSegmentIds = completed)
         }
     }
 
@@ -426,38 +404,32 @@ class WorkoutRepository(context: Context) {
 
     suspend fun setLastLaunchedItems(segmentId: String, itemIds: List<String>) {
         val ids = itemIds.distinct()
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            state.copy(
-                activeRun = run.copy(
-                    lastLaunchedSegmentId = segmentId,
-                    lastLaunchedItemId = ids.firstOrNull(),
-                    lastLaunchedItemIds = ids,
-                ),
+        updateActiveRun { run ->
+            run?.copy(
+                lastLaunchedSegmentId = segmentId,
+                lastLaunchedItemId = ids.firstOrNull(),
+                lastLaunchedItemIds = ids,
             )
         }
     }
 
     suspend fun clearPendingNextSegmentPrompt() {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
+        updateActiveRun { run ->
+            if (run == null) return@updateActiveRun null
             if (run.pendingNextSegmentTitle == null && run.pendingCompletedSegmentTitle == null) {
-                return@updateState state
+                return@updateActiveRun run
             }
-            state.copy(
-                activeRun = run.copy(
-                    pendingNextSegmentTitle = null,
-                    pendingCompletedSegmentTitle = null,
-                ),
+            run.copy(
+                pendingNextSegmentTitle = null,
+                pendingCompletedSegmentTitle = null,
             )
         }
     }
 
     suspend fun clearAutoAdvance() {
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            if (!run.autoAdvanceRequested) return@updateState state
-            state.copy(activeRun = run.copy(autoAdvanceRequested = false))
+        updateActiveRun { run ->
+            if (run == null || !run.autoAdvanceRequested) return@updateActiveRun run
+            run.copy(autoAdvanceRequested = false)
         }
     }
 
@@ -473,10 +445,9 @@ class WorkoutRepository(context: Context) {
         skippedExerciseIds: Collection<String> = emptyList(),
     ): WorkoutItemCompletionResult? {
         var result: WorkoutItemCompletionResult? = null
-        updateState { state ->
-            val run = state.activeRun
+        updateActiveRun { run ->
             if (run == null) {
-                return@updateState state
+                return@updateActiveRun null
             }
             val workout = run.workoutSnapshot
             val position = run.position
@@ -486,14 +457,10 @@ class WorkoutRepository(context: Context) {
             val fallbackStep = WorkoutRunEngine.currentStep(workout, position)
             val segmentId = run.lastLaunchedSegmentId
                 ?: workout.segments.getOrNull(position.segmentIndex)?.id
-                ?: run {
-                    return@updateState state
-                }
+                ?: return@updateActiveRun run
             val itemId = run.lastLaunchedItemId
                 ?: fallbackStep?.item?.id
-                ?: run {
-                    return@updateState state
-                }
+                ?: return@updateActiveRun run
             val now = nowWorkoutEpochSeconds()
             if (run.session != null) {
                 // The single-screen session: mark the item's steps done and follow the session.
@@ -506,7 +473,7 @@ class WorkoutRepository(context: Context) {
                     workoutComplete = updated.isSessionComplete(plan),
                     nextSegmentTitle = null,
                 )
-                return@updateState state.copy(activeRun = updated)
+                return@updateActiveRun updated
             }
             val recap = WorkoutItemRecap(
                 segmentId = segmentId,
@@ -539,7 +506,7 @@ class WorkoutRepository(context: Context) {
             val nextPosition = WorkoutRunEngine.advanceBy(workout, position, batchSize)
             val outcome = run.advancedTo(nextPosition, listOf(recap) + skippedRecaps)
             result = outcome.result
-            state.copy(activeRun = outcome.run)
+            outcome.run
         }
         return result
     }
@@ -550,11 +517,11 @@ class WorkoutRepository(context: Context) {
      */
     suspend fun skipCurrentStep(): WorkoutItemCompletionResult? {
         var result: WorkoutItemCompletionResult? = null
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            val outcome = run.skippingCurrentStep() ?: return@updateState state
+        updateActiveRun { run ->
+            if (run == null) return@updateActiveRun null
+            val outcome = run.skippingCurrentStep() ?: return@updateActiveRun run
             result = outcome.result
-            state.copy(activeRun = outcome.run)
+            outcome.run
         }
         return result
     }
@@ -565,11 +532,11 @@ class WorkoutRepository(context: Context) {
      */
     suspend fun skipLaunchedSection(): WorkoutItemCompletionResult? {
         var result: WorkoutItemCompletionResult? = null
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
-            val outcome = run.skippingLaunchedSection() ?: return@updateState state
+        updateActiveRun { run ->
+            if (run == null) return@updateActiveRun null
+            val outcome = run.skippingLaunchedSection() ?: return@updateActiveRun run
             result = outcome.result
-            state.copy(activeRun = outcome.run)
+            outcome.run
         }
         return result
     }
@@ -580,11 +547,11 @@ class WorkoutRepository(context: Context) {
      */
     suspend fun endRunEarly(): WorkoutItemCompletionResult? {
         var result: WorkoutItemCompletionResult? = null
-        updateState { state ->
-            val run = state.activeRun ?: return@updateState state
+        updateActiveRun { run ->
+            if (run == null) return@updateActiveRun null
             if (run.session != null) {
                 val plan = run.sessionPlan()
-                if (run.isSessionComplete(plan)) return@updateState state
+                if (run.isSessionComplete(plan)) return@updateActiveRun run
                 val ended = run.endingEarlyWithRunningTimedStep(nowWorkoutEpochSeconds())
                 result = WorkoutItemCompletionResult(
                     segmentJustCompleted = true,
@@ -592,39 +559,137 @@ class WorkoutRepository(context: Context) {
                     workoutComplete = true,
                     nextSegmentTitle = null,
                 )
-                return@updateState state.copy(activeRun = ended)
+                return@updateActiveRun ended
             }
-            val outcome = run.endingEarly() ?: return@updateState state
+            val outcome = run.endingEarly() ?: return@updateActiveRun run
             result = outcome.result
-            state.copy(activeRun = outcome.run)
+            outcome.run
         }
         return result
     }
 
     suspend fun clearActiveRun() {
-        updateState { state -> state.copy(activeRun = null) }
+        updateActiveRun { null }
         // Whichever screen ended the run, its notification and rest alarm go with it.
         if (WorkoutSessionForegroundService.isRunning) WorkoutSessionNotifier.stop(appContext)
     }
 
-    private suspend fun updateState(transform: (WorkoutLibraryState) -> WorkoutLibraryState) {
+    private suspend fun updateLibraryState(transform: (WorkoutLibraryState) -> WorkoutLibraryState) {
         appContext.workoutDataStore.edit { prefs ->
-            val raw = prefs[Keys.STATE]
-            val current = decodeState(raw) { prefs.preserveUnreadableState(Keys.STATE, raw) }
-            prefs[Keys.STATE] = json.encodeToString(
-                WorkoutLibraryState.serializer(),
-                transform(current).sanitized(),
-            )
+            val rawLibrary = prefs[Keys.STATE]
+            val library = decodeLibraryState(rawLibrary) {
+                prefs.preserveUnreadableState(Keys.STATE, rawLibrary)
+            }
+            val rawRun = prefs[Keys.ACTIVE_RUN]
+            val currentRun = if (rawRun != null) {
+                decodeActiveRun(rawRun) { prefs.preserveUnreadableState(Keys.ACTIVE_RUN, rawRun) }
+            } else {
+                library.activeRun
+            }
+            val next = transform(library.copy(activeRun = currentRun)).sanitized()
+            val libraryOnly = next.copy(activeRun = null)
+            val encodedLib = json.encodeToString(WorkoutLibraryState.serializer(), libraryOnly)
+            prefs[Keys.STATE] = encodedLib
+            synchronized(libraryCacheLock) {
+                cachedLibraryRaw = encodedLib
+                cachedLibraryState = libraryOnly
+            }
+            if (next.activeRun == null) {
+                prefs.remove(Keys.ACTIVE_RUN)
+            } else {
+                prefs[Keys.ACTIVE_RUN] = json.encodeToString(WorkoutActiveRun.serializer(), next.activeRun)
+            }
         }
     }
 
-    private fun decodeState(raw: String?, onUnreadable: () -> Unit = {}): WorkoutLibraryState {
+    private suspend fun updateActiveRun(transform: (WorkoutActiveRun?) -> WorkoutActiveRun?) {
+        updateActiveRunInternal(needsLibrary = false) { _, currentRun -> transform(currentRun) }
+    }
+
+    private suspend fun updateActiveRunWithLibrary(
+        transform: (WorkoutLibraryState, WorkoutActiveRun?) -> WorkoutActiveRun?,
+    ) {
+        updateActiveRunInternal(needsLibrary = true) { library, currentRun ->
+            transform(library ?: WorkoutLibraryState(), currentRun)
+        }
+    }
+
+    private suspend fun updateActiveRunInternal(
+        needsLibrary: Boolean,
+        transform: (WorkoutLibraryState?, WorkoutActiveRun?) -> WorkoutActiveRun?,
+    ) {
+        appContext.workoutDataStore.edit { prefs ->
+            val rawRun = prefs[Keys.ACTIVE_RUN]
+            val library = if (needsLibrary || rawRun == null) {
+                val rawLibrary = prefs[Keys.STATE]
+                decodeLibraryState(rawLibrary)
+            } else {
+                null
+            }
+            var unreadableRun = false
+            val currentRun = if (rawRun != null) {
+                decodeActiveRun(rawRun) {
+                    unreadableRun = true
+                    prefs.preserveUnreadableState(Keys.ACTIVE_RUN, rawRun)
+                }
+            } else {
+                library?.activeRun
+            }
+            val hadLegacyRun = rawRun == null && library?.activeRun != null
+            val nextRun = transform(library, currentRun)
+            if (nextRun == currentRun && !hadLegacyRun && !unreadableRun) return@edit
+            if (nextRun == null) {
+                prefs.remove(Keys.ACTIVE_RUN)
+            } else {
+                prefs[Keys.ACTIVE_RUN] = json.encodeToString(WorkoutActiveRun.serializer(), nextRun)
+            }
+            if (hadLegacyRun) {
+                val libraryOnly = library!!.copy(activeRun = null)
+                val encodedLib = json.encodeToString(WorkoutLibraryState.serializer(), libraryOnly)
+                prefs[Keys.STATE] = encodedLib
+                synchronized(libraryCacheLock) {
+                    cachedLibraryRaw = encodedLib
+                    cachedLibraryState = libraryOnly
+                }
+            }
+        }
+    }
+
+    private fun decodePrefs(prefs: Preferences): WorkoutLibraryState {
+        val library = decodeLibraryState(prefs[Keys.STATE])
+        val rawActiveRun = prefs[Keys.ACTIVE_RUN]
+        val activeRun = if (rawActiveRun != null) decodeActiveRun(rawActiveRun) else library.activeRun
+        val validActiveRun = activeRun?.takeIf { run ->
+            run.standalone != null || library.workouts.any { it.id == run.workoutId }
+        }
+        return library.copy(activeRun = validActiveRun)
+    }
+
+    private fun decodeLibraryState(raw: String?, onUnreadable: () -> Unit = {}): WorkoutLibraryState {
         if (raw.isNullOrBlank()) return WorkoutLibraryState()
-        return try {
+        synchronized(libraryCacheLock) {
+            if (raw == cachedLibraryRaw) return cachedLibraryState
+        }
+        val decoded = try {
             json.decodeFromString(WorkoutLibraryState.serializer(), raw).sanitized()
         } catch (_: SerializationException) {
             onUnreadable()
-            WorkoutLibraryState()
+            return WorkoutLibraryState()
+        }
+        synchronized(libraryCacheLock) {
+            cachedLibraryRaw = raw
+            cachedLibraryState = decoded
+        }
+        return decoded
+    }
+
+    private fun decodeActiveRun(raw: String?, onUnreadable: () -> Unit = {}): WorkoutActiveRun? {
+        if (raw.isNullOrBlank()) return null
+        return try {
+            json.decodeFromString(WorkoutActiveRun.serializer(), raw)
+        } catch (_: SerializationException) {
+            onUnreadable()
+            null
         }
     }
 }

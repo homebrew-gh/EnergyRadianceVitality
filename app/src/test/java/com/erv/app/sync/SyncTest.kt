@@ -19,6 +19,7 @@ import java.util.concurrent.Executors
 internal abstract class SyncTestBase {
     @get:Rule val tmp = TemporaryFolder()
     private val open = java.util.Collections.synchronizedList(ArrayList<AutoCloseable>())
+    protected fun closeNow(resource: AutoCloseable) { open.remove(resource); resource.close() }
     @After fun closeAll() = open.toList().asReversed().forEach { it.close() }
 
     protected fun server(golden: Boolean = false, key: String = "ab".repeat(32)) = TestServer(golden, key).also { open += it }

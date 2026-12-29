@@ -16,6 +16,7 @@ import com.erv.app.data.CardioLiveSplitMode
 import com.erv.app.workouts.activeSessionPause
 import com.erv.app.workouts.sessionStepElapsedSeconds
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -88,10 +89,12 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -106,6 +109,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.erv.app.R
 import com.erv.app.ui.components.WorkoutKind1SharePreviewDialog
+import com.erv.app.hr.HeartRateBleViewModel
 import com.erv.app.hr.LocalHeartRateBle
 import com.erv.app.ui.theme.ErvSessionRed
 import com.erv.app.ui.weighttraining.WeightWorkoutSummaryFullScreen
@@ -241,7 +245,9 @@ import com.erv.app.workouts.WorkoutSessionEngine
 import com.erv.app.workouts.WorkoutSessionEvent
 import com.erv.app.workouts.WorkoutSessionNames
 import com.erv.app.workouts.WorkoutSessionNotifier
+import com.erv.app.workouts.WorkoutSessionPlan
 import com.erv.app.workouts.WorkoutSessionRestKind
+import com.erv.app.workouts.WorkoutSessionState
 import com.erv.app.workouts.WorkoutSessionStep
 import com.erv.app.workouts.WorkoutStepOutcome
 import com.erv.app.workouts.displayTitle
@@ -435,23 +441,31 @@ fun WorkoutLiveRunScreen(
     val focusLiftIndex = if (plan != null) activeRun?.sessionFocusLiftIndex(plan) else null
     // Every exercise of today's run in order, so the lifting card can page back to a finished
     // one (or ahead) to look at or fix its sets.
-    val liftItemKeys = plan?.steps.orEmpty()
-        .filterIsInstance<WorkoutSessionStep.LiftSet>()
-        .map { it.segmentId to it.itemId }
-        .distinct()
+    val liftItemKeys = remember(plan) {
+        plan?.steps.orEmpty()
+            .filterIsInstance<WorkoutSessionStep.LiftSet>()
+            .map { it.segmentId to it.itemId }
+            .distinct()
+    }
+    val liftItemKeySet = remember(liftItemKeys) { liftItemKeys.toSet() }
+    val exercisesById = remember(weightState.exercises) {
+        weightState.exercises.associateBy { it.id }
+    }
+    val stretchCatalogById = remember(stretchingRepository.catalog) {
+        stretchingRepository.catalog.associateBy { it.id }
+    }
     val focusLiftKey = (focusLiftIndex?.let { plan?.steps?.getOrNull(it) } as? WorkoutSessionStep.LiftSet)
         ?.let { it.segmentId to it.itemId }
     var viewedLiftKey by remember { mutableStateOf<Pair<String, String>?>(null) }
     // Moving on to another exercise brings the card back to it.
     LaunchedEffect(focusLiftKey) { viewedLiftKey = null }
-    val shownLiftKey = viewedLiftKey?.takeIf { it in liftItemKeys } ?: focusLiftKey
+    val shownLiftKey = viewedLiftKey?.takeIf { it in liftItemKeySet } ?: focusLiftKey
     val runListState = rememberLazyListState()
 
     val runKeyManager = LocalKeyManager.current
     val concept2Ble = LocalConcept2Pm.current
     val cyclingCscBle = LocalCyclingCsc.current
     val ftmsBle = LocalFtms.current
-    val ftmsConnection by ftmsBle.connectionState.collectAsState()
 
     val splitMode by userPreferences.cardioLiveSplitMode.collectAsState(initial = CardioLiveSplitMode.OFF)
     val autoSplitQuarterMiles by userPreferences.cardioLiveAutoSplitQuarterMiles.collectAsState(initial = 4)
@@ -644,7 +658,7 @@ fun WorkoutLiveRunScreen(
 
     fun liftName(step: WorkoutSessionStep.LiftSet): String {
         val exerciseId = activeRun?.sessionExerciseFor(step) ?: step.exerciseId
-        val libraryName = weightState.exerciseById(exerciseId)?.name
+        val libraryName = exercisesById[exerciseId]?.name
         if (exerciseId != step.exerciseId) return libraryName ?: exerciseId
         return (itemOf(step) as? WorkoutItem.Weight)?.displayExerciseName(libraryName) ?: libraryName ?: exerciseId
     }
@@ -655,7 +669,7 @@ fun WorkoutLiveRunScreen(
             is WorkoutSessionStep.CardioLeg -> (itemOf(step) as? WorkoutItem.Cardio)?.title?.takeIf { it.isNotBlank() }
             is WorkoutSessionStep.StretchHold ->
                 (itemOf(step) as? WorkoutItem.Mobility)?.title?.takeIf { it.isNotBlank() }
-                    ?: stretchingRepository.catalog.firstOrNull { it.id == step.catalogId }?.name
+                    ?: stretchCatalogById[step.catalogId]?.name
             else -> null
         }
     }
@@ -856,13 +870,13 @@ fun WorkoutLiveRunScreen(
 
     /** A storyboard item's name as the builder gave it (no swap applied). */
     fun storyboardItemName(item: WorkoutItem): String = when (item) {
-        is WorkoutItem.Weight -> item.displayExerciseName(weightState.exerciseById(item.exerciseId)?.name)
+        is WorkoutItem.Weight -> item.displayExerciseName(exercisesById[item.exerciseId]?.name)
         is WorkoutItem.Cardio -> item.title?.takeIf { it.isNotBlank() }
             ?: runCatching { CardioBuiltinActivity.valueOf(item.cardio.activity) }.getOrNull()
                 ?.let { cardioState.resolveSnapshot(it, null).displayLabel }
             ?: item.cardio.activity
         is WorkoutItem.Mobility -> item.title?.takeIf { it.isNotBlank() }
-            ?: stretchingRepository.catalog.firstOrNull { it.id == item.mobility.catalogId }?.name
+            ?: stretchCatalogById[item.mobility.catalogId]?.name
             ?: "Stretch"
         is WorkoutItem.Rest -> "Rest"
         is WorkoutItem.Note -> "Note"
@@ -1066,29 +1080,17 @@ fun WorkoutLiveRunScreen(
     }
 
     // Keep the ongoing notification in step with the session. Heart rate is folded in every 15
-    // seconds rather than on every beat.
-    var notifiedBpm by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            notifiedBpm = heartRateBle.displayBpm.value
-            delay(15_000L)
-        }
-    }
-    LaunchedEffect(
-        session,
-        activeRun?.sessionStepStartedAtEpochSeconds,
-        activeRun?.sessionStepAwaitingStart,
-        activeRun?.sessionExerciseSwaps,
-        activeRun?.sessionPause,
-        notifiedBpm,
-        fgsDisclosureSeen,
-        loadUnit,
-        isComplete,
-    ) {
-        val run = activeRun ?: return@LaunchedEffect
-        if (!fgsDisclosureSeen || run.session == null || finishingRun || isComplete) return@LaunchedEffect
-        WorkoutSessionNotifier.sync(appContext, run, stepNames, loadUnit, notifiedBpm)
-    }
+    // seconds inside its own child scope rather than recomposing the whole run screen.
+    SessionNotificationSyncEffect(
+        appContext = appContext,
+        activeRun = activeRun,
+        heartRateBle = heartRateBle,
+        stepNames = stepNames,
+        fgsDisclosureSeen = fgsDisclosureSeen,
+        loadUnit = loadUnit,
+        finishingRun = finishingRun,
+        isComplete = isComplete,
+    )
 
     // Moving onto a saved cardio routine opens the cardio screen, which runs those.
     LaunchedEffect(activeRun?.autoAdvanceRequested, session?.stepIndex) {
@@ -1097,64 +1099,7 @@ fun WorkoutLiveRunScreen(
         launchOwnScreenStep(currentStep)
     }
 
-    // The step clock: a rest, a timed cardio leg or a stretch hold counts down from when it
-    // started and then moves on by itself; an open-ended cardio leg counts up until Finish.
-    var clockTick by remember { mutableIntStateOf(0) }
-    val countdownEnd = if (plan != null) activeRun?.sessionCountdownEndsAtEpochSeconds(plan) else null
     val awaitingStart = activeRun?.sessionStepAwaitingStart == true
-    // Spoken and buzzed cues on cardio legs: route splits, laps, each interval leg, 3-2-1.
-    val cardioCuesOn by userPreferences.workoutSessionCardioCues.collectAsState(initial = true)
-    val cuePlayer = rememberSessionCardioCuePlayer()
-    val stretchSoundStyle by userPreferences.stretchSoundStyle.collectAsState(initial = StretchSoundStyle.SOFT_CHIME)
-    LaunchedEffect(session?.stepIndex, activeRun?.sessionStepStartedAtEpochSeconds, awaitingStart, clockTick) {
-        val step = currentStep ?: return@LaunchedEffect
-        val clocked = step is WorkoutSessionStep.Rest || step is WorkoutSessionStep.StretchHold ||
-            (step is WorkoutSessionStep.CardioLeg && step.cardioRoutineId == null)
-        if (!clocked || awaitingStart) return@LaunchedEffect
-        val end = countdownEnd
-        val now = nowWorkoutEpochSeconds()
-        if (end != null && now >= end) {
-            // One that ended while ERV was in the background already alerted from the alarm.
-            if (restEndCueIsFresh(end, now)) {
-                if (step is WorkoutSessionStep.StretchHold && stretchSoundStyle != StretchSoundStyle.CLASSIC) {
-                    // Stretch holds use the Stretching sound style: a soft sound and a light buzz.
-                    StretchCuePlayer.play(appContext, stretchSoundStyle, StretchCue.HOLD_END)
-                    if (stretchSoundStyle != StretchSoundStyle.VIBRATE_ONLY) StretchCuePlayer.nudge(appContext)
-                } else {
-                    // The rest timer's sound setting covers rests; holds and legs always cue.
-                    if (step !is WorkoutSessionStep.Rest || restEndSound) playHiitWorkSegmentEndCue(appContext)
-                    RestTimerAlarm.vibrateRestOver(appContext)
-                }
-            }
-            send(WorkoutSessionEvent.TimedStepDone(step.countdownSeconds() ?: 0))
-            return@LaunchedEffect
-        }
-        // A calm stretch style gives one quiet heads-up near the end of a hold.
-        if (end != null && step is WorkoutSessionStep.StretchHold && stretchSoundStyle != StretchSoundStyle.CLASSIC &&
-            activeRun?.activeSessionPause() == null
-        ) {
-            stretchCueForSecondLeft(stretchSoundStyle, step.holdSeconds, (end - now).toInt())?.let { cue ->
-                StretchCuePlayer.play(appContext, stretchSoundStyle, cue)
-            }
-        }
-        // One beep a second over the last five seconds of a rest.
-        if (end != null && step is WorkoutSessionStep.Rest && restCountdownSound && (end - now) in 1..5) {
-            playHiitWorkCountdownTickCue(appContext)
-        }
-        // A timed cardio leg: 3-2-1 beeps before it ends, and "Halfway" on a long one.
-        if (cardioCuesOn && step is WorkoutSessionStep.CardioLeg && step.cardioRoutineId == null &&
-            activeRun?.activeSessionPause() == null
-        ) {
-            if (end != null && (end - now) in 1..3) cuePlayer.tick()
-            val half = WorkoutSessionCardioCues.halfwaySecond(step)
-            if (half != null && activeRun?.sessionStepElapsedSeconds(now) == half) cuePlayer.say("Halfway")
-        }
-        delay(1_000L)
-        clockTick++
-    }
-
-    /** Seconds the step on screen has run, not counting pauses. */
-    fun stepElapsedSeconds(): Int = activeRun?.sessionStepElapsedSeconds(nowWorkoutEpochSeconds()) ?: 0
     val sessionPaused = activeRun?.activeSessionPause() != null
 
     // GPS for outdoor cardio legs run here: on while a leg of the item runs (recovery legs too),
@@ -1204,181 +1149,12 @@ fun WorkoutLiveRunScreen(
     }
     // A paused leg on a trainer or treadmill adds no distance or power either.
     LaunchedEffect(sessionPaused) { ftmsBle.setRecordingPaused(sessionPaused) }
-    val hubPoints by CardioGpsRecordingHub.pointsFlow.collectAsState()
-    val liveRoute = if (recordingGpsKey != null && CardioGpsRecordingHub.sessionKey() == recordingGpsKey) hubPoints else null
-    val liveGpsLine = liveRoute?.let { sessionGpsLiveLine(it, distanceUnit) }
-    val liveCardioStats = liveRoute?.let { sessionCardioLiveStats(it, distanceUnit, sessionSplitMeters) }.orEmpty()
 
-    // Cue each new route split, lap and interval leg once. The first look after a restart only
-    // counts what is there, so nothing already said is said again.
-    fun cueBpm(): Int? = heartRateBle.displayBpm.value?.takeIf { it > 0 }
-    val cueLeg = (currentStep as? WorkoutSessionStep.CardioLeg)
-        ?.takeIf { it.cardioRoutineId == null && !awaitingStart && !isComplete }
-    val routeSplits = remember(liveRoute, sessionSplitMeters) {
-        val meters = sessionSplitMeters
-        if (meters == null || liveRoute == null) emptyList() else CardioGpsSplits.fromTrack(liveRoute, meters)
-    }
-    var cuedSplitCount by remember(recordingGpsKey) { mutableStateOf<Int?>(null) }
-    LaunchedEffect(routeSplits.size, recordingGpsKey) {
-        val seen = cuedSplitCount
-        cuedSplitCount = routeSplits.size
-        if (seen != null && routeSplits.size > seen && cardioCuesOn) {
-            cuePlayer.say(WorkoutSessionCardioCues.splitCue(routeSplits.last(), distanceUnit, cueBpm()))
-        }
-    }
-    val cueLaps = cueLeg?.let { leg -> activeRun?.sessionLapsFor(leg.segmentId, leg.itemId) }.orEmpty()
-    var cuedLapCount by remember(cueLeg?.segmentId, cueLeg?.itemId) { mutableStateOf<Int?>(null) }
-    LaunchedEffect(cueLaps.size, cueLeg?.itemId) {
-        val seen = cuedLapCount
-        cuedLapCount = cueLaps.size
-        if (seen != null && cueLaps.size > seen && cardioCuesOn) {
-            val last = cueLaps.last()
-            val before = cueLaps.getOrNull(cueLaps.size - 2)?.elapsedSeconds ?: 0
-            cuePlayer.say(WorkoutSessionCardioCues.lapCue(cueLaps.size, last.elapsedSeconds - before, cueBpm()))
-        }
-    }
-    // A distance leg (a mile, 8 x 400 m) ends when the route (or the machine) covers it. Where the
-    // leg began on the route is fixed once, from the route at the leg's start.
-    val distanceLeg = cueLeg?.takeIf { (it.targetMeters ?: 0.0) > 0.0 }
-    var legStartMeters by remember(session?.stepIndex, recordingGpsKey) { mutableStateOf<Double?>(null) }
-    val legStartedAt = activeRun?.sessionStepStartedAtEpochSeconds
-    if (distanceLeg != null && liveRoute != null && legStartMeters == null && legStartedAt != null) {
-        legStartMeters = CardioGpsSplits.distanceAtEpoch(liveRoute, legStartedAt)
-    }
-    // Indoors a connected machine gives the distance instead (Concept2, then a smart trainer or
-    // treadmill, then a wheel sensor), counted from where it stood when the leg was first seen
-    // running. Each starts from zero when the cardio item does.
-    val ergConnection by concept2Ble.connectionState.collectAsState()
-    val cscConnection by cyclingCscBle.connectionState.collectAsState()
-    val ergMeters by concept2Ble.workoutDistanceMeters.collectAsState()
-    val ftmsMeters by ftmsBle.workoutDistanceMeters.collectAsState()
-    val cscMeters by cyclingCscBle.workoutDistanceMeters.collectAsState()
-    val sensorMeters = when {
-        ergConnection == Concept2BleConnectionState.Connected && ergMeters != null -> ergMeters
-        ftmsConnection == FtmsBleConnectionState.Connected && ftmsMeters != null -> ftmsMeters
-        cscConnection == CyclingCscBleConnectionState.Connected && cscMeters != null -> cscMeters
-        else -> null
-    }
-    val anySensorConnected = ergConnection == Concept2BleConnectionState.Connected ||
-        ftmsConnection == FtmsBleConnectionState.Connected ||
-        cscConnection == CyclingCscBleConnectionState.Connected
-    // Saved with the screen, so the leg's progress outlasts the activity being rebuilt.
-    var legStartSensorMeters by rememberSaveable(session?.stepIndex) { mutableStateOf<Double?>(null) }
-    val sensorLegMeters = sensorMeters?.takeIf { distanceLeg != null && liveRoute == null }
-    if (sensorLegMeters != null && legStartSensorMeters == null) legStartSensorMeters = sensorLegMeters
-    val legMeters = if (distanceLeg != null && liveRoute != null) {
-        legStartMeters?.let { start -> (CardioGpsMath.pathLengthMeters(liveRoute) - start).coerceAtLeast(0.0) }
-    } else if (sensorLegMeters != null) {
-        legStartSensorMeters?.let { start -> (sensorLegMeters - start).coerceAtLeast(0.0) }
-    } else {
-        null
-    }
-    LaunchedEffect(legMeters != null && distanceLeg != null && legMeters >= (distanceLeg.targetMeters ?: Double.MAX_VALUE)) {
-        val leg = distanceLeg ?: return@LaunchedEffect
-        val covered = legMeters ?: return@LaunchedEffect
-        if (covered < (leg.targetMeters ?: return@LaunchedEffect) || sessionPaused) return@LaunchedEffect
-        playHiitWorkSegmentEndCue(appContext)
-        RestTimerAlarm.vibrateRestOver(appContext)
-        send(WorkoutSessionEvent.TimedStepDone(stepElapsedSeconds()))
-    }
-    val distanceLegTile = distanceLeg?.targetMeters?.let { target ->
-        legMeters?.let { "To Go" to formatCardioDistanceFromMeters((target - it).coerceAtLeast(0.0), distanceUnit) }
-    }
-    // A pace goal ("10 mi in 45 min"): where the item stands against it, from the route or the
-    // machine. Recomputed on every tick of the step clock.
-    val goalItem = cueLeg?.takeIf { !it.isRecovery }?.let { itemOf(it) as? WorkoutItem.Cardio }
-    val paceGoal = goalItem?.let { item ->
-        WorkoutPaceGoals.goalFor(item.cardio, activeRun?.standaloneCardioDraftFor(item.id)?.paceGoal)
-    }
-    val itemCoveredMeters = liveRoute?.let { CardioGpsMath.pathLengthMeters(it) } ?: sensorMeters
-    // Only with a distance to measure (a route or a machine): without one it would read as ever
-    // further behind, and say so out loud.
-    val paceGoalStatus = if (paceGoal != null && cueLeg != null && itemCoveredMeters != null) {
-        val elapsed = activeRun?.sessionCardioItemElapsedSeconds(cueLeg, nowWorkoutEpochSeconds()) ?: 0
-        WorkoutPaceGoals.status(paceGoal, elapsed, itemCoveredMeters)
-    } else {
-        null
-    }
-    // Falling behind the goal gets a spoken nudge: after 20 s behind, then at most every 90 s.
-    val latestGoalStatus by rememberUpdatedState(paceGoalStatus)
-    val latestGoalPaused by rememberUpdatedState(sessionPaused)
-    val latestGoalCuesOn by rememberUpdatedState(cardioCuesOn)
-    LaunchedEffect(session?.stepIndex, paceGoal) {
-        if (paceGoal == null) return@LaunchedEffect
-        val watch = WorkoutTargetWatcher(holdSeconds = 20, repeatSeconds = 90)
-        val band = WorkoutTargetBand(low = -WorkoutPaceGoals.ON_PACE_SECONDS.toDouble(), high = Double.MAX_VALUE)
-        while (true) {
-            delay(1_000L)
-            val status = latestGoalStatus
-            if (latestGoalPaused || !latestGoalCuesOn || status == null) {
-                watch.reset()
-                continue
-            }
-            if (watch.update(nowWorkoutEpochSeconds(), status.aheadSeconds.toDouble(), band) != null) {
-                cuePlayer.say("Behind goal pace by ${WorkoutSessionCardioCues.spokenClock(-status.aheadSeconds)}")
-            }
-        }
-    }
-    // Open-ended cardio (no time, distance or goal) races the last session of the same activity
-    // when there is a distance to compare; without one, the heart rate zone bar shows instead.
-    val openEndedLeg = cueLeg?.takeIf {
-        paceGoal == null && it.legCount <= 1 && (it.targetSeconds ?: 0) <= 0 && (it.targetMeters ?: 0.0) <= 0.0
-    }
-    // A single steady leg with no pace goal (open-ended or timed, like a warm-up ride) shows the
-    // heart rate zone bar when a strap is connected and there is no last session to race.
-    val zoneBarLeg = cueLeg?.takeIf { paceGoal == null && it.legCount <= 1 }
-    val runStartedAt = activeRun?.startedAtEpochSeconds
-    val ghostActivity = openEndedLeg?.let { (itemOf(it) as? WorkoutItem.Cardio)?.cardio?.activity }
-    val lastSessionGhost = remember(ghostActivity, runStartedAt, cardioState.logs) {
-        ghostActivity?.let { WorkoutCardioGraphics.lastSessionGhost(cardioState, it, runStartedAt ?: Long.MAX_VALUE) }
-    }
-    val ghostStatus = if (lastSessionGhost != null && openEndedLeg != null && itemCoveredMeters != null) {
-        val elapsed = activeRun?.sessionCardioItemElapsedSeconds(openEndedLeg, nowWorkoutEpochSeconds()) ?: 0
-        WorkoutPaceGoals.status(lastSessionGhost, elapsed, itemCoveredMeters)
-    } else {
-        null
-    }
-    val liveBpm by heartRateBle.displayBpm.collectAsState()
-    // Off-target alerts on a work leg: pace from the last 30 s of route and heart rate from the
-    // strap, against the builder's bands. Fifteen seconds out before the first, then once a minute.
-    val alertItem = cueLeg?.takeIf { !it.isRecovery }?.let { itemOf(it) as? WorkoutItem.Cardio }
-    val paceBand = alertItem?.let { WorkoutSessionTargets.paceBand(it.cardio) }
-    val heartRateBand = alertItem?.let { WorkoutSessionTargets.heartRateBand(it.cardio, cueLeg?.hrTargetBpm) }
-    val latestRoute by rememberUpdatedState(liveRoute)
-    val latestPaused by rememberUpdatedState(sessionPaused)
-    val latestCuesOn by rememberUpdatedState(cardioCuesOn)
-    LaunchedEffect(session?.stepIndex, paceBand, heartRateBand) {
-        if (paceBand == null && heartRateBand == null) return@LaunchedEffect
-        val paceWatch = WorkoutTargetWatcher()
-        val heartWatch = WorkoutTargetWatcher()
-        while (true) {
-            delay(1_000L)
-            val now = nowWorkoutEpochSeconds()
-            if (latestPaused || !latestCuesOn) {
-                paceWatch.reset()
-                heartWatch.reset()
-                continue
-            }
-            val pace = latestRoute?.let { WorkoutSessionTargets.recentPaceSecondsPerKm(it, now) }
-            val bpm = cueBpm()
-            val paceDrift = paceWatch.update(now, pace, paceBand)
-            val heartDrift = heartWatch.update(now, bpm?.toDouble(), heartRateBand)
-            when {
-                paceDrift != null && pace != null -> cuePlayer.say(WorkoutSessionTargets.paceAlert(paceDrift, pace, distanceUnit))
-                heartDrift != null && bpm != null -> cuePlayer.say(WorkoutSessionTargets.heartRateAlert(heartDrift, bpm))
-            }
-        }
-    }
-    var cuedLegStep by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(session?.stepIndex, cueLeg != null) {
-        val leg = cueLeg ?: return@LaunchedEffect
-        val index = session?.stepIndex ?: return@LaunchedEffect
-        if (cuedLegStep == index) return@LaunchedEffect
-        cuedLegStep = index
-        // Only a leg that just started, not one picked up again after a restart.
-        val elapsed = activeRun?.sessionStepElapsedSeconds(nowWorkoutEpochSeconds()) ?: 0
-        if (cardioCuesOn && elapsed <= 3) WorkoutSessionCardioCues.legStartCue(leg)?.let(cuePlayer::say)
-    }
+    // Shared distance-leg anchor passed to cardio effects and card without reading `.value` here.
+    val distanceLegAnchor = CardioDistanceLegAnchor(
+        startRouteMeters = remember(session?.stepIndex, recordingGpsKey) { mutableStateOf<Double?>(null) },
+        startSensorMeters = rememberSaveable(session?.stepIndex) { mutableStateOf<Double?>(null) },
+    )
 
     /** Start on a cardio or stretch step; a new cardio item starts its own heart rate summary. */
     fun startStep(step: WorkoutSessionStep) {
@@ -1770,7 +1546,7 @@ fun WorkoutLiveRunScreen(
         } else {
             val options = (listOf(item.exerciseId) + item.alternativeExerciseIds)
                 .distinct()
-                .map { id -> id to (weightState.exerciseById(id)?.name ?: id) }
+                .map { id -> id to (exercisesById[id]?.name ?: id) }
             WorkoutSessionSwapDialog(
                 options = options,
                 currentExerciseId = todaysExerciseOf(swapSegmentId, item),
@@ -1853,7 +1629,7 @@ fun WorkoutLiveRunScreen(
             onPickMany = { exerciseIds ->
                 addKind = null
                 val additions = exerciseIds.map {
-                    WorkoutSessionAddition.Lift(it, weightState.exerciseById(it), lastSetCount = lastSetCountFor(it))
+                    WorkoutSessionAddition.Lift(it, exercisesById[it], lastSetCount = lastSetCountFor(it))
                 }
                 scope.launch { repository.addSessionItems(additions) }
             },
@@ -1934,43 +1710,8 @@ fun WorkoutLiveRunScreen(
         )
     }
 
-    /** The sets logged so far for one storyboard item, labelled "Warm-up", "Set 2" or "Round 2". */
-    fun loggedSetsOf(segmentId: String, itemId: String): List<Pair<String, WorkoutSessionLoggedSet>> {
-        if (plan == null || session == null) return emptyList()
-        val logged = plan.steps.indices.mapNotNull { index ->
-            val step = plan.steps[index] as? WorkoutSessionStep.LiftSet ?: return@mapNotNull null
-            if (step.segmentId != segmentId || step.itemId != itemId) return@mapNotNull null
-            val set = session.recordFor(index)?.takeIf { it.outcome == WorkoutStepOutcome.DONE }?.set
-                ?: return@mapNotNull null
-            Triple(index, step, set)
-        }
-        val warmupTotal = logged.count { (_, step, set) -> !step.inRounds && set.isWarmup() }
-        var warmupSeen = 0
-        var workingSeen = 0
-        return logged.map { (index, step, set) ->
-            val label = when {
-                step.inRounds -> "Round ${step.round}"
-                set.isWarmup() -> {
-                    warmupSeen += 1
-                    if (warmupTotal > 1) "Warm-up $warmupSeen" else "Warm-up"
-                }
-                else -> {
-                    workingSeen += 1
-                    "Set $workingSeen"
-                }
-            }
-            label to WorkoutSessionLoggedSet(index, set)
-        }
-    }
-
-    /** Done, skipped, or null while some of the item is still to do. */
-    fun itemStatus(segmentId: String, itemId: String): String? {
-        if (plan == null || session == null) return null
-        val records = plan.steps.indices
-            .filter { plan.steps[it].segmentId == segmentId && plan.steps[it].itemId == itemId }
-            .map { session.recordFor(it) }
-        if (records.isEmpty() || records.any { it == null }) return null
-        return if (records.any { it?.outcome == WorkoutStepOutcome.DONE }) "done" else "skipped"
+    val storyboardIndex = remember(plan, session) {
+        buildWorkoutSessionStoryboardIndex(plan, session)
     }
 
     guidedStretch?.takeIf { it.outcome == null }?.let { stretchSession ->
@@ -1979,6 +1720,42 @@ fun WorkoutLiveRunScreen(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
+    val activeStretchStep = currentStep as? WorkoutSessionStep.StretchHold
+    if (runStarted && !isComplete && activeStretchStep != null && !awaitingStart && plan != null && activeRun != null) {
+        WorkoutSessionStretchTimerEffect(
+            appContext = appContext,
+            activeRun = activeRun,
+            plan = plan,
+            step = activeStretchStep,
+            stepIndex = session?.stepIndex ?: 0,
+            userPreferences = userPreferences,
+            onTimedStepDone = { seconds -> send(WorkoutSessionEvent.TimedStepDone(seconds)) },
+        )
+    }
+    if (runStarted && !isComplete && gpsLeg != null && gpsItem != null && plan != null && activeRun != null) {
+        key(gpsLeg.segmentId, gpsLeg.itemId) {
+            WorkoutSessionCardioLiveEffects(
+                appContext = appContext,
+                activeRun = activeRun,
+                plan = plan,
+                step = gpsLeg,
+                stepIndex = session?.stepIndex ?: 0,
+                item = gpsItem,
+                awaitingStart = awaitingStart,
+                sessionPaused = sessionPaused,
+                recordingGpsKey = recordingGpsKey,
+                sessionSplitMeters = sessionSplitMeters,
+                distanceUnit = distanceUnit,
+                userPreferences = userPreferences,
+                concept2Ble = concept2Ble,
+                ftmsBle = ftmsBle,
+                cyclingCscBle = cyclingCscBle,
+                heartRateBle = heartRateBle,
+                distanceLegAnchor = distanceLegAnchor,
+                onTimedStepDone = { seconds -> send(WorkoutSessionEvent.TimedStepDone(seconds)) },
+            )
+        }
+    }
     // The plug icon connects machines for the cardio on screen, or the workout's first cardio.
     val sensorActivity = run {
         val current = (currentStep as? WorkoutSessionStep.CardioLeg)?.let { itemOf(it) as? WorkoutItem.Cardio }
@@ -2031,13 +1808,12 @@ fun WorkoutLiveRunScreen(
                 },
                 actions = {
                     if (sensorActivity != null && !isComplete) {
-                        IconButton(onClick = { showSensorsDialog = true }) {
-                            Icon(
-                                Icons.Filled.Power,
-                                contentDescription = "Sensors and equipment",
-                                tint = if (anySensorConnected) Color(0xFF80CBC4) else Color.White.copy(alpha = 0.85f),
-                            )
-                        }
+                        SessionSensorsActionButton(
+                            concept2Ble = concept2Ble,
+                            ftmsBle = ftmsBle,
+                            cyclingCscBle = cyclingCscBle,
+                            onClick = { showSensorsDialog = true },
+                        )
                     }
                     HeartRatePill(
                         viewModel = heartRateBle,
@@ -2117,23 +1893,22 @@ fun WorkoutLiveRunScreen(
         }
         // A rest is a bar over the workout, not a screen of its own: the exercise stays in view.
         val restStep = currentStep as? WorkoutSessionStep.Rest
-        if (runStarted && !isComplete && restStep != null) {
-            val remaining = countdownEnd?.let { (it - nowWorkoutEpochSeconds()).toInt() } ?: restStep.seconds
-            val restTitle = when {
-                restStep.kind == WorkoutSessionRestKind.AFTER_SECTION -> "Rest Before the Next Section"
-                restStep.kind == WorkoutSessionRestKind.BETWEEN_SETS &&
-                    (plan?.steps?.getOrNull((session?.stepIndex ?: 0) - 1) as? WorkoutSessionStep.LiftSet)?.target?.isWarmup() == true -> "Warm-up Rest"
-                else -> "Rest"
-            }
-            WorkoutSessionRestBar(
-                title = restTitle,
-                secondsRemaining = remaining,
-                totalSeconds = restStep.seconds,
-                nextLabel = plan?.let { activeRun?.sessionUpNextLabel(stepNames, loadUnit, it) },
+        if (runStarted && !isComplete && restStep != null && plan != null && activeRun != null) {
+            WorkoutSessionActiveRestBarHost(
+                appContext = appContext,
+                activeRun = activeRun,
+                plan = plan,
+                restStep = restStep,
+                stepIndex = session?.stepIndex ?: 0,
+                stepNames = stepNames,
+                loadUnit = loadUnit,
+                awaitingStart = awaitingStart,
+                restCountdownSound = restCountdownSound,
+                restEndSound = restEndSound,
                 onSkip = { send(WorkoutSessionEvent.StepDone) },
+                onTimedStepDone = { seconds -> send(WorkoutSessionEvent.TimedStepDone(seconds)) },
                 onSubtractTime = { scope.launch { repository.adjustSessionCountdown(-15) } },
                 onAddTime = { scope.launch { repository.adjustSessionCountdown(30) } },
-                awaitingStart = awaitingStart,
                 onStart = { startStep(restStep) },
             )
         }
@@ -2203,7 +1978,12 @@ fun WorkoutLiveRunScreen(
             }
             val step = currentStep
             if (runStarted && !isComplete && step != null && step !is WorkoutSessionStep.LiftSet && step !is WorkoutSessionStep.Rest) {
-                item(key = "step-${session?.stepIndex}") {
+                val stepItemKey = if (step is WorkoutSessionStep.CardioLeg && step.cardioRoutineId == null) {
+                    "step-cardio-${step.segmentId}-${step.itemId}"
+                } else {
+                    "step-${session?.stepIndex}"
+                }
+                item(key = stepItemKey) {
                     when (step) {
                         // Lifts and the rests between them are drawn by the exercise card and the rest bar.
                         is WorkoutSessionStep.LiftSet, is WorkoutSessionStep.Rest -> Unit
@@ -2213,171 +1993,59 @@ fun WorkoutLiveRunScreen(
                         )
                         is WorkoutSessionStep.CardioLeg, is WorkoutSessionStep.StretchHold -> {
                             val item = itemOf(step)
-                            val remaining = countdownEnd?.let { (it - nowWorkoutEpochSeconds()).toInt().coerceAtLeast(0) }
                             when {
                                 step is WorkoutSessionStep.CardioLeg && item is WorkoutItem.Cardio &&
-                                    step.cardioRoutineId == null && isSessionCardioActivity(item.cardio.activity) -> {
-                                    val activitySnapshot = runCatching { CardioBuiltinActivity.valueOf(item.cardio.activity) }
-                                        .getOrNull()?.let { cardioState.resolveSnapshot(it, null) }
-                                    val activityLabel = activitySnapshot?.displayLabel
-                                    WorkoutSessionCardioCard(
+                                    step.cardioRoutineId == null && isSessionCardioActivity(item.cardio.activity) &&
+                                    plan != null && activeRun != null -> {
+                                    WorkoutSessionActiveCardioCardHost(
+                                        activeRun = activeRun,
+                                        plan = plan,
                                         step = step,
-                                        title = item.title?.takeIf { it.isNotBlank() } ?: activityLabel ?: "Cardio",
-                                        heartRateTarget = cardioHeartRateTarget(item, step),
+                                        item = item,
+                                        cardioState = cardioState,
+                                        userPreferences = userPreferences,
+                                        heartRateZoneInputs = heartRateZoneInputs,
+                                        distanceUnit = distanceUnit,
                                         awaitingStart = awaitingStart,
-                                        clockSeconds = if ((step.targetSeconds ?: 0) > 0) {
-                                            // From the step's own clock, so it holds still while paused.
-                                            ((step.targetSeconds ?: 0) - stepElapsedSeconds()).coerceAtLeast(0)
-                                        } else {
-                                            stepElapsedSeconds()
-                                        },
-                                        paused = sessionPaused,
+                                        sessionPaused = sessionPaused,
+                                        gpsAvailable = gpsAvailable,
+                                        gpsWanted = gpsWanted,
+                                        locationGranted = locationGranted,
+                                        recordingGpsKey = recordingGpsKey,
+                                        sessionSplitMeters = sessionSplitMeters,
+                                        concept2Ble = concept2Ble,
+                                        ftmsBle = ftmsBle,
+                                        cyclingCscBle = cyclingCscBle,
+                                        heartRateBle = heartRateBle,
+                                        distanceLegAnchor = distanceLegAnchor,
                                         onPauseChange = { pause -> scope.launch { repository.setSessionStepPaused(pause) } },
-                                        liveStats = listOfNotNull(distanceLegTile) + liveCardioStats +
-                                            sessionSensorTiles(
-                                                concept2Ble,
-                                                ftmsBle,
-                                                cyclingCscBle,
-                                                distanceUnit,
-                                                // The route's distance wins outdoors.
-                                                withDistance = liveCardioStats.none { it.first == "Distance" },
-                                            ).takeIf { !awaitingStart }.orEmpty() +
-                                            listOfNotNull(activeRun?.let { run -> sessionLapTile(run, step) }),
-                                        targetDistance = step.targetMeters?.let { formatCardioDistanceFromMeters(it, distanceUnit) },
-                                        paceTarget = sessionPaceBandText(item.cardio, distanceUnit),
                                         onLap = { scope.launch { repository.markSessionLap() } },
                                         onStart = { startStep(step) },
-                                        onFinish = { send(WorkoutSessionEvent.TimedStepDone(stepElapsedSeconds())) },
+                                        onFinish = { send(WorkoutSessionEvent.TimedStepDone(activeRun.sessionStepElapsedSeconds(nowWorkoutEpochSeconds()))) },
                                         onSkipLeg = { send(WorkoutSessionEvent.SkipStep) },
                                         onSkipCardio = { pendingSkipLabel = item.title?.takeIf { it.isNotBlank() } ?: "this cardio" },
                                         onOpenCardioScreen = { launchCardioItem(item, step.segmentId) },
-                                        gpsStatus = when {
-                                            !gpsWanted || awaitingStart -> null
-                                            !locationGranted -> "GPS off: location not allowed"
-                                            liveGpsLine == null -> "GPS: waiting for a fix"
-                                            else -> null
+                                        onToggleCues = { on -> scope.launch { userPreferences.setWorkoutSessionCardioCues(on) } },
+                                        onToggleGps = { on ->
+                                            gpsOffItemIds = if (on) gpsOffItemIds - item.id else gpsOffItemIds + item.id
                                         },
-                                        cueControls = {
-                                            SessionCueSwitch(
-                                                on = cardioCuesOn,
-                                                onToggle = { on -> scope.launch { userPreferences.setWorkoutSessionCardioCues(on) } },
-                                            )
-                                        },
-                                        gpsControls = {
-                                            if (gpsAvailable) {
-                                                SessionGpsControls(
-                                                    on = gpsWanted,
-                                                    locationGranted = locationGranted,
-                                                    onToggle = { on ->
-                                                        gpsOffItemIds = if (on) gpsOffItemIds - item.id else gpsOffItemIds + item.id
-                                                    },
-                                                    onAllowLocation = {
-                                                        requestLocation.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-                                                    },
-                                                )
-                                            }
-                                        },
-                                        sensors = {
-                                            // Connections live behind the plug icon; before Start, a
-                                            // pointer to it when a machine could add numbers.
-                                            if (awaitingStart && !anySensorConnected &&
-                                                sessionSensorKindsFor(activitySnapshot).isNotEmpty()
-                                            ) {
-                                                Text(
-                                                    "Tap the plug icon above to connect a bike, trainer or sensor.",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                        },
-                                        hasGraphic = cueLeg?.itemId == item.id && (
-                                            paceGoal != null ||
-                                                (lastSessionGhost != null && ghostStatus != null) ||
-                                                (zoneBarLeg != null && (liveBpm ?: 0) > 0)
-                                            ),
-                                        graphic = {
-                                            val goal = paceGoal
-                                            val status = paceGoalStatus
-                                            val ghost = lastSessionGhost
-                                            val versusGhost = ghostStatus
-                                            val bpm = liveBpm?.takeIf { it > 0 }
-                                            val cycling = activitySnapshot?.isCyclingActivity() == true
-                                            when {
-                                                cueLeg?.itemId != item.id -> Unit
-                                                goal != null && status != null -> SessionPaceGoalTrack(
-                                                    goal = goal,
-                                                    status = status,
-                                                    distanceUnit = distanceUnit,
-                                                    cycling = cycling,
-                                                )
-                                                goal != null -> Text(
-                                                    if (gpsWanted) {
-                                                        "Pace goal starts once GPS has a fix."
-                                                    } else {
-                                                        "Connect a bike, trainer or sensor with the plug icon to race your pace goal."
-                                                    },
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                                ghost != null && versusGhost != null -> SessionPaceGoalTrack(
-                                                    goal = ghost,
-                                                    status = versusGhost,
-                                                    distanceUnit = distanceUnit,
-                                                    cycling = cycling,
-                                                    versus = if (cycling) "last ride" else "last time",
-                                                )
-                                                zoneBarLeg != null && bpm != null -> {
-                                                    val maxHr = resolvedMaxHrForZones(heartRateZoneInputs)
-                                                    val zone = heartRateZoneIndex(
-                                                        bpm,
-                                                        maxHr,
-                                                        heartRateZoneInputs.restingBpm,
-                                                        heartRateZoneInputs.method,
-                                                    )
-                                                    SessionHeartRateZoneBar(
-                                                        bpm = bpm,
-                                                        zone = zone,
-                                                        withinZone = heartRateWithinZoneFraction(
-                                                            bpm,
-                                                            zone,
-                                                            maxHr,
-                                                            heartRateZoneInputs.restingBpm,
-                                                            heartRateZoneInputs.method,
-                                                        ),
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        // The ring fills as the leg's time runs down or its distance
-                                        // is covered; a pace goal's track already shows that.
-                                        progress = when {
-                                            paceGoal != null -> null
-                                            (step.targetSeconds ?: 0) > 0 ->
-                                                stepElapsedSeconds().toFloat() / (step.targetSeconds ?: 1)
-                                            (step.targetMeters ?: 0.0) > 0.0 ->
-                                                legMeters?.let { (it / (step.targetMeters ?: 1.0)).toFloat() } ?: 0f
-                                            else -> null
-                                        },
-                                        intervalStrip = plan?.let { WorkoutCardioGraphics.intervalStrip(it.steps, step) },
-                                        legProgress = when {
-                                            (step.targetSeconds ?: 0) > 0 ->
-                                                stepElapsedSeconds().toFloat() / (step.targetSeconds ?: 1)
-                                            (step.targetMeters ?: 0.0) > 0.0 ->
-                                                legMeters?.let { (it / (step.targetMeters ?: 1.0)).toFloat() } ?: 0f
-                                            else -> 0f
+                                        onAllowLocation = {
+                                            requestLocation.launch(Manifest.permission.ACCESS_FINE_LOCATION)
                                         },
                                     )
                                 }
-                                step is WorkoutSessionStep.StretchHold && item is WorkoutItem.Mobility -> {
-                                    val entry = stretchingRepository.catalog.firstOrNull { it.id == step.catalogId }
-                                    WorkoutSessionStretchCard(
+                                step is WorkoutSessionStep.StretchHold && item is WorkoutItem.Mobility &&
+                                    plan != null && activeRun != null -> {
+                                    val entry = stretchCatalogById[step.catalogId]
+                                    WorkoutSessionActiveStretchCardHost(
+                                        activeRun = activeRun,
+                                        plan = plan,
                                         step = step,
                                         name = stepNames.nameFor(step) ?: entry?.name ?: "Stretch",
                                         procedure = entry?.procedure,
                                         awaitingStart = awaitingStart,
-                                        secondsLeft = remaining ?: step.holdSeconds,
                                         onStart = { if (!startGuidedStretchBlock(step)) startStep(step) },
-                                        onDone = { send(WorkoutSessionEvent.TimedStepDone(stepElapsedSeconds())) },
+                                        onDone = { send(WorkoutSessionEvent.TimedStepDone(activeRun.sessionStepElapsedSeconds(nowWorkoutEpochSeconds()))) },
                                         onSkipHold = { send(WorkoutSessionEvent.SkipStep) },
                                         onSkipStretch = { pendingSkipLabel = stepNames.nameFor(step) ?: "this stretch" },
                                     )
@@ -2428,24 +2096,28 @@ fun WorkoutLiveRunScreen(
                         else -> null
                     }
                     val position = liftItemKeys.indexOf(focusStep.segmentId to focusStep.itemId)
-                    val rows = plan.steps.indices.mapNotNull { index ->
-                        val other = plan.steps[index] as? WorkoutSessionStep.LiftSet ?: return@mapNotNull null
-                        if (other.segmentId != focusStep.segmentId || other.itemId != focusStep.itemId) return@mapNotNull null
-                        val record = session.recordFor(index)
-                        WorkoutSessionSetRow(
-                            stepIndex = index,
-                            step = other,
-                            logged = record?.takeIf { it.outcome == WorkoutStepOutcome.DONE }?.set,
-                            skipped = record?.outcome == WorkoutStepOutcome.SKIPPED,
-                            isNext = index == nextIndex,
-                            canRemove = run?.canRemoveSessionSetAt(index, plan) == true,
-                        )
+                    val rows = remember(plan, session, focusStep.segmentId, focusStep.itemId, nextIndex, run) {
+                        plan.steps.indices.mapNotNull { index ->
+                            val other = plan.steps[index] as? WorkoutSessionStep.LiftSet ?: return@mapNotNull null
+                            if (other.segmentId != focusStep.segmentId || other.itemId != focusStep.itemId) return@mapNotNull null
+                            val record = session.recordFor(index)
+                            WorkoutSessionSetRow(
+                                stepIndex = index,
+                                step = other,
+                                logged = record?.takeIf { it.outcome == WorkoutStepOutcome.DONE }?.set,
+                                skipped = record?.outcome == WorkoutStepOutcome.SKIPPED,
+                                isNext = index == nextIndex,
+                                canRemove = run?.canRemoveSessionSetAt(index, plan) == true,
+                            )
+                        }
                     }
                     val segment = runWorkout.segments.getOrNull(focusStep.segmentIndex)
                     val exerciseId = run?.sessionExerciseFor(focusStep) ?: focusStep.exerciseId
-                    val exercise = weightState.exerciseById(exerciseId)
-                    val lastLog = weightState.historyForExercise(exerciseId)
-                        .firstOrNull { it.workout.workoutLink?.sessionId != run?.sessionId }
+                    val exercise = exercisesById[exerciseId]
+                    val lastLog = remember(exerciseId, weightState.logs, run?.sessionId) {
+                        weightState.historyForExercise(exerciseId)
+                            .firstOrNull { it.workout.workoutLink?.sessionId != run?.sessionId }
+                    }
                     val liftStep = (step as? WorkoutSessionStep.LiftSet)?.takeIf { !viewingOther }
                     val goalSeconds = liftStep?.target?.takeIf { (it.targetReps ?: 0) <= 0 }?.targetDurationSeconds?.takeIf { it > 0 }
                     val canSkipLift = run?.standalone == null && liftStep != null
@@ -2624,12 +2296,13 @@ fun WorkoutLiveRunScreen(
                         val items = if (isRounds) segment.weightItems() else segment.items
                         items.forEach { item ->
                             val isCurrentItem = isCurrent && currentStep?.itemId == item.id
-                            val status = itemStatus(segment.id, item.id)?.let { " · $it" }.orEmpty()
+                            val itemKey = segment.id to item.id
+                            val status = storyboardIndex.itemStatusByItem[itemKey]?.let { " · $it" }.orEmpty()
                             val text = when (item) {
                                 is WorkoutItem.Weight -> {
                                     val swapped = activeRun?.sessionExerciseSwaps?.get(sessionItemKey(segment.id, item.id))
-                                    val name = swapped?.let { weightState.exerciseById(it)?.name ?: it }
-                                        ?: item.displayExerciseName(weightState.exerciseById(item.exerciseId)?.name)
+                                    val name = swapped?.let { exercisesById[it]?.name ?: it }
+                                        ?: item.displayExerciseName(exercisesById[item.exerciseId]?.name)
                                     "$name (${item.prescription.displaySummary(loadUnit)})"
                                 }
                                 is WorkoutItem.Cardio -> item.displaySummary()
@@ -2651,9 +2324,9 @@ fun WorkoutLiveRunScreen(
                                         .weight(1f)
                                         .then(
                                             // A lift opens on the card above, finished or still to come.
-                                            if ((segment.id to item.id) in liftItemKeys) {
+                                            if (itemKey in liftItemKeySet) {
                                                 Modifier.clickable {
-                                                    viewedLiftKey = segment.id to item.id
+                                                    viewedLiftKey = itemKey
                                                     scope.launch { runListState.animateScrollToItem(0) }
                                                 }
                                             } else {
@@ -2663,7 +2336,7 @@ fun WorkoutLiveRunScreen(
                                 )
                                 if (editRun != null && editPlan != null) {
                                     val name = (item as? WorkoutItem.Weight)
-                                        ?.let { weightState.exerciseById(todaysExerciseOf(segment.id, it))?.name }
+                                        ?.let { exercisesById[todaysExerciseOf(segment.id, it)]?.name }
                                         ?: storyboardItemName(item)
                                     WorkoutSessionRowMenu(
                                         contentDescription = "Options for $name",
@@ -2671,7 +2344,7 @@ fun WorkoutLiveRunScreen(
                                             WorkoutSessionMenuAction(
                                                 "Swap Exercise",
                                                 item is WorkoutItem.Weight && status.isEmpty(),
-                                            ) { swapItem = segment.id to item.id },
+                                            ) { swapItem = itemKey },
                                             WorkoutSessionMenuAction(
                                                 "Move Up",
                                                 editRun.canMoveSessionItem(segment.id, item.id, -1, editPlan),
@@ -2691,7 +2364,7 @@ fun WorkoutLiveRunScreen(
                             if (item is WorkoutItem.Weight) {
                                 // What was logged, so finished sets and sections stay readable;
                                 // tap one to fix it.
-                                loggedSetsOf(segment.id, item.id).forEach { (label, logged) ->
+                                storyboardIndex.loggedSetsByItem[itemKey].orEmpty().forEach { (label, logged) ->
                                     Text(
                                         text = "$label: ${describeSessionSet(logged.set, loadUnit)}",
                                         style = MaterialTheme.typography.bodySmall,
@@ -2711,6 +2384,731 @@ fun WorkoutLiveRunScreen(
         }
     }
     }
+}
+
+internal data class WorkoutSessionStoryboardIndex(
+    val loggedSetsByItem: Map<Pair<String, String>, List<Pair<String, WorkoutSessionLoggedSet>>> = emptyMap(),
+    val itemStatusByItem: Map<Pair<String, String>, String> = emptyMap(),
+)
+
+/**
+ * Computes logged set labels and completion status for every storyboard item in one pass over
+ * [plan]. Keeps warm-up, working set, and round numbering identical to the prior per-item scan.
+ */
+internal fun buildWorkoutSessionStoryboardIndex(
+    plan: WorkoutSessionPlan?,
+    session: WorkoutSessionState?,
+): WorkoutSessionStoryboardIndex {
+    if (plan == null || session == null) return WorkoutSessionStoryboardIndex()
+    val loggedByItem = LinkedHashMap<Pair<String, String>, MutableList<Triple<Int, WorkoutSessionStep.LiftSet, WeightSet>>>()
+    val hasIncompleteByItem = HashMap<Pair<String, String>, Boolean>()
+    val hasDoneByItem = HashMap<Pair<String, String>, Boolean>()
+    val hasAnyStepByItem = LinkedHashSet<Pair<String, String>>()
+    for (index in plan.steps.indices) {
+        val step = plan.steps[index]
+        val itemId = step.itemId ?: continue
+        val key = step.segmentId to itemId
+        hasAnyStepByItem += key
+        val record = session.recordFor(index)
+        if (record == null) {
+            hasIncompleteByItem[key] = true
+        } else if (record.outcome == WorkoutStepOutcome.DONE) {
+            hasDoneByItem[key] = true
+            if (step is WorkoutSessionStep.LiftSet) {
+                val set = record.set
+                if (set != null) {
+                    loggedByItem.getOrPut(key) { mutableListOf() }.add(Triple(index, step, set))
+                }
+            }
+        }
+    }
+    val loggedSetsByItem = LinkedHashMap<Pair<String, String>, List<Pair<String, WorkoutSessionLoggedSet>>>(loggedByItem.size)
+    for ((key, logged) in loggedByItem) {
+        val warmupTotal = logged.count { (_, step, set) -> !step.inRounds && set.isWarmup() }
+        var warmupSeen = 0
+        var workingSeen = 0
+        loggedSetsByItem[key] = logged.map { (index, step, set) ->
+            val label = when {
+                step.inRounds -> "Round ${step.round}"
+                set.isWarmup() -> {
+                    warmupSeen += 1
+                    if (warmupTotal > 1) "Warm-up $warmupSeen" else "Warm-up"
+                }
+                else -> {
+                    workingSeen += 1
+                    "Set $workingSeen"
+                }
+            }
+            label to WorkoutSessionLoggedSet(index, set)
+        }
+    }
+    val itemStatusByItem = HashMap<Pair<String, String>, String>(hasAnyStepByItem.size)
+    for (key in hasAnyStepByItem) {
+        if (hasIncompleteByItem[key] != true) {
+            itemStatusByItem[key] = if (hasDoneByItem[key] == true) "done" else "skipped"
+        }
+    }
+    return WorkoutSessionStoryboardIndex(
+        loggedSetsByItem = loggedSetsByItem,
+        itemStatusByItem = itemStatusByItem,
+    )
+}
+
+private class CardioDistanceLegAnchor(
+    val startRouteMeters: MutableState<Double?>,
+    val startSensorMeters: MutableState<Double?>,
+)
+
+@Composable
+private fun SessionNotificationSyncEffect(
+    appContext: Context,
+    activeRun: WorkoutActiveRun?,
+    heartRateBle: HeartRateBleViewModel,
+    stepNames: WorkoutSessionNames,
+    fgsDisclosureSeen: Boolean,
+    loadUnit: BodyWeightUnit,
+    finishingRun: Boolean,
+    isComplete: Boolean,
+) {
+    var notifiedBpm by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            notifiedBpm = heartRateBle.displayBpm.value
+            delay(15_000L)
+        }
+    }
+    LaunchedEffect(
+        activeRun?.session,
+        activeRun?.sessionStepStartedAtEpochSeconds,
+        activeRun?.sessionStepAwaitingStart,
+        activeRun?.sessionExerciseSwaps,
+        activeRun?.sessionPause,
+        notifiedBpm,
+        fgsDisclosureSeen,
+        loadUnit,
+        isComplete,
+    ) {
+        val run = activeRun ?: return@LaunchedEffect
+        if (!fgsDisclosureSeen || run.session == null || finishingRun || isComplete) return@LaunchedEffect
+        WorkoutSessionNotifier.sync(appContext, run, stepNames, loadUnit, notifiedBpm)
+    }
+}
+
+@Composable
+private fun SessionSensorsActionButton(
+    concept2Ble: Concept2Pm5BleViewModel,
+    ftmsBle: FtmsBleViewModel,
+    cyclingCscBle: CyclingCscBleViewModel,
+    onClick: () -> Unit,
+) {
+    val ergConnection by concept2Ble.connectionState.collectAsState()
+    val ftmsConnection by ftmsBle.connectionState.collectAsState()
+    val cscConnection by cyclingCscBle.connectionState.collectAsState()
+    val anySensorConnected = ergConnection == Concept2BleConnectionState.Connected ||
+        ftmsConnection == FtmsBleConnectionState.Connected ||
+        cscConnection == CyclingCscBleConnectionState.Connected
+    IconButton(onClick = onClick) {
+        Icon(
+            Icons.Filled.Power,
+            contentDescription = "Sensors and equipment",
+            tint = if (anySensorConnected) Color(0xFF80CBC4) else Color.White.copy(alpha = 0.85f),
+        )
+    }
+}
+
+@Composable
+private fun WorkoutSessionActiveRestBarHost(
+    appContext: Context,
+    activeRun: WorkoutActiveRun,
+    plan: WorkoutSessionPlan,
+    restStep: WorkoutSessionStep.Rest,
+    stepIndex: Int,
+    stepNames: WorkoutSessionNames,
+    loadUnit: BodyWeightUnit,
+    awaitingStart: Boolean,
+    restCountdownSound: Boolean,
+    restEndSound: Boolean,
+    onSkip: () -> Unit,
+    onTimedStepDone: (Int) -> Unit,
+    onSubtractTime: () -> Unit,
+    onAddTime: () -> Unit,
+    onStart: () -> Unit,
+) {
+    val countdownEnd = activeRun.sessionCountdownEndsAtEpochSeconds(plan)
+    var clockTick by remember(stepIndex, activeRun.sessionStepStartedAtEpochSeconds, countdownEnd, awaitingStart) {
+        mutableIntStateOf(0)
+    }
+    val latestOnTimedStepDone by rememberUpdatedState(onTimedStepDone)
+    val latestRestCountdownSound by rememberUpdatedState(restCountdownSound)
+    val latestRestEndSound by rememberUpdatedState(restEndSound)
+    LaunchedEffect(stepIndex, activeRun.sessionStepStartedAtEpochSeconds, countdownEnd, awaitingStart, clockTick) {
+        if (awaitingStart) return@LaunchedEffect
+        val end = countdownEnd
+        val now = nowWorkoutEpochSeconds()
+        if (end != null && now >= end) {
+            // One that ended while ERV was in the background already alerted from the alarm.
+            if (restEndCueIsFresh(end, now)) {
+                if (latestRestEndSound) playHiitWorkSegmentEndCue(appContext)
+                RestTimerAlarm.vibrateRestOver(appContext)
+            }
+            latestOnTimedStepDone(restStep.seconds)
+            return@LaunchedEffect
+        }
+        // One beep a second over the last five seconds of a rest.
+        if (end != null && latestRestCountdownSound && (end - now) in 1..5) {
+            playHiitWorkCountdownTickCue(appContext)
+        }
+        delay(1_000L)
+        clockTick++
+    }
+    val remaining = countdownEnd?.let { (it - nowWorkoutEpochSeconds()).toInt() } ?: restStep.seconds
+    val restTitle = when {
+        restStep.kind == WorkoutSessionRestKind.AFTER_SECTION -> "Rest Before the Next Section"
+        restStep.kind == WorkoutSessionRestKind.BETWEEN_SETS &&
+            (plan.steps.getOrNull(stepIndex - 1) as? WorkoutSessionStep.LiftSet)?.target?.isWarmup() == true -> "Warm-up Rest"
+        else -> "Rest"
+    }
+    WorkoutSessionRestBar(
+        title = restTitle,
+        secondsRemaining = remaining,
+        totalSeconds = restStep.seconds,
+        nextLabel = activeRun.sessionUpNextLabel(stepNames, loadUnit, plan),
+        onSkip = onSkip,
+        onSubtractTime = onSubtractTime,
+        onAddTime = onAddTime,
+        awaitingStart = awaitingStart,
+        onStart = onStart,
+    )
+}
+
+@Composable
+private fun WorkoutSessionStretchTimerEffect(
+    appContext: Context,
+    activeRun: WorkoutActiveRun,
+    plan: WorkoutSessionPlan,
+    step: WorkoutSessionStep.StretchHold,
+    stepIndex: Int,
+    userPreferences: UserPreferences,
+    onTimedStepDone: (Int) -> Unit,
+) {
+    val stretchSoundStyle by userPreferences.stretchSoundStyle.collectAsState(initial = StretchSoundStyle.SOFT_CHIME)
+    val countdownEnd = activeRun.sessionCountdownEndsAtEpochSeconds(plan)
+    var clockTick by remember(stepIndex, activeRun.sessionStepStartedAtEpochSeconds, countdownEnd) {
+        mutableIntStateOf(0)
+    }
+    val latestOnTimedStepDone by rememberUpdatedState(onTimedStepDone)
+    val latestSoundStyle by rememberUpdatedState(stretchSoundStyle)
+    val latestPaused by rememberUpdatedState(activeRun.activeSessionPause() != null)
+    LaunchedEffect(stepIndex, activeRun.sessionStepStartedAtEpochSeconds, countdownEnd, clockTick) {
+        val end = countdownEnd
+        val now = nowWorkoutEpochSeconds()
+        if (end != null && now >= end) {
+            if (restEndCueIsFresh(end, now)) {
+                val style = latestSoundStyle
+                if (style != StretchSoundStyle.CLASSIC) {
+                    StretchCuePlayer.play(appContext, style, StretchCue.HOLD_END)
+                    if (style != StretchSoundStyle.VIBRATE_ONLY) StretchCuePlayer.nudge(appContext)
+                } else {
+                    playHiitWorkSegmentEndCue(appContext)
+                    RestTimerAlarm.vibrateRestOver(appContext)
+                }
+            }
+            latestOnTimedStepDone(step.holdSeconds)
+            return@LaunchedEffect
+        }
+        val style = latestSoundStyle
+        if (end != null && style != StretchSoundStyle.CLASSIC && !latestPaused) {
+            stretchCueForSecondLeft(style, step.holdSeconds, (end - now).toInt())?.let { cue ->
+                StretchCuePlayer.play(appContext, style, cue)
+            }
+        }
+        delay(1_000L)
+        clockTick++
+    }
+}
+
+@Composable
+private fun WorkoutSessionActiveStretchCardHost(
+    activeRun: WorkoutActiveRun,
+    plan: WorkoutSessionPlan,
+    step: WorkoutSessionStep.StretchHold,
+    name: String,
+    procedure: String?,
+    awaitingStart: Boolean,
+    onStart: () -> Unit,
+    onDone: () -> Unit,
+    onSkipHold: () -> Unit,
+    onSkipStretch: () -> Unit,
+) {
+    val countdownEnd = activeRun.sessionCountdownEndsAtEpochSeconds(plan)
+    var now by remember(activeRun.session?.stepIndex, activeRun.sessionStepStartedAtEpochSeconds, awaitingStart) {
+        mutableStateOf(nowWorkoutEpochSeconds())
+    }
+    LaunchedEffect(activeRun.session?.stepIndex, activeRun.sessionStepStartedAtEpochSeconds, countdownEnd, awaitingStart) {
+        if (awaitingStart) return@LaunchedEffect
+        while (true) {
+            now = nowWorkoutEpochSeconds()
+            delay(1_000L)
+        }
+    }
+    val remaining = countdownEnd?.let { (it - now).toInt().coerceAtLeast(0) } ?: step.holdSeconds
+    WorkoutSessionStretchCard(
+        step = step,
+        name = name,
+        procedure = procedure,
+        awaitingStart = awaitingStart,
+        secondsLeft = remaining,
+        onStart = onStart,
+        onDone = onDone,
+        onSkipHold = onSkipHold,
+        onSkipStretch = onSkipStretch,
+    )
+}
+
+@Composable
+private fun WorkoutSessionCardioLiveEffects(
+    appContext: Context,
+    activeRun: WorkoutActiveRun,
+    plan: WorkoutSessionPlan,
+    step: WorkoutSessionStep.CardioLeg,
+    stepIndex: Int,
+    item: WorkoutItem.Cardio,
+    awaitingStart: Boolean,
+    sessionPaused: Boolean,
+    recordingGpsKey: Long?,
+    sessionSplitMeters: Double?,
+    distanceUnit: CardioDistanceUnit,
+    userPreferences: UserPreferences,
+    concept2Ble: Concept2Pm5BleViewModel,
+    ftmsBle: FtmsBleViewModel,
+    cyclingCscBle: CyclingCscBleViewModel,
+    heartRateBle: HeartRateBleViewModel,
+    distanceLegAnchor: CardioDistanceLegAnchor,
+    onTimedStepDone: (Int) -> Unit,
+) {
+    // Spoken and buzzed cues on cardio legs: route splits, laps, each interval leg, 3-2-1.
+    val cardioCuesOn by userPreferences.workoutSessionCardioCues.collectAsState(initial = true)
+    val cuePlayer = rememberSessionCardioCuePlayer()
+    val countdownEnd = activeRun.sessionCountdownEndsAtEpochSeconds(plan)
+    val latestOnTimedStepDone by rememberUpdatedState(onTimedStepDone)
+    val latestCuesOn by rememberUpdatedState(cardioCuesOn)
+    val latestPaused by rememberUpdatedState(sessionPaused)
+    val latestRun by rememberUpdatedState(activeRun)
+
+    val halfwaySecond = WorkoutSessionCardioCues.halfwaySecond(step)
+    var clockTick by remember(stepIndex, activeRun.sessionStepStartedAtEpochSeconds, countdownEnd, awaitingStart, sessionPaused) {
+        mutableIntStateOf(0)
+    }
+    LaunchedEffect(stepIndex, activeRun.sessionStepStartedAtEpochSeconds, countdownEnd, awaitingStart, sessionPaused, clockTick) {
+        if (awaitingStart || sessionPaused) return@LaunchedEffect
+        val end = countdownEnd
+        if (end == null && halfwaySecond == null) return@LaunchedEffect
+        val now = nowWorkoutEpochSeconds()
+        if (end != null && now >= end) {
+            if (restEndCueIsFresh(end, now)) {
+                playHiitWorkSegmentEndCue(appContext)
+                RestTimerAlarm.vibrateRestOver(appContext)
+            }
+            latestOnTimedStepDone(step.targetSeconds ?: 0)
+            return@LaunchedEffect
+        }
+        if (latestCuesOn) {
+            if (end != null && (end - now) in 1..3) cuePlayer.tick()
+            if (halfwaySecond != null && latestRun.sessionStepElapsedSeconds(now) == halfwaySecond) {
+                cuePlayer.say("Halfway")
+            }
+        }
+        delay(1_000L)
+        clockTick++
+    }
+
+    fun cueBpm(): Int? = heartRateBle.displayBpm.value?.takeIf { it > 0 }
+    val cueLeg = step.takeIf { !awaitingStart }
+    val hubPoints by CardioGpsRecordingHub.pointsFlow.collectAsState()
+    val liveRoute = if (recordingGpsKey != null && CardioGpsRecordingHub.sessionKey() == recordingGpsKey) hubPoints else null
+    val routeSplits = remember(liveRoute, sessionSplitMeters) {
+        val meters = sessionSplitMeters
+        if (meters == null || liveRoute == null) emptyList() else CardioGpsSplits.fromTrack(liveRoute, meters)
+    }
+    var cuedSplitCount by remember(recordingGpsKey) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(routeSplits.size, recordingGpsKey) {
+        val seen = cuedSplitCount
+        cuedSplitCount = routeSplits.size
+        if (seen != null && routeSplits.size > seen && latestCuesOn) {
+            cuePlayer.say(WorkoutSessionCardioCues.splitCue(routeSplits.last(), distanceUnit, cueBpm()))
+        }
+    }
+    val cueLaps = cueLeg?.let { leg -> activeRun.sessionLapsFor(leg.segmentId, leg.itemId) }.orEmpty()
+    var cuedLapCount by remember(cueLeg?.segmentId, cueLeg?.itemId) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(cueLaps.size, cueLeg?.itemId) {
+        val seen = cuedLapCount
+        cuedLapCount = cueLaps.size
+        if (seen != null && cueLaps.size > seen && latestCuesOn) {
+            val last = cueLaps.last()
+            val before = cueLaps.getOrNull(cueLaps.size - 2)?.elapsedSeconds ?: 0
+            cuePlayer.say(WorkoutSessionCardioCues.lapCue(cueLaps.size, last.elapsedSeconds - before, cueBpm()))
+        }
+    }
+    val distanceLeg = cueLeg?.takeIf { (it.targetMeters ?: 0.0) > 0.0 }
+    val legStartedAt = activeRun.sessionStepStartedAtEpochSeconds
+    if (distanceLeg != null && liveRoute != null && distanceLegAnchor.startRouteMeters.value == null && legStartedAt != null) {
+        distanceLegAnchor.startRouteMeters.value = CardioGpsSplits.distanceAtEpoch(liveRoute, legStartedAt)
+    }
+    val ergConnection by concept2Ble.connectionState.collectAsState()
+    val ftmsConnection by ftmsBle.connectionState.collectAsState()
+    val cscConnection by cyclingCscBle.connectionState.collectAsState()
+    val ergMeters by concept2Ble.workoutDistanceMeters.collectAsState()
+    val ftmsMeters by ftmsBle.workoutDistanceMeters.collectAsState()
+    val cscMeters by cyclingCscBle.workoutDistanceMeters.collectAsState()
+    val sensorMeters = when {
+        ergConnection == Concept2BleConnectionState.Connected && ergMeters != null -> ergMeters
+        ftmsConnection == FtmsBleConnectionState.Connected && ftmsMeters != null -> ftmsMeters
+        cscConnection == CyclingCscBleConnectionState.Connected && cscMeters != null -> cscMeters
+        else -> null
+    }
+    val sensorLegMeters = sensorMeters?.takeIf { distanceLeg != null && liveRoute == null }
+    if (sensorLegMeters != null && distanceLegAnchor.startSensorMeters.value == null) {
+        distanceLegAnchor.startSensorMeters.value = sensorLegMeters
+    }
+    val legMeters = if (distanceLeg != null && liveRoute != null) {
+        distanceLegAnchor.startRouteMeters.value?.let { start ->
+            (CardioGpsMath.pathLengthMeters(liveRoute) - start).coerceAtLeast(0.0)
+        }
+    } else if (sensorLegMeters != null) {
+        distanceLegAnchor.startSensorMeters.value?.let { start ->
+            (sensorLegMeters - start).coerceAtLeast(0.0)
+        }
+    } else {
+        null
+    }
+    LaunchedEffect(legMeters != null && distanceLeg != null && legMeters >= (distanceLeg.targetMeters ?: Double.MAX_VALUE)) {
+        val leg = distanceLeg ?: return@LaunchedEffect
+        val covered = legMeters ?: return@LaunchedEffect
+        if (covered < (leg.targetMeters ?: return@LaunchedEffect) || latestPaused) return@LaunchedEffect
+        playHiitWorkSegmentEndCue(appContext)
+        RestTimerAlarm.vibrateRestOver(appContext)
+        latestOnTimedStepDone(latestRun.sessionStepElapsedSeconds(nowWorkoutEpochSeconds()))
+    }
+    val paceGoal = cueLeg?.takeIf { !it.isRecovery }?.let {
+        WorkoutPaceGoals.goalFor(item.cardio, activeRun.standaloneCardioDraftFor(item.id)?.paceGoal)
+    }
+    val itemCoveredMeters = liveRoute?.let { CardioGpsMath.pathLengthMeters(it) } ?: sensorMeters
+    val latestCoveredMeters by rememberUpdatedState(itemCoveredMeters)
+    LaunchedEffect(stepIndex, paceGoal, cueLeg != null) {
+        val goal = paceGoal ?: return@LaunchedEffect
+        val leg = cueLeg ?: return@LaunchedEffect
+        val watch = WorkoutTargetWatcher(holdSeconds = 20, repeatSeconds = 90)
+        val band = WorkoutTargetBand(low = -WorkoutPaceGoals.ON_PACE_SECONDS.toDouble(), high = Double.MAX_VALUE)
+        while (true) {
+            delay(1_000L)
+            val covered = latestCoveredMeters
+            if (latestPaused || !latestCuesOn || covered == null) {
+                watch.reset()
+                continue
+            }
+            val now = nowWorkoutEpochSeconds()
+            val elapsed = latestRun.sessionCardioItemElapsedSeconds(leg, now)
+            val status = WorkoutPaceGoals.status(goal, elapsed, covered)
+            if (watch.update(now, status.aheadSeconds.toDouble(), band) != null) {
+                cuePlayer.say("Behind goal pace by ${WorkoutSessionCardioCues.spokenClock(-status.aheadSeconds)}")
+            }
+        }
+    }
+    val paceBand = cueLeg?.takeIf { !it.isRecovery }?.let { WorkoutSessionTargets.paceBand(item.cardio) }
+    val heartRateBand = cueLeg?.takeIf { !it.isRecovery }?.let {
+        WorkoutSessionTargets.heartRateBand(item.cardio, cueLeg.hrTargetBpm)
+    }
+    val latestRoute by rememberUpdatedState(liveRoute)
+    LaunchedEffect(stepIndex, paceBand, heartRateBand) {
+        if (paceBand == null && heartRateBand == null) return@LaunchedEffect
+        val paceWatch = WorkoutTargetWatcher()
+        val heartWatch = WorkoutTargetWatcher()
+        while (true) {
+            delay(1_000L)
+            val now = nowWorkoutEpochSeconds()
+            if (latestPaused || !latestCuesOn) {
+                paceWatch.reset()
+                heartWatch.reset()
+                continue
+            }
+            val pace = latestRoute?.let { WorkoutSessionTargets.recentPaceSecondsPerKm(it, now) }
+            val bpm = cueBpm()
+            val paceDrift = paceWatch.update(now, pace, paceBand)
+            val heartDrift = heartWatch.update(now, bpm?.toDouble(), heartRateBand)
+            when {
+                paceDrift != null && pace != null -> cuePlayer.say(WorkoutSessionTargets.paceAlert(paceDrift, pace, distanceUnit))
+                heartDrift != null && bpm != null -> cuePlayer.say(WorkoutSessionTargets.heartRateAlert(heartDrift, bpm))
+            }
+        }
+    }
+    var cuedLegStep by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(stepIndex, cueLeg != null) {
+        val leg = cueLeg ?: return@LaunchedEffect
+        if (cuedLegStep == stepIndex) return@LaunchedEffect
+        cuedLegStep = stepIndex
+        val elapsed = latestRun.sessionStepElapsedSeconds(nowWorkoutEpochSeconds())
+        if (latestCuesOn && elapsed <= 3) WorkoutSessionCardioCues.legStartCue(leg)?.let(cuePlayer::say)
+    }
+}
+
+@Composable
+private fun WorkoutSessionActiveCardioCardHost(
+    activeRun: WorkoutActiveRun,
+    plan: WorkoutSessionPlan,
+    step: WorkoutSessionStep.CardioLeg,
+    item: WorkoutItem.Cardio,
+    cardioState: CardioLibraryState,
+    userPreferences: UserPreferences,
+    heartRateZoneInputs: HeartRateZoneInputs,
+    distanceUnit: CardioDistanceUnit,
+    awaitingStart: Boolean,
+    sessionPaused: Boolean,
+    gpsAvailable: Boolean,
+    gpsWanted: Boolean,
+    locationGranted: Boolean,
+    recordingGpsKey: Long?,
+    sessionSplitMeters: Double?,
+    concept2Ble: Concept2Pm5BleViewModel,
+    ftmsBle: FtmsBleViewModel,
+    cyclingCscBle: CyclingCscBleViewModel,
+    heartRateBle: HeartRateBleViewModel,
+    distanceLegAnchor: CardioDistanceLegAnchor,
+    onPauseChange: (Boolean) -> Unit,
+    onLap: () -> Unit,
+    onStart: () -> Unit,
+    onFinish: () -> Unit,
+    onSkipLeg: () -> Unit,
+    onSkipCardio: () -> Unit,
+    onOpenCardioScreen: () -> Unit,
+    onToggleCues: (Boolean) -> Unit,
+    onToggleGps: (Boolean) -> Unit,
+    onAllowLocation: () -> Unit,
+) {
+    val cardioCuesOn by userPreferences.workoutSessionCardioCues.collectAsState(initial = true)
+    val hubPoints by CardioGpsRecordingHub.pointsFlow.collectAsState()
+    val liveRoute = if (recordingGpsKey != null && CardioGpsRecordingHub.sessionKey() == recordingGpsKey) hubPoints else null
+    val liveGpsLine = liveRoute?.let { sessionGpsLiveLine(it, distanceUnit) }
+    val liveCardioStats = liveRoute?.let { sessionCardioLiveStats(it, distanceUnit, sessionSplitMeters) }.orEmpty()
+    val ergConnection by concept2Ble.connectionState.collectAsState()
+    val ftmsConnection by ftmsBle.connectionState.collectAsState()
+    val cscConnection by cyclingCscBle.connectionState.collectAsState()
+    val ergMeters by concept2Ble.workoutDistanceMeters.collectAsState()
+    val ftmsMeters by ftmsBle.workoutDistanceMeters.collectAsState()
+    val cscMeters by cyclingCscBle.workoutDistanceMeters.collectAsState()
+    val sensorMeters = when {
+        ergConnection == Concept2BleConnectionState.Connected && ergMeters != null -> ergMeters
+        ftmsConnection == FtmsBleConnectionState.Connected && ftmsMeters != null -> ftmsMeters
+        cscConnection == CyclingCscBleConnectionState.Connected && cscMeters != null -> cscMeters
+        else -> null
+    }
+    val anySensorConnected = ergConnection == Concept2BleConnectionState.Connected ||
+        ftmsConnection == FtmsBleConnectionState.Connected ||
+        cscConnection == CyclingCscBleConnectionState.Connected
+    val liveBpm by heartRateBle.displayBpm.collectAsState()
+
+    var now by remember(activeRun.session?.stepIndex, activeRun.sessionStepStartedAtEpochSeconds, awaitingStart, sessionPaused) {
+        mutableStateOf(nowWorkoutEpochSeconds())
+    }
+    LaunchedEffect(activeRun.session?.stepIndex, activeRun.sessionStepStartedAtEpochSeconds, awaitingStart, sessionPaused) {
+        if (awaitingStart || sessionPaused) return@LaunchedEffect
+        while (true) {
+            now = nowWorkoutEpochSeconds()
+            delay(1_000L)
+        }
+    }
+    val stepElapsedSeconds = activeRun.sessionStepElapsedSeconds(now)
+
+    val cueLeg = step.takeIf { !awaitingStart }
+    val distanceLeg = cueLeg?.takeIf { (it.targetMeters ?: 0.0) > 0.0 }
+    val legStartedAt = activeRun.sessionStepStartedAtEpochSeconds
+    if (distanceLeg != null && liveRoute != null && distanceLegAnchor.startRouteMeters.value == null && legStartedAt != null) {
+        distanceLegAnchor.startRouteMeters.value = CardioGpsSplits.distanceAtEpoch(liveRoute, legStartedAt)
+    }
+    val sensorLegMeters = sensorMeters?.takeIf { distanceLeg != null && liveRoute == null }
+    if (sensorLegMeters != null && distanceLegAnchor.startSensorMeters.value == null) {
+        distanceLegAnchor.startSensorMeters.value = sensorLegMeters
+    }
+    val legMeters = if (distanceLeg != null && liveRoute != null) {
+        distanceLegAnchor.startRouteMeters.value?.let { start ->
+            (CardioGpsMath.pathLengthMeters(liveRoute) - start).coerceAtLeast(0.0)
+        }
+    } else if (sensorLegMeters != null) {
+        distanceLegAnchor.startSensorMeters.value?.let { start ->
+            (sensorLegMeters - start).coerceAtLeast(0.0)
+        }
+    } else {
+        null
+    }
+    val distanceLegTile = distanceLeg?.targetMeters?.let { target ->
+        legMeters?.let { "To Go" to formatCardioDistanceFromMeters((target - it).coerceAtLeast(0.0), distanceUnit) }
+    }
+    val paceGoal = cueLeg?.takeIf { !it.isRecovery }?.let {
+        WorkoutPaceGoals.goalFor(item.cardio, activeRun.standaloneCardioDraftFor(item.id)?.paceGoal)
+    }
+    val itemCoveredMeters = liveRoute?.let { CardioGpsMath.pathLengthMeters(it) } ?: sensorMeters
+    val paceGoalStatus = if (paceGoal != null && cueLeg != null && itemCoveredMeters != null) {
+        val elapsed = activeRun.sessionCardioItemElapsedSeconds(cueLeg, now)
+        WorkoutPaceGoals.status(paceGoal, elapsed, itemCoveredMeters)
+    } else {
+        null
+    }
+    val openEndedLeg = cueLeg?.takeIf {
+        paceGoal == null && it.legCount <= 1 && (it.targetSeconds ?: 0) <= 0 && (it.targetMeters ?: 0.0) <= 0.0
+    }
+    val zoneBarLeg = cueLeg?.takeIf { paceGoal == null && it.legCount <= 1 }
+    val runStartedAt = activeRun.startedAtEpochSeconds
+    val ghostActivity = openEndedLeg?.let { item.cardio.activity }
+    val lastSessionGhost = remember(ghostActivity, runStartedAt, cardioState.logs) {
+        ghostActivity?.let { WorkoutCardioGraphics.lastSessionGhost(cardioState, it, runStartedAt ?: Long.MAX_VALUE) }
+    }
+    val ghostStatus = if (lastSessionGhost != null && openEndedLeg != null && itemCoveredMeters != null) {
+        val elapsed = activeRun.sessionCardioItemElapsedSeconds(openEndedLeg, now)
+        WorkoutPaceGoals.status(lastSessionGhost, elapsed, itemCoveredMeters)
+    } else {
+        null
+    }
+    val activitySnapshot = remember(item.cardio.activity, cardioState) {
+        runCatching { CardioBuiltinActivity.valueOf(item.cardio.activity) }
+            .getOrNull()?.let { cardioState.resolveSnapshot(it, null) }
+    }
+    val activityLabel = activitySnapshot?.displayLabel
+    WorkoutSessionCardioCard(
+        step = step,
+        title = item.title?.takeIf { it.isNotBlank() } ?: activityLabel ?: "Cardio",
+        heartRateTarget = cardioHeartRateTarget(item, step),
+        awaitingStart = awaitingStart,
+        clockSeconds = if ((step.targetSeconds ?: 0) > 0) {
+            ((step.targetSeconds ?: 0) - stepElapsedSeconds).coerceAtLeast(0)
+        } else {
+            stepElapsedSeconds
+        },
+        paused = sessionPaused,
+        onPauseChange = onPauseChange,
+        liveStats = listOfNotNull(distanceLegTile) + liveCardioStats +
+            sessionSensorTiles(
+                concept2Ble,
+                ftmsBle,
+                cyclingCscBle,
+                distanceUnit,
+                withDistance = liveCardioStats.none { it.first == "Distance" },
+            ).takeIf { !awaitingStart }.orEmpty() +
+            listOfNotNull(sessionLapTile(activeRun, step)),
+        targetDistance = step.targetMeters?.let { formatCardioDistanceFromMeters(it, distanceUnit) },
+        paceTarget = sessionPaceBandText(item.cardio, distanceUnit),
+        onLap = onLap,
+        onStart = onStart,
+        onFinish = onFinish,
+        onSkipLeg = onSkipLeg,
+        onSkipCardio = onSkipCardio,
+        onOpenCardioScreen = onOpenCardioScreen,
+        gpsStatus = when {
+            !gpsWanted || awaitingStart -> null
+            !locationGranted -> "GPS off: location not allowed"
+            liveGpsLine == null -> "GPS: waiting for a fix"
+            else -> null
+        },
+        cueControls = {
+            SessionCueSwitch(
+                on = cardioCuesOn,
+                onToggle = onToggleCues,
+            )
+        },
+        gpsControls = {
+            if (gpsAvailable) {
+                SessionGpsControls(
+                    on = gpsWanted,
+                    locationGranted = locationGranted,
+                    onToggle = onToggleGps,
+                    onAllowLocation = onAllowLocation,
+                )
+            }
+        },
+        sensors = {
+            if (awaitingStart && !anySensorConnected &&
+                sessionSensorKindsFor(activitySnapshot).isNotEmpty()
+            ) {
+                Text(
+                    "Tap the plug icon above to connect a bike, trainer or sensor.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        hasGraphic = cueLeg?.itemId == item.id && (
+            paceGoal != null ||
+                (lastSessionGhost != null && ghostStatus != null) ||
+                (zoneBarLeg != null && (liveBpm ?: 0) > 0)
+            ),
+        graphic = {
+            val goal = paceGoal
+            val status = paceGoalStatus
+            val ghost = lastSessionGhost
+            val versusGhost = ghostStatus
+            val bpm = liveBpm?.takeIf { it > 0 }
+            val cycling = activitySnapshot?.isCyclingActivity() == true
+            when {
+                cueLeg?.itemId != item.id -> Unit
+                goal != null && status != null -> SessionPaceGoalTrack(
+                    goal = goal,
+                    status = status,
+                    distanceUnit = distanceUnit,
+                    cycling = cycling,
+                )
+                goal != null -> Text(
+                    if (gpsWanted) {
+                        "Pace goal starts once GPS has a fix."
+                    } else {
+                        "Connect a bike, trainer or sensor with the plug icon to race your pace goal."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ghost != null && versusGhost != null -> SessionPaceGoalTrack(
+                    goal = ghost,
+                    status = versusGhost,
+                    distanceUnit = distanceUnit,
+                    cycling = cycling,
+                    versus = if (cycling) "last ride" else "last time",
+                )
+                zoneBarLeg != null && bpm != null -> {
+                    val maxHr = resolvedMaxHrForZones(heartRateZoneInputs)
+                    val zone = heartRateZoneIndex(
+                        bpm,
+                        maxHr,
+                        heartRateZoneInputs.restingBpm,
+                        heartRateZoneInputs.method,
+                    )
+                    SessionHeartRateZoneBar(
+                        bpm = bpm,
+                        zone = zone,
+                        withinZone = heartRateWithinZoneFraction(
+                            bpm,
+                            zone,
+                            maxHr,
+                            heartRateZoneInputs.restingBpm,
+                            heartRateZoneInputs.method,
+                        ),
+                    )
+                }
+            }
+        },
+        progress = when {
+            paceGoal != null -> null
+            (step.targetSeconds ?: 0) > 0 ->
+                stepElapsedSeconds.toFloat() / (step.targetSeconds ?: 1)
+            (step.targetMeters ?: 0.0) > 0.0 ->
+                legMeters?.let { (it / (step.targetMeters ?: 1.0)).toFloat() } ?: 0f
+            else -> null
+        },
+        intervalStrip = WorkoutCardioGraphics.intervalStrip(plan.steps, step),
+        legProgress = when {
+            (step.targetSeconds ?: 0) > 0 ->
+                stepElapsedSeconds.toFloat() / (step.targetSeconds ?: 1)
+            (step.targetMeters ?: 0.0) > 0.0 ->
+                legMeters?.let { (it / (step.targetMeters ?: 1.0)).toFloat() } ?: 0f
+            else -> 0f
+        },
+    )
 }
 
 /**

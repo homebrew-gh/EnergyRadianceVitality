@@ -238,7 +238,13 @@ internal class Engine(
         } catch (e: ApiError) {
             when {
                 // Someone was faster. Their version is taken in and what is left is sent on top of it.
-                e.status == 409 && row.serverId != null && again -> { take(row.type, row.serverId); send(part, id, again = false) }
+                e.status == 409 && row.serverId != null && again -> {
+                    take(row.type, row.serverId)
+                    val next = step { rows, _ -> rows.get(part, id) }
+                    if (next != null && (next.state == LocalDb.CHANGED || (!next.alive && next.note == null))) {
+                        send(part, id, again = false)
+                    }
+                }
                 e.status == 409 && row.serverId != null -> failed++
                 e.status == 404 && row.serverId != null -> take(row.type, row.serverId)
                 else -> throw e

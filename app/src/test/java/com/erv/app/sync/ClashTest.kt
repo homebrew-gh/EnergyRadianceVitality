@@ -178,68 +178,73 @@ internal class ClashTest : SyncTestBase() {
     private fun histories(random: Random, name: String, count: Int) {
         val s = server()
         val phones = listOf(phone(s), phone(s))
-        phones.forEach { it.sync() }
-        var typed = 0
-        /** What was typed and that nobody has typed over since. */
-        class Typed(val phone: Int, val record: String, val field: String, val value: String)
-        val live = LinkedHashMap<String, Typed>()
-        val log = ArrayList<String>()
-        fun type(phone: Int, record: String, field: String): String = "v${typed++}".also { live[it] = Typed(phone, record, field, it) }
+        try {
+            phones.forEach { it.sync() }
+            var typed = 0
+            /** What was typed and that nobody has typed over since. */
+            class Typed(val phone: Int, val record: String, val field: String, val value: String)
+            val live = LinkedHashMap<String, Typed>()
+            val log = ArrayList<String>()
+            fun type(phone: Int, record: String, field: String): String = "v${typed++}".also { live[it] = Typed(phone, record, field, it) }
 
-        repeat(count * 4) {
-            val at = random.nextInt(2)
-            val p = phones[at]
-            val id = "r${random.nextInt(count)}"
-            val now = p.routine(id)
-            when (random.nextInt(10)) {
-                in 0..4 -> if (now == null) {
-                    log += "$at makes $id"
-                    p.save(WeightRoutine(id, type(at, id, "name"), listOf(type(at, id, "exercises")), type(at, id, "notes")))
-                } else {
-                    val field = listOf("name", "exercises", "notes").random(random)
-                    val over = when (field) { "name" -> now.name; "exercises" -> now.exerciseIds.single(); else -> now.notes }
-                    live.entries.removeAll { it.value.record == id && it.value.value == over }
-                    val v = type(at, id, field)
-                    log += "$at sets $field of $id from $over to $v"
-                    p.save(when (field) { "name" -> now.copy(name = v); "exercises" -> now.copy(exerciseIds = listOf(v)); else -> now.copy(notes = v) })
-                }
-                5 -> if (now != null) {
-                    log += "$at deletes $id"
-                    // What the person saw when they deleted it is gone because they said so.
-                    val seen = listOfNotNull(now.name, now.notes) + now.exerciseIds
-                    live.entries.removeAll { it.value.record == id && it.value.value in seen }
-                    runBlocking { p.weights.deleteRoutine(id) }
-                }
-                6 -> { log += "$at restarts"; p.restart() }
-                else -> {
-                    val cut = p.net.count + random.nextInt(12)
-                    val fault = Fault.values().random(random)
-                    val never = random.nextInt(3) == 0
-                    p.net.fault = { i, _, _ -> if (!never && i == cut) fault else null }
-                    log += "$at syncs" + if (never) "" else ", $fault at ${cut - p.net.count}"
-                    p.sync()
-                    // Now and then the person decides.
-                    if (random.nextInt(3) == 0) for (q in p.questions()) {
-                        val choice = random.nextInt(3)
-                        log += "$at answers ${q.kind} of ${q.id} with $choice"
-                        runBlocking { if (choice == 0) p.choices().keepMine(q.part, q.id) else if (choice == 1 || !q.canKeepBoth) p.choices().keepTheirs(q.part, q.id) else p.choices().keepBoth(q.part, q.id) }
+            repeat(count * 4) {
+                val at = random.nextInt(2)
+                val p = phones[at]
+                val id = "r${random.nextInt(count)}"
+                val now = p.routine(id)
+                when (random.nextInt(10)) {
+                    in 0..4 -> if (now == null) {
+                        log += "$at makes $id"
+                        p.save(WeightRoutine(id, type(at, id, "name"), listOf(type(at, id, "exercises")), type(at, id, "notes")))
+                    } else {
+                        val field = listOf("name", "exercises", "notes").random(random)
+                        val over = when (field) { "name" -> now.name; "exercises" -> now.exerciseIds.single(); else -> now.notes }
+                        live.entries.removeAll { it.value.record == id && it.value.value == over }
+                        val v = type(at, id, field)
+                        log += "$at sets $field of $id from $over to $v"
+                        p.save(when (field) { "name" -> now.copy(name = v); "exercises" -> now.copy(exerciseIds = listOf(v)); else -> now.copy(notes = v) })
+                    }
+                    5 -> if (now != null) {
+                        log += "$at deletes $id"
+                        // What the person saw when they deleted it is gone because they said so.
+                        val seen = listOfNotNull(now.name, now.notes) + now.exerciseIds
+                        live.entries.removeAll { it.value.record == id && it.value.value in seen }
+                        runBlocking { p.weights.deleteRoutine(id) }
+                    }
+                    6 -> { log += "$at restarts"; p.restart() }
+                    else -> {
+                        val cut = p.net.count + random.nextInt(12)
+                        val fault = Fault.values().random(random)
+                        val never = random.nextInt(3) == 0
+                        p.net.fault = { i, _, _ -> if (!never && i == cut) fault else null }
+                        log += "$at syncs" + if (never) "" else ", $fault at ${cut - p.net.count}"
+                        p.sync()
+                        // Now and then the person decides.
+                        if (random.nextInt(3) == 0) for (q in p.questions()) {
+                            val choice = random.nextInt(3)
+                            log += "$at answers ${q.kind} of ${q.id} with $choice"
+                            runBlocking { if (choice == 0) p.choices().keepMine(q.part, q.id) else if (choice == 1 || !q.canKeepBoth) p.choices().keepTheirs(q.part, q.id) else p.choices().keepBoth(q.part, q.id) }
+                        }
                     }
                 }
             }
+            for (p in phones) p.net.fault = { _, _, _ -> null }
+            repeat(3) { phones.forEach { p -> assertTrue(p.sync()) } }
+            val everything = phones.joinToString("\n") { p ->
+                p.db.sql.query("SELECT json || COALESCE(server_json, '') FROM records WHERE type = 'weight_routine'") { it.text(0)!! }.joinToString("\n") + "\n" + runBlocking { p.choices().kept() }.joinToString("\n") { it.json }
+            }
+            val lost = live.values.filter { !Regex("\"${it.value}\"").containsMatchIn(everything) }
+            assertEquals("[O6] $name lost ${lost.map { "${it.value} (${it.field} of ${it.record}, typed on ${it.phone})" }}\n${lost.firstOrNull()?.let { l -> log.filter { l.record in it.split(' ', ',') || "syncs" in it || "restarts" in it }.joinToString("\n") }}\n", 0, lost.size)
+            // Both phones and the server say the same about everything nobody has to decide.
+            val open = phones.flatMap { it.questions() }.map { it.id }.toSet() + phones.flatMap { p -> p.db.sql.query("SELECT app_id FROM records WHERE state = 'deleted_there'") { it.text(0)!! } }
+            val (a, b) = phones.map { p -> p.texts().filter { it.split(' ')[1] !in open } }
+            val odd = ((a - b.toSet()) + (b - a.toSet())).map { it.split(' ')[1] }.toSet()
+            val rows = phones.map { p -> p.db.sql.query("SELECT app_id, state, ask, server_id, server_version, note, base_json, sent_json, server_json FROM records WHERE type = 'weight_routine'") { r -> (0..8).map { r.text(it) } }.filter { it[0] in odd } }
+            assertLines("[O6] $name $odd\n${rows.joinToString("\n")}\n${if (odd.isEmpty()) "" else s.rows("weight_routines", odd.first())}\n${log.filter { l -> odd.any { it in l.split(' ', ',') } || "syncs" in l || "restarts" in l }.joinToString("\n")}\n", a, b)
+            assertEquals("[O4] $name", emptyList<String>(), phones.flatMap { it.waiting() }.filter { w -> open.none { it in w } })
+        } finally {
+            phones.forEach(::closeNow)
+            closeNow(s)
         }
-        for (p in phones) p.net.fault = { _, _, _ -> null }
-        repeat(3) { phones.forEach { p -> assertTrue(p.sync()) } }
-        val everything = phones.joinToString("\n") { p ->
-            p.db.sql.query("SELECT json || COALESCE(server_json, '') FROM records WHERE type = 'weight_routine'") { it.text(0)!! }.joinToString("\n") + "\n" + runBlocking { p.choices().kept() }.joinToString("\n") { it.json }
-        }
-        val lost = live.values.filter { !Regex("\"${it.value}\"").containsMatchIn(everything) }
-        assertEquals("[O6] $name lost ${lost.map { "${it.value} (${it.field} of ${it.record}, typed on ${it.phone})" }}\n${lost.firstOrNull()?.let { l -> log.filter { l.record in it.split(' ', ',') || "syncs" in it || "restarts" in it }.joinToString("\n") }}\n", 0, lost.size)
-        // Both phones and the server say the same about everything nobody has to decide.
-        val open = phones.flatMap { it.questions() }.map { it.id }.toSet() + phones.flatMap { p -> p.db.sql.query("SELECT app_id FROM records WHERE state = 'deleted_there'") { it.text(0)!! } }
-        val (a, b) = phones.map { p -> p.texts().filter { it.split(' ')[1] !in open } }
-        val odd = ((a - b.toSet()) + (b - a.toSet())).map { it.split(' ')[1] }.toSet()
-        val rows = phones.map { p -> p.db.sql.query("SELECT app_id, state, ask, server_id, server_version, note, base_json, sent_json, server_json FROM records WHERE type = 'weight_routine'") { r -> (0..8).map { r.text(it) } }.filter { it[0] in odd } }
-        assertLines("[O6] $name $odd\n${rows.joinToString("\n")}\n${if (odd.isEmpty()) "" else s.rows("weight_routines", odd.first())}\n${log.filter { l -> odd.any { it in l.split(' ', ',') } || "syncs" in l || "restarts" in l }.joinToString("\n")}\n", a, b)
-        assertEquals("[O4] $name", emptyList<String>(), phones.flatMap { it.waiting() }.filter { w -> open.none { it in w } })
     }
 }
