@@ -4,6 +4,7 @@ import com.erv.app.data.BodyWeightUnit
 import com.erv.app.ui.workouts.adjustQuickInt
 import com.erv.app.ui.workouts.adjustQuickWeightKg
 import com.erv.app.ui.workouts.quickAdjustBaseInt
+import com.erv.app.ui.workouts.sessionEffectiveAmount
 import com.erv.app.weighttraining.WeightSet
 import com.erv.app.weighttraining.nominalWeight
 import org.junit.Assert.assertEquals
@@ -317,5 +318,19 @@ class WorkoutSessionErgonomicsTest {
         val secondSetSections = removedOnSecondSet.sessionLiftSectionsToLog()
         assertEquals(1, secondSetSections.size)
         assertEquals(listOf(loggedSet), secondSetSections.single().entries.single().sets)
+    }
+
+    @Test
+    fun sessionEffectiveAmount_defaultsToRepRangeLowerBound() {
+        assertEquals(8, sessionEffectiveAmount("", null, "8-12"))
+        assertEquals(8, sessionEffectiveAmount("", null, "8–12"))
+        assertEquals(10, sessionEffectiveAmount("", null, "10+"))
+
+        assertEquals(12, sessionEffectiveAmount("", 12, "12"))
+        assertEquals(10, sessionEffectiveAmount("10", null, "8-12"))
+
+        assertNull(sessionEffectiveAmount("", null, "AMRAP"))
+        assertNull(sessionEffectiveAmount("", null, ""))
+        assertNull(sessionEffectiveAmount("", null, null))
     }
 }
