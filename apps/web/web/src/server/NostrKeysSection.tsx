@@ -61,7 +61,9 @@ export function NostrKeysSection() {
     <section className="card p-5 space-y-4">
       <div>
         <h2 className="font-medium text-heading">Nostr keys</h2>
-        <p className="text-sm text-muted mt-1">Your public keys (npub). Any of these signs you in, and so does your password.</p>
+        <p className="text-sm text-muted mt-1">
+          Optional public keys (npub) for people who already use Nostr. Your records belong to your account, not your key, so losing a key never loses your records: sign in with your password to remove the old key and add a new one, or run Reset an Account if you lost both. Your Nostr identity outside ERV cannot be recovered.
+        </p>
       </div>
       {keys.length ? (
         <ul className="divide-y divide-outline rounded-card border border-[var(--erv-outline-variant)] text-sm">

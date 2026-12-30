@@ -201,6 +201,7 @@ fun WorkoutLibraryScreen(
             state = state,
             onRun = onOpenRun,
             onEdit = onOpenComposer,
+            onAddWorkout = { onOpenComposer(null) },
             onDuplicate = { workout ->
                 scope.launch {
                     repository.upsertWorkout(workout.duplicateCopy())
@@ -234,6 +235,8 @@ fun WorkoutLibraryListContent(
     weightRoutines: List<WeightRoutine> = emptyList(),
     /** Starts a workout that isn't in the library: empty (null) or from a weight routine. Null hides Quick Start. */
     onQuickStart: ((WeightRoutine?) -> Unit)? = null,
+    /** Opens the composer for a brand-new workout from the empty state. */
+    onAddWorkout: (() -> Unit)? = null,
 ) {
     var pickRoutine by remember { mutableStateOf(false) }
     if (pickRoutine && onQuickStart != null) {
@@ -292,19 +295,18 @@ fun WorkoutLibraryListContent(
                         .clip(RoundedCornerShape(24.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                         .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = "No Workouts Yet",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = "Workouts you publish from the web builder show up here after a sync. " +
-                            "Tap Sync above or reopen the app.",
+                        text = "No workouts yet. Build a workout here or on the web app, then run it live.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (onAddWorkout != null) {
+                        Button(onClick = onAddWorkout) {
+                            Text("Add a workout")
+                        }
+                    }
                 }
             }
         } else {

@@ -1093,10 +1093,22 @@ export function ProgressTab() {
 
       {noDataAtAll ? (
         <section className="card p-6 space-y-2">
-          <p className="font-medium text-heading">No sessions in this period</p>
+          <p className="font-medium text-heading">No sessions yet</p>
           <p className="text-sm text-muted">
-            {words("Log a weight or cardio session on your phone, let it sync, then reload this page. Settings → Advanced shows what the relay returned for each day.", "Log a weight or cardio session on your phone, let it sync, then reload this page.")}
+            Log a workout or cardio session on your phone and it will appear here.
           </p>
+        </section>
+      ) : emptyPeriod ? (
+        <section className="card p-6 space-y-3">
+          <p className="font-medium text-heading">No sessions in this period</p>
+          <p className="text-sm text-muted">No workouts match the selected period.</p>
+          <button
+            type="button"
+            className="btn-ghost text-sm"
+            onClick={() => setPeriodWeeks(PERIOD_OPTIONS[PERIOD_OPTIONS.length - 1]!.value)}
+          >
+            Clear filters
+          </button>
         </section>
       ) : !emptyPeriod ? (
         <>

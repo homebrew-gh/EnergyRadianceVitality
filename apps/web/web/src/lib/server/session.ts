@@ -97,6 +97,15 @@ export async function addNostrKey(signer: Signer, label: string, password: strin
 export const removeNostrKey = (pubkey: string, password: string) =>
   withPassword(send<void>(`/me/nostr-keys/${pubkey}`, { method: "DELETE", json: { current_password: password } }), "That is the only way into this account, so it stays.");
 
+export const changePassword = (currentPassword: string, newPassword: string) =>
+  withPassword(
+    send<void>("/me/profile", {
+      method: "PATCH",
+      json: { current_password: currentPassword, password: newPassword },
+    }),
+    "Could not update password.",
+  );
+
 export const signOut = () => send<void>("/auth/logout", { method: "POST", json: {} });
 
 /** Join with an invitation link's token and a password, or with the ticket an invited key got. */

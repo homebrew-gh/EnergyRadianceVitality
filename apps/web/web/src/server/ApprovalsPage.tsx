@@ -154,7 +154,9 @@ export function ApprovalsPage() {
       {drafts === null ? (
         error ? null : <p className="text-sm text-muted">Loading…</p>
       ) : drafts.length === 0 ? (
-        <section className="card p-5 text-sm text-muted">Nothing is waiting for you.</section>
+        <section className="card p-5 text-sm text-muted">
+          Nothing waiting for approval. Proposals from your AI coach or agent appear here before changing your library.
+        </section>
       ) : (
         <ul className="space-y-4">
           {drafts.map((d) => (

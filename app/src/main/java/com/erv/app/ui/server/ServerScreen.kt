@@ -1,8 +1,5 @@
 package com.erv.app.ui.server
 
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -27,7 +23,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,17 +41,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.erv.app.data.BodyWeightUnit
 import com.erv.app.local.ErvData
+import com.erv.app.nostr.AmberLauncherHost
 import com.erv.app.nostr.EventSigner
-import com.erv.app.nostr.RemoteSigner
-import com.erv.app.nostr.RemoteSignerException
 import com.erv.app.sync.Account
 import com.erv.app.sync.ApiError
 import com.erv.app.sync.Engine
+import com.erv.app.sync.ServerAddressParseResult
 import com.erv.app.sync.ServerSync
 import com.erv.app.sync.Session
 import com.erv.app.sync.SignInProblem
@@ -64,7 +57,6 @@ import com.erv.app.sync.SyncState
 import com.erv.app.sync.Unreachable
 import com.erv.app.sync.Words
 import com.erv.app.sync.explain
-import com.erv.app.ui.components.FieldLabel
 import com.erv.app.ui.components.FormSectionLabel
 import com.erv.app.ui.theme.ervTopAppBarColors
 import kotlinx.coroutines.CancellationException
@@ -76,20 +68,88 @@ private enum class Page(val title: String) {
 
 /** The phone's connection to the person's own server: connecting, how it stands, and what needs them. */
 @Composable
-fun ServerScreen(signer: EventSigner?, weightUnit: BodyWeightUnit, onRequestNostrLogin: () -> Unit, onBack: () -> Unit) {
+fun ServerScreen(
+    signer: EventSigner?,
+    amberHost: AmberLauncherHost? = null,
+    weightUnit: BodyWeightUnit,
+    onBack: () -> Unit,
+) {
     val context = LocalContext.current
     val parts = remember { ServerSync.of(context) }
     val account by parts.session.account.collectAsState()
     val state by parts.syncer.state.collectAsState()
     val scope = rememberCoroutineScope()
     var page by rememberSaveable { mutableStateOf(Page.HOME) }
-    val up = { if (page == Page.HOME) onBack() else page = Page.HOME }
-    BackHandler(enabled = page != Page.HOME) { page = Page.HOME }
+    var scanning by rememberSaveable { mutableStateOf(false) }
+    var changingAddress by rememberSaveable { mutableStateOf(false) }
+    var pendingScanResult by remember { mutableStateOf<ServerAddressParseResult?>(null) }
+    var openManual by remember { mutableStateOf(false) }
+
+    val cancelChangeAddress = {
+        parts.session.clearPendingAddress()
+        changingAddress = false
+    }
+    val up = {
+        when {
+            scanning -> scanning = false
+            changingAddress -> cancelChangeAddress()
+            page != Page.HOME -> page = Page.HOME
+            else -> onBack()
+        }
+    }
+    BackHandler(enabled = scanning || changingAddress || page != Page.HOME) { up() }
     LaunchedEffect(Unit) { parts.syncer.recount() }
+
+    if (scanning) {
+        ServerQrScannerScreen(
+            onResult = { result ->
+                pendingScanResult = result
+                scanning = false
+            },
+            onTypeInstead = {
+                openManual = true
+                scanning = false
+            },
+            onClose = { scanning = false },
+        )
+        return
+    }
 
     Shell(page.title, up) {
         when (page) {
-            Page.HOME -> if (account.connected && account.signedIn) Connected(account, state) { page = it } else NotConnected(account, state, signer, onRequestNostrLogin)
+            Page.HOME -> when {
+                changingAddress -> ServerConnectFlow(
+                    account = account,
+                    signer = signer,
+                    amberHost = amberHost,
+                    resumeSavedAddress = false,
+                    forceFindServer = true,
+                    onSignedIn = { _, _ -> changingAddress = false },
+                    onShowScanner = { scanning = true },
+                    pendingScanResult = pendingScanResult,
+                    onConsumeScanResult = { pendingScanResult = null },
+                    onOpenManualFromDenied = openManual,
+                    onConsumeOpenManual = { openManual = false },
+                    onCancelFindServer = cancelChangeAddress,
+                )
+                account.connected && account.signedIn -> Connected(
+                    account = account,
+                    state = state,
+                    open = { page = it },
+                    onChangeAddress = { changingAddress = true },
+                )
+                else -> NotConnected(
+                    account = account,
+                    sync = state,
+                    signer = signer,
+                    amberHost = amberHost,
+                    onShowScanner = { scanning = true },
+                    pendingScanResult = pendingScanResult,
+                    onConsumeScanResult = { pendingScanResult = null },
+                    onOpenManualFromDenied = openManual,
+                    onConsumeOpenManual = { openManual = false },
+                )
+            }
             Page.CHOICES -> ChoicesPage(weightUnit)
             Page.DELETED -> DeletedPage(weightUnit)
             Page.REFUSED -> RefusedPage(weightUnit)
@@ -128,134 +188,73 @@ internal fun Small(text: String, error: Boolean = false) = Text(
 // --- before it is connected ---
 
 @Composable
-private fun NotConnected(account: Account, sync: SyncState, signer: EventSigner?, onRequestNostrLogin: () -> Unit) {
+private fun NotConnected(
+    account: Account,
+    sync: SyncState,
+    signer: EventSigner?,
+    amberHost: AmberLauncherHost?,
+    onShowScanner: () -> Unit,
+    pendingScanResult: ServerAddressParseResult?,
+    onConsumeScanResult: () -> Unit,
+    onOpenManualFromDenied: Boolean,
+    onConsumeOpenManual: () -> Unit,
+) {
     val context = LocalContext.current
     val parts = remember { ServerSync.of(context) }
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
-    var untrusted by remember { mutableStateOf(false) }
-    var approve by remember { mutableStateOf<String?>(null) }
-    var askAddress by rememberSaveable { mutableStateOf(account.address.isEmpty()) }
 
-    fun run(work: suspend () -> Unit) {
-        if (busy) return
-        busy = true; problem = null; untrusted = false; approve = null
-        scope.launch {
-            try {
-                work()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Unreachable) {
-                problem = e.explain(); untrusted = e.reason == Unreachable.Reason.UNTRUSTED_CERTIFICATE
-            } catch (e: SignInProblem) {
-                problem = e.message
-            } catch (e: RemoteSignerException) {
-                problem = e.message
-            } catch (e: ApiError) {
-                problem = "Your server had a problem (${e.text.ifEmpty { e.status.toString() }}). Try again."
-            } catch (e: Exception) {
-                // The signer app was closed, or said no.
-                problem = "That didn't work${e.message?.let { " ($it)" } ?: ""}. Try again."
-            } finally {
-                busy = false
-            }
-        }
-    }
-
-    when {
-        askAddress -> Address(account.address, busy) { typed -> run { parts.session.useAddress(typed); askAddress = false } }
-        !account.signedIn -> {
-            if (account.connected) {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
-                    Text(
-                        "You are signed out. Everything is still on this phone, and ERV keeps working. Sign in as ${account.name} to send what's new.",
-                        Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium,
-                    )
+    if (account.signedIn && !account.connected) {
+        Offer(
+            account = account,
+            busy = busy,
+            connect = {
+                if (busy) return@Offer
+                busy = true
+                problem = null
+                scope.launch {
+                    try {
+                        ServerSync.connect(context)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Unreachable) {
+                        problem = e.explain()
+                    } catch (e: SignInProblem) {
+                        problem = e.message
+                    } catch (e: ApiError) {
+                        problem = "Your server had a problem (${e.text.ifEmpty { e.status.toString() }}). Try again."
+                    } catch (e: Exception) {
+                        problem = "That didn't work${e.message?.let { " ($it)" } ?: ""}. Try again."
+                    } finally {
+                        busy = false
+                    }
                 }
-            }
-            SignIn(
-                account, busy, hasSigner = signer != null, onRequestNostrLogin = onRequestNostrLogin,
-                withKey = { run { parts.session.signInWithNostr(ServerSync.stores(context), signer!!); parts.syncer.request() } },
-                withLink = { link -> run { RemoteSigner.use(link, { approve = it }) { parts.session.signInWithNostr(ServerSync.stores(context), it) }; parts.syncer.request() } },
-                withPassword = { name, password -> run { parts.session.signInWithPassword(ServerSync.stores(context), name, password); parts.syncer.request() } },
-                changeAddress = { problem = null; askAddress = true },
-            )
-        }
-        else -> Offer(account, busy, connect = { run { ServerSync.connect(context) } }, notNow = { run { parts.session.signOut() } }, failed = { e, t -> problem = e; untrusted = t })
-    }
-    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    approve?.let { page ->
-        // The page comes from the signer: only a web page may be opened.
-        if (page.startsWith("https://")) OutlinedButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(page))) } }) { Text("Approve in your signer") }
-    }
-    problem?.let { Small(it, error = true) }
-    if (untrusted) CertificateSteps()
-    if (problem == null && account.connected) sync.problem?.let { Small(it) }
-}
-
-@Composable
-private fun Address(now: String, busy: Boolean, use: (String) -> Unit) {
-    var typed by rememberSaveable { mutableStateOf(now) }
-    Text("ERV can keep your data on your own server. Your phone still has its own copy and works without a connection.", style = MaterialTheme.typography.bodyMedium)
-    OutlinedTextField(
-        typed, { typed = it }, Modifier.fillMaxWidth(), label = { FieldLabel("Server address") }, placeholder = { Text("https://your-server.local:12345") },
-        singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrect = false),
-    )
-    Small("In StartOS, open ERV and copy one of its addresses that starts with https://")
-    Button(onClick = { use(typed) }, enabled = !busy && typed.isNotBlank()) { Text("Continue") }
-}
-
-@Composable
-private fun CertificateSteps() {
-    val context = LocalContext.current
-    Card {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Trust Your Server's Certificate", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "1. Get your server's Root CA file onto this phone. StartOS offers it for download on its own page, and Start9's guide shows where.\n" +
-                    "2. Open Android's settings and search for \"CA certificate\".\n" +
-                    "3. Tap Install a certificate, then CA certificate, then Install anyway, and pick the file.\n" +
-                    "4. Come back here and tap Continue again.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Small("Android will warn that the certificate's owner could watch your traffic. The owner here is your own server.")
-            OutlinedButton(onClick = { runCatching { context.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS)) } }) { Text("Open Android's security settings") }
-        }
-    }
-}
-
-@Composable
-private fun SignIn(
-    account: Account, busy: Boolean, hasSigner: Boolean, onRequestNostrLogin: () -> Unit, withKey: () -> Unit, withLink: (String) -> Unit, withPassword: (String, String) -> Unit, changeAddress: () -> Unit,
-) {
-    Small("Server: ${account.address}")
-    FormSectionLabel("Sign in with Nostr")
-    if (hasSigner) {
-        Button(onClick = withKey, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Use the key ERV already has") }
-        Small("If your key is in Amber, Amber asks you to approve the sign-in.")
+            },
+            notNow = { scope.launch { parts.session.signOut() } },
+            failed = { msg, _ -> problem = msg },
+        )
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        problem?.let { Small(it, error = true) }
     } else {
-        OutlinedButton(onClick = onRequestNostrLogin, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Add your key or Amber first") }
+        ServerConnectFlow(
+            account = account,
+            signer = signer,
+            amberHost = amberHost,
+            resumeSavedAddress = true,
+            onShowScanner = onShowScanner,
+            pendingScanResult = pendingScanResult,
+            onConsumeScanResult = onConsumeScanResult,
+            onOpenManualFromDenied = onOpenManualFromDenied,
+            onConsumeOpenManual = onConsumeOpenManual,
+        )
+        if (account.connected) sync.problem?.let { Small(it) }
     }
-    var link by remember { mutableStateOf("") }
-    OutlinedTextField(link, { link = it }, Modifier.fillMaxWidth(), label = { FieldLabel("Signer link") }, placeholder = { Text("bunker://…") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrect = false))
-    OutlinedButton(onClick = { withLink(link) }, enabled = !busy && link.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Use the signer link") }
-    FormSectionLabel("Sign in with a password")
-    var name by rememberSaveable { mutableStateOf(account.username) }
-    // Never saved, not even for a turn of the phone.
-    var password by remember { mutableStateOf("") }
-    OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { FieldLabel("Username") }, singleLine = true, keyboardOptions = KeyboardOptions(autoCorrect = false))
-    OutlinedTextField(
-        password, { password = it }, Modifier.fillMaxWidth(), label = { FieldLabel("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false),
-    )
-    OutlinedButton(onClick = { withPassword(name, password) }, enabled = !busy && name.isNotBlank() && password.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Sign in with the password") }
-    TextButton(onClick = changeAddress, enabled = !busy) { Text("Use another address") }
 }
 
 /** Whose account, and what is on each side, before anything is sent. */
 @Composable
-private fun Offer(account: Account, busy: Boolean, connect: () -> Unit, notNow: () -> Unit, failed: (String, Boolean) -> Unit) {
+internal fun Offer(account: Account, busy: Boolean, connect: () -> Unit, notNow: () -> Unit, failed: (String, Boolean) -> Unit) {
     val context = LocalContext.current
     val offer by produceState<Session.Offer?>(null, account.userId) {
         try {
@@ -283,7 +282,7 @@ private fun Offer(account: Account, busy: Boolean, connect: () -> Unit, notNow: 
 // --- connected ---
 
 @Composable
-private fun ColumnScope.Connected(account: Account, state: SyncState, open: (Page) -> Unit) {
+private fun ColumnScope.Connected(account: Account, state: SyncState, open: (Page) -> Unit, onChangeAddress: () -> Unit) {
     val context = LocalContext.current
     val parts = remember { ServerSync.of(context) }
     val scope = rememberCoroutineScope()
@@ -334,6 +333,9 @@ private fun ColumnScope.Connected(account: Account, state: SyncState, open: (Pag
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = { open(Page.COUNTS) }) { Text("Compare counts") }
         TextButton(onClick = { open(Page.KEPT) }) { Text("Kept versions") }
+    }
+    OutlinedButton(onClick = onChangeAddress, modifier = Modifier.fillMaxWidth()) {
+        Text("Change server address")
     }
     Small("This phone keeps every workout, with full routes and heart rate for the last 12 months. Older detail stays on your server and loads when you open the workout.")
 

@@ -26,48 +26,10 @@ export function SignIn() {
   };
 
   return (
-    <AuthCard title="Sign in" subtitle="With your Nostr key, or a username and password.">
+    <AuthCard title="Sign in" subtitle="Sign in with your username and password.">
       <div className="space-y-6">
         <ActionForm
-          label="Sign in with browser extension"
-          busyLabel="Waiting for the extension…"
-          run={async () => {
-            const signer = extension();
-            if (!signer) throw new Error("This browser has no Nostr extension. Use a signer link or a password.");
-            await nostr(signer);
-          }}
-        />
-
-        <ActionForm
-          label="Sign in with signer app"
-          busyLabel="Waiting for the signer…"
-          disabled={!link.trim()}
-          run={() => withBunker(link, setApprove, nostr).finally(() => setApprove(null))}
-        >
-          <Field id="signer-link" label="Signer link" hint="From Amber or another remote signer. It starts with bunker://">
-            <input
-              id="signer-link"
-              className="input font-mono text-sm"
-              value={link}
-              onChange={(e) => setLink(e.target.value)}
-              placeholder="bunker://"
-              autoComplete="off"
-              spellCheck={false}
-            />
-          </Field>
-          {approve && /^https:/.test(approve) ? (
-            <p className="rounded-card border border-outline p-3 text-sm">
-              The signer wants you to approve this first:{" "}
-              <a href={approve} target="_blank" rel="noreferrer" className="text-primary underline">
-                open its page
-              </a>
-              .
-            </p>
-          ) : null}
-        </ActionForm>
-
-        <ActionForm
-          label="Sign in with password"
+          label="Sign in"
           busyLabel="Signing in…"
           disabled={!username.trim() || !password}
           run={async () => {
@@ -78,6 +40,7 @@ export function SignIn() {
           <Field id="username" label="Username">
             <input
               id="username"
+              name="username"
               className="input"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
@@ -86,9 +49,65 @@ export function SignIn() {
             />
           </Field>
           <Field id="password" label="Password">
-            <SecretInput id="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+            <SecretInput
+              id="password"
+              name="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+            />
           </Field>
         </ActionForm>
+
+        <details className="rounded-card border border-[var(--erv-outline-variant)] p-3">
+          <summary className="cursor-pointer text-sm font-medium text-heading">Use a Nostr key instead</summary>
+          <div className="mt-4 space-y-5">
+            <ActionForm
+              label="Sign in with browser extension"
+              busyLabel="Waiting for the extension…"
+              run={async () => {
+                const signer = extension();
+                if (!signer) throw new Error("This browser has no Nostr extension. Use a signer link or a password.");
+                await nostr(signer);
+              }}
+            />
+
+            <ActionForm
+              label="Sign in with signer app"
+              busyLabel="Waiting for the signer…"
+              disabled={!link.trim()}
+              run={() => withBunker(link, setApprove, nostr).finally(() => setApprove(null))}
+            >
+              <Field id="signer-link" label="Signer link" hint="From Amber or another remote signer. It starts with bunker://">
+                <input
+                  id="signer-link"
+                  className="input font-mono text-sm"
+                  value={link}
+                  onChange={(e) => setLink(e.target.value)}
+                  placeholder="bunker://"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </Field>
+              {approve && /^https:/.test(approve) ? (
+                <p className="rounded-card border border-outline p-3 text-sm">
+                  The signer wants you to approve this first:{" "}
+                  <a href={approve} target="_blank" rel="noreferrer" className="text-primary underline">
+                    open its page
+                  </a>
+                  .
+                </p>
+              ) : null}
+            </ActionForm>
+          </div>
+        </details>
+
+        <details className="text-sm">
+          <summary className="cursor-pointer text-muted hover:text-heading">Can’t sign in?</summary>
+          <p className="mt-2 text-muted">
+            On your server, stop ERV, run Reset an Account, start it again and open the link it gives you.
+          </p>
+        </details>
       </div>
     </AuthCard>
   );

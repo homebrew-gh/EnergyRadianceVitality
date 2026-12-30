@@ -188,16 +188,18 @@ export function StretchRoutinesTab() {
           <p className="px-4 py-6 text-sm text-muted">Loading stretch routines…</p>
         ) : stretchRoutines.length === 0 ? (
           <div className="space-y-3 px-4 py-8 text-center">
-            <p className="font-semibold text-heading">No stretch routines yet</p>
-            <p className="text-sm text-muted">
-              Build one here and play it on your phone under Stretching → Routines, with a guided timer and voice.
-            </p>
+            <p className="text-sm text-muted">No stretch routines yet. Save reusable mobility blocks to drop into workouts or play guided.</p>
             <button type="button" className="btn-primary text-sm" onClick={newRoutine}>
-              New Stretch Routine
+              New routine
             </button>
           </div>
         ) : shown.length === 0 ? (
-          <p className="px-4 py-6 text-sm text-muted">No stretch routine matches “{query.trim()}”.</p>
+          <div className="space-y-3 px-4 py-6 text-center">
+            <p className="text-sm text-muted">No stretch routines match your filter.</p>
+            <button type="button" className="btn-ghost text-sm" onClick={() => setQuery("")}>
+              Clear filters
+            </button>
+          </div>
         ) : (
           <table className="w-full text-sm">
             <thead>

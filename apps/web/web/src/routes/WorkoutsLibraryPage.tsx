@@ -7,6 +7,7 @@ import { PageHeader } from "../components/PageHeader";
 import { RoutineFormAlerts } from "../components/RoutineFormAlerts";
 import { WorkoutImportPreviewDialog } from "../components/WorkoutImportPreviewDialog";
 import { RowMenu, type RowMenuAction } from "../components/workoutEditor/RowMenu";
+import { GettingStartedCard } from "../server/GettingStartedCard";
 import { useCoachMode } from "../hooks/useCoachMode";
 import { usePendingApprovals } from "../hooks/usePendingApprovals";
 import { useFreshWorkouts, useWorkoutDrafts } from "../hooks/useWorkoutDrafts";
@@ -217,7 +218,9 @@ export function WorkoutsLibraryPage() {
         }
       />
 
-      {catalogs.weight.length === 0 && catalogs.stretch.length === 0 ? (
+      {SERVER ? <GettingStartedCard hasWorkout={workouts.length > 0} /> : null}
+
+      {!SERVER && catalogs.weight.length === 0 && catalogs.stretch.length === 0 ? (
         <p className="card p-3 text-sm text-muted">
           Sync ERV on your phone to load full catalogs, or{" "}
           <Link to="/app/exercises" className="text-heading underline">
@@ -269,14 +272,18 @@ export function WorkoutsLibraryPage() {
           <p className="px-4 py-6 text-sm text-muted">Loading workouts…</p>
         ) : rows.length === 0 ? (
           <div className="space-y-3 px-4 py-8 text-center">
-            <p className="font-semibold text-heading">No workouts yet</p>
-            <p className="text-sm text-muted">{words("Build your first one. It stays a draft in this browser until you publish it.", "Build your first one. It is kept as a draft until you save it.")}</p>
+            <p className="text-sm text-muted">No workouts yet. Build a workout here and run it live on your phone.</p>
             <Link to="/app/workouts/new" className="btn-primary inline-block text-sm">
-              New Workout
+              Add a workout
             </Link>
           </div>
         ) : shown.length === 0 ? (
-          <p className="px-4 py-6 text-sm text-muted">No workout matches “{query.trim()}”.</p>
+          <div className="space-y-3 px-4 py-6 text-center">
+            <p className="text-sm text-muted">No workouts match your filter.</p>
+            <button type="button" className="btn-ghost text-sm" onClick={() => setQuery("")}>
+              Clear filters
+            </button>
+          </div>
         ) : (
           <table className="w-full text-sm">
             <thead>

@@ -1,7 +1,11 @@
 /** Settings on ERV's own server. */
 import { useCallback, useEffect, useState } from "react";
-import { FieldLabel } from "../components/FieldLabel";
+import { useNavigate } from "react-router-dom";
+import { FieldLabel, SectionHeader } from "../components/FieldLabel";
 import { PageHeader } from "../components/PageHeader";
+import { SecretInput } from "../components/SecretInput";
+import { theApp } from "../lib/server/app";
+import { reopenGettingStarted } from "../lib/server/gettingStarted";
 import * as session from "../lib/server/session";
 import type { Invitation } from "../lib/server/session";
 import { setTheme, useTheme } from "../lib/theme";
@@ -12,24 +16,50 @@ import { ImportSection } from "./ImportSection";
 import { NostrKeysSection } from "./NostrKeysSection";
 import { useHousehold, useSession } from "./SessionContext";
 
+const MIN_PASSWORD = 8;
+
 export default function ServerSettings() {
   const { me, household } = useHousehold();
   const { signOut } = useSession();
+  const navigate = useNavigate();
   const [unit, setUnit] = useWeightLoadUnit();
   const { theme } = useTheme();
+  const [setupError, setSetupError] = useState<string | null>(null);
   return (
     <div className="w-full max-w-4xl space-y-6">
       <PageHeader title="Settings" description="Your account, the people here, units, the coach and your data." />
-      <section className="card flex flex-wrap items-center justify-between gap-3 p-5">
-        <div>
-          <h3 className="font-semibold text-heading">Account</h3>
-          <p className="text-sm text-muted">
-            Signed in as {me.display_name} ({me.username})
-          </p>
+      <section className="card space-y-4 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-semibold text-heading">Account</h3>
+            <p className="text-sm text-muted">
+              Signed in as {me.display_name} ({me.username})
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn-ghost text-sm"
+              onClick={() => {
+                setSetupError(null);
+                reopenGettingStarted(theApp().store)
+                  .then(() => navigate("/app/workouts"))
+                  .catch((e: unknown) => setSetupError(e instanceof Error ? e.message : String(e)));
+              }}
+            >
+              Show getting started
+            </button>
+            <button type="button" className="btn-ghost" onClick={() => void signOut()}>
+              Sign out
+            </button>
+          </div>
         </div>
-        <button type="button" className="btn-ghost" onClick={() => void signOut()}>
-          Sign out
-        </button>
+        {setupError ? (
+          <p className="text-sm text-error" role="alert">
+            {setupError}
+          </p>
+        ) : null}
+        <ChangePasswordSection />
       </section>
       <HouseholdSection />
       <NostrKeysSection />
@@ -161,5 +191,117 @@ function HouseholdSection() {
         </ActionForm>
       ) : null}
     </section>
+  );
+}
+
+function ChangePasswordSection() {
+  const { me } = useHousehold();
+  const { refresh } = useSession();
+  const [open, setOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [saved, setSaved] = useState(false);
+
+  if (!me.has_password) {
+    return (
+      <p className="border-t border-[var(--erv-outline-variant)] pt-3 text-sm text-muted">
+        To set a password, stop ERV on your server, run Reset an Account, start it again and open the link it gives you.
+      </p>
+    );
+  }
+
+  if (!open) {
+    return (
+      <div className="border-t border-[var(--erv-outline-variant)] pt-3">
+        <button
+          type="button"
+          className="btn-ghost text-sm"
+          onClick={() => {
+            setOpen(true);
+            setSaved(false);
+          }}
+        >
+          Change password
+        </button>
+        {saved ? (
+          <p className="mt-2 text-sm text-heading" role="status">
+            Password updated. Save it in your password manager in an entry named ERV.
+          </p>
+        ) : null}
+      </div>
+    );
+  }
+
+  const mismatch = confirmPassword.length > 0 && confirmPassword !== newPassword;
+  const ready = currentPassword.length > 0 && newPassword.length >= MIN_PASSWORD && confirmPassword === newPassword;
+
+  return (
+    <div className="space-y-3 border-t border-[var(--erv-outline-variant)] pt-4">
+      <SectionHeader>Change password</SectionHeader>
+      <p className="text-sm text-muted">
+        This signs out your other devices and stops your agent keys and links to other apps. You will need to make those again.
+      </p>
+      <ActionForm
+        label="Save password"
+        busyLabel="Saving…"
+        disabled={!ready}
+        run={async () => {
+          await session.changePassword(currentPassword, newPassword);
+          setCurrentPassword("");
+          setNewPassword("");
+          setConfirmPassword("");
+          setSaved(true);
+          setOpen(false);
+          await refresh();
+        }}
+      >
+        <input type="text" name="username" value={me.username} autoComplete="username" readOnly className="sr-only" tabIndex={-1} aria-hidden />
+        <Field id="current-password" label="Current password">
+          <SecretInput
+            id="current-password"
+            name="current-password"
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            autoComplete="current-password"
+          />
+        </Field>
+        <Field id="settings-new-password" label="New password" hint={`At least ${MIN_PASSWORD} characters`}>
+          <SecretInput
+            id="settings-new-password"
+            name="new-password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            autoComplete="new-password"
+          />
+        </Field>
+        <Field id="confirm-new-password" label="Confirm new password">
+          <SecretInput
+            id="confirm-new-password"
+            name="confirm-new-password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            autoComplete="new-password"
+          />
+        </Field>
+        {mismatch ? (
+          <p className="text-sm text-error" role="alert">
+            The new passwords do not match.
+          </p>
+        ) : null}
+      </ActionForm>
+      <button
+        type="button"
+        className="btn-ghost w-full"
+        onClick={() => {
+          setCurrentPassword("");
+          setNewPassword("");
+          setConfirmPassword("");
+          setOpen(false);
+        }}
+      >
+        Cancel
+      </button>
+    </div>
   );
 }
