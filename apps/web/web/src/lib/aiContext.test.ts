@@ -147,4 +147,128 @@ describe("buildAnalysisContext", () => {
       lastLoggedWeight: 185,
     });
   });
+
+  it("includes activeProgram using names only without UUIDs", () => {
+    const workoutId = "11111111-2222-3333-4444-555555555555";
+    const programId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const { context, json } = buildAnalysisContext(
+      {
+        ...input(),
+        workouts: [{ id: workoutId, name: "Upper A", segments: [] }],
+        activeProgram: {
+          id: programId,
+          name: "Upper / Lower",
+          createdAtEpochSeconds: 1,
+          lastModifiedEpochSeconds: 1,
+          weeklySchedule: [
+            { dayOfWeek: 1, blocks: [{ id: "b1", kind: "workout", workoutId }] },
+            { dayOfWeek: 2, blocks: [] },
+            { dayOfWeek: 3, blocks: [] },
+            { dayOfWeek: 4, blocks: [{ id: "b2", kind: "workout", title: "Lower A" }] },
+            { dayOfWeek: 5, blocks: [] },
+            { dayOfWeek: 6, blocks: [] },
+            { dayOfWeek: 7, blocks: [] },
+          ],
+        },
+      },
+      { contextLevel: "STANDARD", periodWeeks: 4 },
+    );
+    expect(context.activeProgram).toMatchObject({
+      name: "Upper / Lower",
+      days: expect.arrayContaining([
+        { day: "Monday", workouts: ["Upper A"] },
+        { day: "Thursday", workouts: ["Lower A"] },
+      ]),
+    });
+    expect(json).not.toContain(workoutId);
+    expect(json).not.toContain(programId);
+  });
+
+  it("handles previousReview auto-discovery, recency bounds, explicit null, and unit conversion purity", () => {
+    const makePayload = (periodEnd: string, weightUnit: "lb" | "kg" = "lb") => ({
+      ervCoachReviewVersion: 1,
+      generatedAtEpochSeconds: Math.floor(Date.parse(`${periodEnd}T12:00:00Z`) / 1000),
+      periodLabel: "Last 4 weeks",
+      periodStart: "2026-10-20",
+      periodEnd,
+      weightUnit,
+      model: "maple",
+      promptVersion: "5",
+      kind: "review" as const,
+      weekStart: null,
+      liftTargets: [],
+      review: {
+        headline: weightUnit === "kg" ? "Bench moved to 85 kg." : "Bench stayed solid at 185 lb.",
+        status: { consistency: "on_track" as const, progress: "improving" as const, recovery: "ok" as const },
+        lifts: [
+          {
+            name: "Bench Press",
+            trend: "up" as const,
+            next: weightUnit === "kg" ? "85 kg × 3×8" : "185 lb × 3×8",
+            why: "Hit reps.",
+            target: {
+              weight: weightUnit === "kg" ? 85 : 185,
+              sets: 3,
+              reps: 8,
+              action: "progress" as const,
+            },
+          },
+        ],
+        nextWeek: [
+          { action: weightUnit === "kg" ? "Push bench to 87.5 kg." : "Add 5 lb to bench.", why: "Ready." },
+        ],
+        wins: [],
+        watchOuts: [],
+        bodyWeight: null,
+        confidence: "high" as const,
+        missingData: null,
+      },
+    });
+
+    const record = (payload: unknown) => [
+      { event_id: "r1", ciphertext: "", d_tag: "erv/coach/review", plaintext: JSON.stringify(payload) },
+    ];
+
+    // Auto-discovered when periodEnd < today
+    const auto = buildAnalysisContext(
+      { ...input(), wellnessRecords: record(makePayload("2026-11-17")) },
+      { contextLevel: "STANDARD", periodWeeks: 4 },
+    );
+    expect(auto.context.previousReview).toMatchObject({
+      date: "2026-11-17",
+      periodLabel: "Last 4 weeks",
+      headline: "Bench stayed solid at 185 lb.",
+    });
+
+    // Excluded when periodEnd === today
+    const sameDay = buildAnalysisContext(
+      { ...input(), wellnessRecords: record(makePayload("2026-11-24")) },
+      { contextLevel: "STANDARD", periodWeeks: 4 },
+    );
+    expect(sameDay.context).not.toHaveProperty("previousReview");
+
+    // Excluded when > 60 days old
+    const stale = buildAnalysisContext(
+      { ...input(), wellnessRecords: record(makePayload("2026-09-01")) },
+      { contextLevel: "STANDARD", periodWeeks: 4 },
+    );
+    expect(stale.context).not.toHaveProperty("previousReview");
+
+    // Suppressed when explicit previousReview: null
+    const suppressed = buildAnalysisContext(
+      { ...input(), wellnessRecords: record(makePayload("2026-11-17")) },
+      { contextLevel: "STANDARD", periodWeeks: 4, previousReview: null },
+    );
+    expect(suppressed.context).not.toHaveProperty("previousReview");
+
+    // Converted unit purity: prior kg review inside LB analysis leaves zero \bkg\b tokens
+    const converted = buildAnalysisContext(
+      { ...input(), wellnessRecords: record(makePayload("2026-11-17", "kg")) },
+      { contextLevel: "STANDARD", periodWeeks: 4 },
+    );
+    expect(converted.json).not.toMatch(/Kg"/);
+    expect(converted.json).not.toMatch(/\bkg\b/i);
+    const prev = converted.context.previousReview as { lifts: { next: string }[] };
+    expect(prev.lifts[0]?.next).toBe("187.5 lb × 3×8");
+  });
 });

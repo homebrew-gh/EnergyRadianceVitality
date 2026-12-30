@@ -4,7 +4,7 @@
  * Weekly updates are also kept one per week under `erv/coach/review/week/<Monday>` (see coachWeekly.ts).
  */
 
-import type { LiftGuardrailMeta } from "./coachFacts";
+import type { LiftGuardrailMeta, WorkoutPlannedPrescriptionMeta } from "./coachFacts";
 import { kgToLb, lbToKg, type BodyWeightUnit } from "./fitnessEquipment";
 import type { CoachLiftTrend, CoachReviewJson, CoachStructuredTarget } from "./coachReview";
 import type { WeightExercise } from "./weightTraining";
@@ -213,7 +213,7 @@ export type CoachReviewSyncPayload = {
 
 export type CoachReviewKind = "weekly" | "review";
 
-function normalizeLiftKey(name: string): string {
+export function normalizeLiftKey(name: string): string {
   return name
     .toLowerCase()
     .replace(/\([^)]*\)/g, " ")
@@ -308,6 +308,17 @@ function formatStructuredTarget(
   return `${prefix} × ${repsPart}`;
 }
 
+function findWorkoutPlanMeta(
+  meta: LiftGuardrailMeta,
+  workoutName: string | null | undefined,
+): WorkoutPlannedPrescriptionMeta | undefined {
+  const list = meta.plannedByWorkout;
+  const trimmed = workoutName?.trim();
+  if (!list || list.length === 0 || !trimmed) return undefined;
+  const lookup = buildNameLookup(list, (entry) => entry.workoutName);
+  return matchByName(trimmed, lookup);
+}
+
 /**
  * Deterministic post-processing guardrails over the LLM's review.
  * Ensures missed workouts never bump or penalize targets, missed rep targets never increase load,
@@ -332,6 +343,14 @@ export function applyCoachReviewGuardrails(
     let next = lift.next;
     let guardrailNote = lift.guardrailNote;
 
+    const scopedPlan = findWorkoutPlanMeta(meta, target.workoutName);
+    const effPlannedWeight = scopedPlan ? scopedPlan.plannedWeight : meta.plannedWeight;
+    const effPlannedSets = scopedPlan ? scopedPlan.plannedSets : meta.plannedSets;
+    const effPlannedReps = scopedPlan ? scopedPlan.plannedReps : meta.plannedReps;
+    const effPlannedRepRangeMin = scopedPlan ? scopedPlan.plannedRepRangeMin : meta.plannedRepRangeMin;
+    const effPlannedRepRangeMax = scopedPlan ? scopedPlan.plannedRepRangeMax : meta.plannedRepRangeMax;
+    const effPlannedTargetRir = scopedPlan ? scopedPlan.plannedTargetRir : meta.plannedTargetRir;
+
     // 1. Weightless exercise
     if (!meta.supportsWeight) {
       target.weight = null;
@@ -339,25 +358,25 @@ export function applyCoachReviewGuardrails(
 
     // 2. Preserve planned rep range & RIR
     if (
-      meta.plannedRepRangeMin != null &&
-      meta.plannedRepRangeMax != null &&
+      effPlannedRepRangeMin != null &&
+      effPlannedRepRangeMax != null &&
       target.repRangeMin == null &&
       target.repRangeMax == null &&
       target.reps != null &&
-      target.reps >= meta.plannedRepRangeMin &&
-      target.reps <= meta.plannedRepRangeMax
+      target.reps >= effPlannedRepRangeMin &&
+      target.reps <= effPlannedRepRangeMax
     ) {
-      target.repRangeMin = meta.plannedRepRangeMin;
-      target.repRangeMax = meta.plannedRepRangeMax;
+      target.repRangeMin = effPlannedRepRangeMin;
+      target.repRangeMax = effPlannedRepRangeMax;
     }
-    if (target.rir == null && meta.plannedTargetRir != null) {
-      target.rir = meta.plannedTargetRir;
+    if (target.rir == null && effPlannedTargetRir != null) {
+      target.rir = effPlannedTargetRir;
     }
 
     // 3. Rule A — No new session logged
     if (!meta.hasNewData) {
       const holdWeight =
-        meta.supportsWeight && meta.loaded ? (meta.plannedWeight ?? meta.lastLoggedWeight) : null;
+        meta.supportsWeight && meta.loaded ? (effPlannedWeight ?? meta.lastLoggedWeight) : null;
       const weightChanged =
         holdWeight != null && target.weight != null && Math.abs(target.weight - holdWeight) > 0.25;
       const actionChanged = target.action === "progress" || target.action === "deload";
@@ -365,11 +384,11 @@ export function applyCoachReviewGuardrails(
       if (weightChanged || actionChanged) {
         if (holdWeight != null) target.weight = holdWeight;
         else if (!meta.supportsWeight) target.weight = null;
-        if (meta.plannedSets != null) target.sets = meta.plannedSets;
-        const resetReps = meta.plannedReps ?? meta.plannedRepRangeMin;
+        if (effPlannedSets != null) target.sets = effPlannedSets;
+        const resetReps = effPlannedReps ?? effPlannedRepRangeMin;
         if (resetReps != null) target.reps = resetReps;
-        if (meta.plannedRepRangeMin != null) target.repRangeMin = meta.plannedRepRangeMin;
-        if (meta.plannedRepRangeMax != null) target.repRangeMax = meta.plannedRepRangeMax;
+        if (effPlannedRepRangeMin != null) target.repRangeMin = effPlannedRepRangeMin;
+        if (effPlannedRepRangeMax != null) target.repRangeMax = effPlannedRepRangeMax;
         delete target.perSetReps;
         target.action = "hold";
         guardrailNote = "Held current target — no new session logged";
@@ -381,13 +400,13 @@ export function applyCoachReviewGuardrails(
     } else if (
       // 4. Rule B — Planned load already ahead of logs
       meta.plannedAheadOfLogs &&
-      meta.plannedWeight != null &&
+      effPlannedWeight != null &&
       target.weight != null &&
-      target.weight > meta.plannedWeight + 0.25
+      target.weight > effPlannedWeight + 0.25
     ) {
-      target.weight = meta.plannedWeight;
+      target.weight = effPlannedWeight;
       target.action = "hold";
-      guardrailNote = `Held upcoming target (${meta.plannedWeight} ${meta.unit}) until logged`;
+      guardrailNote = `Held upcoming target (${effPlannedWeight} ${meta.unit}) until logged`;
       next = formatStructuredTarget(target, meta.unit, lift.next);
     } else if (
       // 5. Rule C — Long layoff (> 14 days)

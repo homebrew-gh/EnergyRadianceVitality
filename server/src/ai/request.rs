@@ -19,7 +19,7 @@ const CONTEXT: &[&str] = &[
     "ervTrainingContextVersion", "exportedAtEpochSeconds", "profile", "progressionGuardrails", "snapshot", "equipment", "savedWorkouts",
     "savedWeightRoutines", "savedCardioRoutineNames", "savedStretchRoutineNames", "customExerciseNames", "contextLevel", "units", "today",
     "periodWeeks", "periodStart", "periodEnd", "recentSessionSummaries", "recentExerciseRows", "liftTrends", "weeklyTraining",
-    "weeklySetsByMuscle", "bodyWeight", "wellness", "catalogs", "activeProgram",
+    "weeklySetsByMuscle", "bodyWeight", "wellness", "catalogs", "activeProgram", "previousReview", "latestCoachReview",
 ];
 
 /// Where a person was, and pictures. At any depth, however they are spelled.

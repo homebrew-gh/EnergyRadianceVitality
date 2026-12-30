@@ -3,6 +3,7 @@ import { parseBodyWeightLogs } from "./bodyWeight";
 import {
   buildBodyWeightTrend,
   buildLiftFacts,
+  buildLiftFactsWithMeta,
   buildWeeklySetsByMuscle,
   buildWeeklyTraining,
 } from "./coachFacts";
@@ -352,6 +353,102 @@ describe("buildLiftFacts", () => {
     expect(benchFact.plannedByWorkout).toEqual([
       { workoutName: "Upper Heavy", prescription: "3 × 5 @ 205 lb" },
       { workoutName: "Upper Volume", prescription: "3 × 8–12 @ 165 lb" },
+    ]);
+  });
+
+  it("excludes warm-up sets from plannedSets and planned text", () => {
+    const warmupWorkout: Workout = {
+      id: "w-wu",
+      name: "Bench Day",
+      segments: [
+        {
+          kind: "straight_sets",
+          items: [
+            {
+              type: "weight",
+              exerciseId: "bench",
+              prescription: {
+                setCount: 5,
+                targetReps: 8,
+                targetWeightKg: lbToKg(185),
+                sets: [
+                  { warmup: true, reps: 5, weightKg: lbToKg(95) },
+                  { warmup: true, reps: 3, weightKg: lbToKg(135) },
+                  { targetReps: 8, targetWeightKg: lbToKg(185) },
+                  { targetReps: 8, targetWeightKg: lbToKg(185) },
+                  { targetReps: 8, targetWeightKg: lbToKg(185) },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const { facts: outFacts, meta } = buildLiftFactsWithMeta({
+      weightLogs: [day("2026-11-22", [{ exerciseId: "bench", sets: sets(185, [8, 8, 8]) }])],
+      exercises: [bench],
+      workouts: [warmupWorkout],
+      unit: "LB",
+      today: "2026-11-24",
+      liftLimit: 8,
+      sessionsPerLift: 3,
+    });
+    expect(outFacts[0]?.planned).toBe("3 × 8 @ 185 lb");
+    expect(meta[0]?.plannedSets).toBe(3);
+  });
+
+  it("populates plannedByWorkout on meta and avoids false plannedAheadOfLogs on DUP splits", () => {
+    const wA: Workout = {
+      id: "wa",
+      name: "Upper Heavy",
+      segments: [
+        {
+          kind: "straight_sets",
+          items: [{ type: "weight", exerciseId: "bench", prescription: { setCount: 3, targetReps: 5, targetWeightKg: lbToKg(205) } }],
+        },
+      ],
+    };
+    const wB: Workout = {
+      id: "wb",
+      name: "Upper Volume",
+      segments: [
+        {
+          kind: "straight_sets",
+          items: [{ type: "weight", exerciseId: "bench", prescription: { setCount: 3, repRangeMin: 8, repRangeMax: 12, targetWeightKg: lbToKg(165) } }],
+        },
+      ],
+    };
+    const { meta } = buildLiftFactsWithMeta({
+      weightLogs: [day("2026-11-22", [{ exerciseId: "bench", sets: sets(165, [10, 10, 10]) }])],
+      exercises: [bench],
+      workouts: [wA, wB],
+      unit: "LB",
+      today: "2026-11-24",
+      liftLimit: 8,
+      sessionsPerLift: 3,
+    });
+    expect(meta[0]?.plannedAheadOfLogs).toBe(false);
+    expect(meta[0]?.plannedByWorkout).toEqual([
+      {
+        workoutId: "wa",
+        workoutName: "Upper Heavy",
+        plannedWeight: 205,
+        plannedSets: 3,
+        plannedReps: 5,
+        plannedRepRangeMin: null,
+        plannedRepRangeMax: null,
+        plannedTargetRir: null,
+      },
+      {
+        workoutId: "wb",
+        workoutName: "Upper Volume",
+        plannedWeight: 165,
+        plannedSets: 3,
+        plannedReps: 8,
+        plannedRepRangeMin: 8,
+        plannedRepRangeMax: 12,
+        plannedTargetRir: null,
+      },
     ]);
   });
 });

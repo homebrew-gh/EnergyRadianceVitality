@@ -6,6 +6,7 @@ import { FieldLabel, SectionHeader } from "../components/FieldLabel";
 import { useCoachMode } from "../hooks/useCoachMode";
 import { usePendingApprovals } from "../hooks/usePendingApprovals";
 import { useUnsavedChangesWarning } from "../hooks/useUnsavedChangesWarning";
+import { parseLatestCoachReview } from "../lib/coachBuilderSignals";
 import { useEquipment } from "../lib/equipmentData";
 import type { TrainingContextBundleInput } from "../lib/trainingContextBundle";
 import { useTraining } from "../lib/trainingData";
@@ -87,12 +88,17 @@ export function PlannerTab() {
     reload,
   } = useTraining();
   const { equipment, gymMembership, enabledWeightExercisePackIds } = useEquipment();
-  const { weightLogs, cardioLogs, lastLoadedAt } = useTrainingHistory();
+  const { weightLogs, cardioLogs, relayRecords, lastLoadedAt } = useTrainingHistory();
   const { profile } = useTrainingProfile();
   const [weightLoadUnit] = useWeightLoadUnit();
   const coachMode = useCoachMode();
   const pendingApprovals = usePendingApprovals();
   const [coachOpen, setCoachOpen] = useState(false);
+
+  const latestCoachReview = useMemo(
+    () => parseLatestCoachReview(relayRecords, exercises),
+    [relayRecords, exercises],
+  );
 
   const baseMaster = useMemo(
     () => (programMaster.programs.length > 0 ? programMaster : emptyProgramMaster()),
@@ -128,6 +134,7 @@ export function PlannerTab() {
       weightLogs,
       cardioLogs,
       equipmentUnit: weightLoadUnit,
+      wellnessRecords: relayRecords,
     }),
     [
       profile,
@@ -145,6 +152,7 @@ export function PlannerTab() {
       weightLogs,
       cardioLogs,
       weightLoadUnit,
+      relayRecords,
     ],
   );
   const showCoachButton = coachMode.mapleEnabled || (SERVER && coachMode.coach === "AGENT");
@@ -619,6 +627,7 @@ export function PlannerTab() {
           bundleInput={bundleInput}
           weightLoadUnit={weightLoadUnit}
           activeProgram={draftProgram}
+          latestCoachReview={latestCoachReview}
           onClose={() => setCoachOpen(false)}
           onApplyProgram={(program, meta) => {
             setDraftProgram({

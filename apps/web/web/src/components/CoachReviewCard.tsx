@@ -3,7 +3,9 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { buildAnalysisContext } from "../lib/aiContext";
 import { api, type AiContextLevel, type AiProvider, type CoachChoice } from "../lib/api";
-import { pastReviews } from "../lib/server/agents";
+import type { LiftGuardrailMeta } from "../lib/coachFacts";
+import { useWorkoutDrafts } from "../hooks/useWorkoutDrafts";
+import { pastReviews, type PastReview } from "../lib/server/agents";
 import { theApp } from "../lib/server/app";
 import { runCoachReview } from "../lib/coachReviewRun";
 import {
@@ -20,12 +22,20 @@ import {
   buildCoachReviewSyncPayload,
   COACH_REVIEW_D_TAG,
   readSendToPhone,
+  type CoachLiftTarget,
   writeSendToPhone,
 } from "../lib/coachReviewSync";
+import { applyCoachTargetPlan, buildCoachTargetApplyPlan } from "../lib/coachTargetApply";
+import type { BodyWeightUnit } from "../lib/fitnessEquipment";
+import { useTraining } from "../lib/trainingData";
 import type { TrainingContextBundleInput } from "../lib/trainingContextBundle";
 import { addDays, formatIsoDate } from "../lib/trainingHistory";
 import { coachWeekLabel, type StoredWeeklyUpdate } from "../lib/coachWeekly";
 import { useWeeklyCoach } from "../lib/coachWeeklyData";
+import { useWeightLoadUnit } from "../lib/weightLoadUnit";
+import type { WorkoutDrafts } from "../lib/workoutDraftStorage";
+import type { Workout } from "../lib/workoutTraining";
+import { ApplyCoachTargetsModal } from "./ApplyCoachTargetsModal";
 import { FieldLabel, SectionHeader } from "./FieldLabel";
 import { ContextPreviewModal } from "./ContextPreviewModal";
 
@@ -42,8 +52,11 @@ type CachedReview = {
   generatedAt: string;
 };
 
-const REVIEW_PROMPT = (periodLabel: string) =>
-  `Review this athlete for ${periodLabel}. Compare what is planned in saved workouts with liftTrends and weeklyTraining, and say what to do next session for the lifts that matter most.`;
+const REVIEW_PROMPT = (periodLabel: string, checkInNote?: string) => {
+  const base = `Review this athlete for ${periodLabel}. Compare what is planned in saved workouts with liftTrends and weeklyTraining, and say what to do next session for the lifts that matter most.`;
+  const note = checkInNote?.trim();
+  return note ? `${base}\n\nAthlete check-in note for this review: ${note}` : base;
+};
 
 function trendClass(trend: string): string {
   if (trend === "up" || trend === "improving" || trend === "on_track" || trend === "ok") {
@@ -94,6 +107,178 @@ function writeCache(period: string, review: CachedReview) {
   }
 }
 
+type ApplyRequest = {
+  review: CoachReviewJson;
+  label: string;
+  reviewUnit: "lb" | "kg";
+  liftTargets?: CoachLiftTarget[];
+  liftMeta?: LiftGuardrailMeta[];
+};
+
+type UndoState =
+  | { kind: "published"; previousWorkouts: Workout[]; modifiedIds: Set<string> }
+  | { kind: "drafts"; previousDrafts: WorkoutDrafts };
+
+type ApplyFeedback = {
+  tone: "ok" | "error";
+  message: string;
+  showWorkoutsLink?: boolean;
+  undo?: UndoState;
+};
+
+function useCoachTargetApplyController(preferredUnit?: BodyWeightUnit) {
+  const { workouts, programMaster, exercises, workoutVersions, saveWorkouts } = useTraining();
+  const { drafts, updateDrafts } = useWorkoutDrafts();
+  const [storedUnit] = useWeightLoadUnit();
+  const displayUnit = preferredUnit ?? storedUnit;
+
+  const [applyRequest, setApplyRequest] = useState<ApplyRequest | null>(null);
+  const [applying, setApplying] = useState(false);
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const [applyFeedback, setApplyFeedback] = useState<ApplyFeedback | null>(null);
+
+  const applyPlan = useMemo(
+    () =>
+      applyRequest
+        ? buildCoachTargetApplyPlan({
+            review: applyRequest.review,
+            liftTargets: applyRequest.liftTargets,
+            liftMeta: applyRequest.liftMeta,
+            reviewUnit: applyRequest.reviewUnit,
+            displayUnit,
+            workouts,
+            exercises,
+            programMaster,
+            drafts,
+          })
+        : null,
+    [applyRequest, displayUnit, workouts, exercises, programMaster, drafts],
+  );
+
+  const openApply = (request: ApplyRequest) => {
+    setApplyError(null);
+    setApplyRequest(request);
+  };
+
+  const closeApply = () => {
+    if (applying) return;
+    setApplyError(null);
+    setApplyRequest(null);
+  };
+
+  const handlePublish = async (selectedKeys: Set<string>) => {
+    if (!applyPlan) return;
+    setApplying(true);
+    setApplyError(null);
+    try {
+      const result = applyCoachTargetPlan({ workouts, plan: applyPlan, selectedKeys });
+      if (result.modifiedWorkouts.length === 0) {
+        setApplyRequest(null);
+        return;
+      }
+      const previousWorkouts = workouts;
+      const modifiedIds = new Set(result.modifiedWorkouts.map((w) => w.id));
+      await saveWorkouts(result.updatedWorkouts);
+      updateDrafts((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const id of modifiedIds) {
+          if (id in next) {
+            delete next[id];
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+      setApplyRequest(null);
+      setApplyFeedback({
+        tone: "ok",
+        message: `${words("Published", "Saved")} ${result.appliedChangeCount} ${result.appliedChangeCount === 1 ? "target change" : "target changes"} across ${result.modifiedWorkouts.length} ${result.modifiedWorkouts.length === 1 ? "workout" : "workouts"}.`,
+        undo: { kind: "published", previousWorkouts, modifiedIds },
+      });
+    } catch (err) {
+      setApplyError(
+        err instanceof Error ? err.message : words("Could not publish workouts.", "Could not save workouts."),
+      );
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const handleSaveDrafts = (selectedKeys: Set<string>) => {
+    if (!applyPlan) return;
+    const result = applyCoachTargetPlan({ workouts, plan: applyPlan, selectedKeys });
+    if (result.modifiedWorkouts.length === 0) {
+      setApplyRequest(null);
+      return;
+    }
+    const previousDrafts = drafts;
+    const nowMs = Date.now();
+    updateDrafts((prev) => {
+      const next = { ...prev };
+      for (const w of result.modifiedWorkouts) {
+        next[w.id] = {
+          id: w.id,
+          name: w.name,
+          segments: w.segments,
+          savedAtMs: nowMs,
+          ...(SERVER ? { baseVersion: workoutVersions[w.id] ?? null } : {}),
+        };
+      }
+      return next;
+    });
+    setApplyRequest(null);
+    setApplyFeedback({
+      tone: "ok",
+      message: `Saved ${result.appliedChangeCount} ${result.appliedChangeCount === 1 ? "target change" : "target changes"} as drafts across ${result.modifiedWorkouts.length} ${result.modifiedWorkouts.length === 1 ? "workout" : "workouts"}.`,
+      showWorkoutsLink: true,
+      undo: { kind: "drafts", previousDrafts },
+    });
+  };
+
+  const handleUndo = async () => {
+    const undo = applyFeedback?.undo;
+    if (!undo || applying) return;
+    setApplying(true);
+    try {
+      if (undo.kind === "published") {
+        const now = Math.floor(Date.now() / 1000);
+        const reverted = undo.previousWorkouts.map((w) =>
+          undo.modifiedIds.has(w.id) ? { ...w, lastModifiedEpochSeconds: now } : w,
+        );
+        await saveWorkouts(reverted);
+      } else {
+        updateDrafts(() => undo.previousDrafts);
+      }
+      setApplyFeedback({
+        tone: "ok",
+        message: "Reverted workout target changes.",
+      });
+    } catch (err) {
+      setApplyFeedback({
+        tone: "error",
+        message: err instanceof Error ? err.message : "Could not revert workout target changes.",
+      });
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  return {
+    workoutCount: workouts.length,
+    applyPlan,
+    applyRequest,
+    applying,
+    applyError,
+    applyFeedback,
+    openApply,
+    closeApply,
+    handlePublish,
+    handleSaveDrafts,
+    handleUndo,
+  };
+}
+
 export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: CoachReviewCardProps) {
   const [enabled, setEnabled] = useState(false);
   const [coach, setCoach] = useState<CoachChoice>("MAPLE");
@@ -123,6 +308,8 @@ export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: Coach
   const [sendToPhone, setSendToPhone] = useState(() => readSendToPhone());
   const [syncing, setSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
+  const [checkInNote, setCheckInNote] = useState("");
+  const applyCtrl = useCoachTargetApplyController(bundleInput.equipmentUnit);
 
   const modelId = chosenModel || settingsModelId;
 
@@ -251,7 +438,7 @@ export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: Coach
     try {
       const result = await runCoachReview({
         context: analysis.context,
-        userPrompt: REVIEW_PROMPT(periodLabel),
+        userPrompt: REVIEW_PROMPT(periodLabel, checkInNote),
         modelId,
         onStatus: setProgress,
       });
@@ -348,7 +535,8 @@ export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: Coach
           <h3 className="font-semibold text-heading">Coach review</h3>
           <p className="mt-1 text-sm text-muted">
             A read-only review of {periodLabel.toLowerCase()} using your profile, lift trends,
-            equipment, and recent sessions. It does not change your library.
+            equipment, and recent sessions. Review changes nothing until you choose to apply
+            targets to your workouts.
           </p>
         </div>
         <div className="flex flex-wrap items-end gap-2">
@@ -381,7 +569,58 @@ export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: Coach
         </div>
       </div>
 
-      <WeeklyUpdateRow />
+      <div className="space-y-1">
+        <label className="label" htmlFor="coach-review-checkin">
+          <FieldLabel>Check-in note (optional)</FieldLabel>
+        </label>
+        <div className="flex items-center gap-2">
+          <input
+            id="coach-review-checkin"
+            type="text"
+            maxLength={500}
+            className="input flex-1 text-sm"
+            value={checkInNote}
+            disabled={streaming}
+            placeholder="e.g. Missed Wednesday due to travel, left shoulder felt tight on incline, slept 5h"
+            onChange={(event) => setCheckInNote(event.target.value)}
+          />
+          {checkInNote ? (
+            <button
+              type="button"
+              className="btn-ghost px-2 py-1 text-xs"
+              disabled={streaming}
+              onClick={() => setCheckInNote("")}
+            >
+              Clear
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      <WeeklyUpdateRow
+        onApply={
+          applyCtrl.workoutCount > 0
+            ? (update, parsedReview) =>
+                applyCtrl.openApply({
+                  review: parsedReview,
+                  label: coachWeekLabel({
+                    weekStart: update.weekStart,
+                    weekEnd: update.payload.periodEnd || update.weekStart,
+                  }),
+                  reviewUnit: update.payload.weightUnit === "kg" ? "kg" : "lb",
+                  liftTargets: update.payload.liftTargets,
+                })
+            : undefined
+        }
+      />
+
+      {applyCtrl.applyFeedback ? (
+        <ApplyFeedbackBanner
+          feedback={applyCtrl.applyFeedback}
+          busy={applyCtrl.applying}
+          onUndo={() => void applyCtrl.handleUndo()}
+        />
+      ) : null}
 
       {error ? (
         <p className="text-sm text-error" role="alert">
@@ -425,10 +664,40 @@ export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: Coach
               {syncing ? words("Sending…", "Saving…") : words("Send to phone", "Save again")}
             </button>
           ) : null}
+          {review && review.lifts.length > 0 && applyCtrl.workoutCount > 0 ? (
+            <button
+              type="button"
+              className="btn-ghost border border-outline px-2 py-1 text-xs font-medium text-heading"
+              onClick={() =>
+                applyCtrl.openApply({
+                  review,
+                  label: periodLabel,
+                  reviewUnit: (bundleInput.equipmentUnit ?? "LB") === "KG" ? "kg" : "lb",
+                  liftMeta: analysis.liftGuardrails,
+                })
+              }
+            >
+              Apply to Workouts…
+            </button>
+          ) : null}
         </div>
       ) : null}
 
-      {SERVER ? <PastReviews /> : null}
+      {SERVER ? (
+        <PastReviews
+          onApply={
+            applyCtrl.workoutCount > 0
+              ? (r) =>
+                  applyCtrl.openApply({
+                    review: r.review,
+                    label: r.label,
+                    reviewUnit: r.weightUnit ?? "lb",
+                    liftTargets: r.liftTargets,
+                  })
+              : undefined
+          }
+        />
+      ) : null}
 
       <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
         {SERVER ? null : <label className="flex items-center gap-2" htmlFor="coach-review-send-to-phone">
@@ -456,6 +725,7 @@ export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: Coach
           byteLength={analysis.byteLength}
           modelId={modelId}
           providerLabel={providerLabel(provider)}
+          checkInNote={checkInNote.trim() || undefined}
           onClose={() => setPreviewOpen(false)}
           onConfirm={() => {
             setPreviewOpen(false);
@@ -463,11 +733,63 @@ export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: Coach
           }}
         />
       ) : null}
+
+      {applyCtrl.applyPlan && applyCtrl.applyRequest ? (
+        <ApplyCoachTargetsModal
+          plan={applyCtrl.applyPlan}
+          reviewLabel={applyCtrl.applyRequest.label}
+          busy={applyCtrl.applying}
+          error={applyCtrl.applyError}
+          onPublish={(keys) => void applyCtrl.handlePublish(keys)}
+          onSaveDrafts={applyCtrl.handleSaveDrafts}
+          onClose={applyCtrl.closeApply}
+        />
+      ) : null}
     </section>
   );
 }
 
-function WeeklyUpdateRow() {
+function ApplyFeedbackBanner({
+  feedback,
+  busy,
+  onUndo,
+}: {
+  feedback: ApplyFeedback;
+  busy: boolean;
+  onUndo: () => void;
+}) {
+  return (
+    <div
+      className={`flex flex-wrap items-center gap-2 rounded-card border border-outline px-3 py-2 text-xs ${
+        feedback.tone === "error" ? "text-error" : "text-success"
+      }`}
+      role="status"
+    >
+      <span>{feedback.message}</span>
+      {feedback.showWorkoutsLink ? (
+        <Link to="/app/workouts" className="font-semibold text-primary hover:underline">
+          Open Workouts
+        </Link>
+      ) : null}
+      {feedback.undo ? (
+        <button
+          type="button"
+          className="btn-ghost px-2 py-0.5 text-xs font-medium text-heading"
+          disabled={busy}
+          onClick={onUndo}
+        >
+          Undo
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function WeeklyUpdateRow({
+  onApply,
+}: {
+  onApply?: (update: StoredWeeklyUpdate, review: CoachReviewJson) => void;
+}) {
   const { week, status, updates, autoRun, setAutoRun, runNow } = useWeeklyCoach();
   const label = coachWeekLabel(week);
   const running = status.phase === "running";
@@ -503,7 +825,7 @@ function WeeklyUpdateRow() {
         />
         <FieldLabel>Write weekly update automatically</FieldLabel>
       </label>
-      <PastWeeklyUpdates updates={updates} />
+      <PastWeeklyUpdates updates={updates} onApply={onApply} />
     </div>
   );
 }
@@ -511,7 +833,13 @@ function WeeklyUpdateRow() {
 const PAST_UPDATES_SHOWN = 6;
 
 /** Saved weekly updates from the relay, newest first; each opens to the full review. */
-function PastWeeklyUpdates({ updates }: { updates: StoredWeeklyUpdate[] }) {
+function PastWeeklyUpdates({
+  updates,
+  onApply,
+}: {
+  updates: StoredWeeklyUpdate[];
+  onApply?: (update: StoredWeeklyUpdate, review: CoachReviewJson) => void;
+}) {
   const [showAll, setShowAll] = useState(false);
   const readable = useMemo(
     () =>
@@ -536,14 +864,25 @@ function PastWeeklyUpdates({ updates }: { updates: StoredWeeklyUpdate[] }) {
                 <span className="font-semibold text-heading">{label}</span>
                 <span className="text-muted"> · {review.headline}</span>
               </summary>
-              <div className="mt-3">
+              <div className="mt-3 space-y-3">
                 <ReviewBody review={review} />
-                <p className="mt-3 text-xs text-muted">
-                  {update.payload.model}
-                  {update.payload.generatedAtEpochSeconds
-                    ? ` · ${new Date(update.payload.generatedAtEpochSeconds * 1000).toLocaleString()}`
-                    : ""}
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                  <p>
+                    {update.payload.model}
+                    {update.payload.generatedAtEpochSeconds
+                      ? ` · ${new Date(update.payload.generatedAtEpochSeconds * 1000).toLocaleString()}`
+                      : ""}
+                  </p>
+                  {onApply && review.lifts.length > 0 ? (
+                    <button
+                      type="button"
+                      className="btn-ghost border border-outline px-2 py-1 text-xs font-medium text-heading"
+                      onClick={() => onApply(update, review)}
+                    >
+                      Apply to Workouts…
+                    </button>
+                  ) : null}
+                </div>
               </div>
             </details>
           </li>
@@ -561,6 +900,7 @@ function PastWeeklyUpdates({ updates }: { updates: StoredWeeklyUpdate[] }) {
 /** The saved reviews when Maple isn't the coach. */
 function OthersReviews({ coach }: { coach: CoachChoice }) {
   const { updates } = useWeeklyCoach();
+  const applyCtrl = useCoachTargetApplyController();
   const none = updates.length === 0 && pastReviews(theApp().store).length === 0;
   if (coach === "OFF" && none) return null;
   return (
@@ -581,15 +921,61 @@ function OthersReviews({ coach }: { coach: CoachChoice }) {
           )}
         </p>
       </div>
+      {applyCtrl.applyFeedback ? (
+        <ApplyFeedbackBanner
+          feedback={applyCtrl.applyFeedback}
+          busy={applyCtrl.applying}
+          onUndo={() => void applyCtrl.handleUndo()}
+        />
+      ) : null}
       {none ? <p className="text-sm text-muted">No reviews yet.</p> : null}
-      <PastWeeklyUpdates updates={updates} />
-      <PastReviews />
+      <PastWeeklyUpdates
+        updates={updates}
+        onApply={
+          applyCtrl.workoutCount > 0
+            ? (update, parsedReview) =>
+                applyCtrl.openApply({
+                  review: parsedReview,
+                  label: coachWeekLabel({
+                    weekStart: update.weekStart,
+                    weekEnd: update.payload.periodEnd || update.weekStart,
+                  }),
+                  reviewUnit: update.payload.weightUnit === "kg" ? "kg" : "lb",
+                  liftTargets: update.payload.liftTargets,
+                })
+            : undefined
+        }
+      />
+      <PastReviews
+        onApply={
+          applyCtrl.workoutCount > 0
+            ? (r) =>
+                applyCtrl.openApply({
+                  review: r.review,
+                  label: r.label,
+                  reviewUnit: r.weightUnit ?? "lb",
+                  liftTargets: r.liftTargets,
+                })
+            : undefined
+        }
+      />
+      {applyCtrl.applyPlan && applyCtrl.applyRequest ? (
+        <ApplyCoachTargetsModal
+          plan={applyCtrl.applyPlan}
+          reviewLabel={applyCtrl.applyRequest.label}
+          busy={applyCtrl.applying}
+          error={applyCtrl.applyError}
+          onPublish={(keys) => void applyCtrl.handlePublish(keys)}
+          onSaveDrafts={applyCtrl.handleSaveDrafts}
+          onClose={applyCtrl.closeApply}
+        />
+      ) : null}
     </section>
   );
 }
 
 /** Reviews saved on this server other than the weekly ones, whoever wrote them. */
-function PastReviews() {
+function PastReviews({ onApply }: { onApply?: (review: PastReview) => void }) {
   const [showAll, setShowAll] = useState(false);
   const all = pastReviews(theApp().store);
   if (all.length === 0) return null;
@@ -604,9 +990,20 @@ function PastReviews() {
                 <span className="font-semibold text-heading">{r.label}</span>
                 <span className="text-muted"> · {r.review.headline}</span>
               </summary>
-              <div className="mt-3">
+              <div className="mt-3 space-y-3">
                 <ReviewBody review={r.review} />
-                <p className="mt-3 text-xs text-muted">{[r.model, r.at && new Date(r.at).toLocaleString()].filter(Boolean).join(" · ")}</p>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                  <p>{[r.model, r.at && new Date(r.at).toLocaleString()].filter(Boolean).join(" · ")}</p>
+                  {onApply && r.review.lifts.length > 0 ? (
+                    <button
+                      type="button"
+                      className="btn-ghost border border-outline px-2 py-1 text-xs font-medium text-heading"
+                      onClick={() => onApply(r)}
+                    >
+                      Apply to Workouts…
+                    </button>
+                  ) : null}
+                </div>
               </div>
             </details>
           </li>
@@ -683,9 +1080,19 @@ export function ReviewBody({ review }: { review: CoachReviewJson }) {
                 </tr>
               </thead>
               <tbody>
-                {review.lifts.map((lift) => (
-                  <tr key={lift.name} className="border-b border-outline align-top last:border-0">
-                    <td className="py-2 pr-3 font-medium text-heading">{lift.name}</td>
+                {review.lifts.map((lift, index) => (
+                  <tr
+                    key={`${lift.name}:${lift.target?.workoutName ?? index}`}
+                    className="border-b border-outline align-top last:border-0"
+                  >
+                    <td className="py-2 pr-3 font-medium text-heading">
+                      <span>{lift.name}</span>
+                      {lift.target?.workoutName ? (
+                        <span className="block text-xs font-normal text-muted">
+                          {lift.target.workoutName}
+                        </span>
+                      ) : null}
+                    </td>
                     <td className={`py-2 pr-3 ${trendClass(lift.trend)}`}>{liftTrendLabel(lift.trend)}</td>
                     <td className="whitespace-nowrap py-2 pr-3 tabular-nums text-heading">
                       <span className="inline-flex items-center gap-1.5">

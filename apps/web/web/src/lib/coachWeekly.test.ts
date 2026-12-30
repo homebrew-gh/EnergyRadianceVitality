@@ -124,4 +124,59 @@ describe("weeklyUpdatesFromRecords", () => {
     expect(hasWeeklyUpdate(records, "2026-11-16")).toBe(true);
     expect(hasWeeklyUpdate(records, "2026-11-23")).toBe(false);
   });
+
+  it("preserves activeProgram and accepts explicit prior weekly review without leaking IDs", () => {
+    const workoutId = "22222222-3333-4444-5555-666666666666";
+    const programId = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff";
+    const base = input([day("2026-11-18")]);
+    base.workouts = [{ id: workoutId, name: "Push Day", segments: [] }];
+    base.activeProgram = {
+      id: programId,
+      name: "PPL",
+      createdAtEpochSeconds: 1,
+      lastModifiedEpochSeconds: 1,
+      weeklySchedule: [{ dayOfWeek: 1, blocks: [{ id: "b1", kind: "workout", workoutId }] }],
+    };
+    const week = { weekStart: "2026-11-16", weekEnd: "2026-11-22" };
+    const bundled = weeklyBundleInput(base, week);
+    expect(bundled.activeProgram?.id).toBe(programId);
+
+    const prior = {
+      ervCoachReviewVersion: 1,
+      generatedAtEpochSeconds: Math.floor(Date.parse("2026-11-16T08:00:00Z") / 1000),
+      periodLabel: "Week of Nov 9 to Nov 15",
+      periodStart: "2026-11-09",
+      periodEnd: "2026-11-15",
+      weightUnit: "lb" as const,
+      model: "maple",
+      promptVersion: "5",
+      kind: "weekly" as const,
+      weekStart: "2026-11-09",
+      liftTargets: [],
+      review: {
+        headline: "Consistent week; hold bench.",
+        status: { consistency: "on_track" as const, progress: "flat" as const, recovery: "ok" as const },
+        lifts: [{ name: "Bench Press", trend: "flat" as const, next: "185 lb × 3×8", why: "Steady." }],
+        nextWeek: [{ action: "Repeat 185 lb on Push Day.", why: "Build reps." }],
+        wins: [],
+        watchOuts: [],
+        bodyWeight: null,
+        confidence: "medium" as const,
+        missingData: null,
+      },
+    };
+    const { context, json } = buildAnalysisContext(bundled, {
+      contextLevel: "STANDARD",
+      periodWeeks: 4,
+      todayIso: week.weekEnd,
+      previousReview: prior,
+    });
+    expect(context.activeProgram).toMatchObject({ name: "PPL" });
+    expect(context.previousReview).toMatchObject({
+      date: "2026-11-15",
+      headline: "Consistent week; hold bench.",
+    });
+    expect(json).not.toContain(workoutId);
+    expect(json).not.toContain(programId);
+  });
 });

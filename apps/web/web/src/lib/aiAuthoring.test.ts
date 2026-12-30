@@ -248,4 +248,74 @@ describe("aiAuthoring", () => {
     expect(badPattern.ok).toBe(false);
     if (!badPattern.ok) expect(badPattern.errors.join(" ")).toContain("heavy_overhead");
   });
+
+  it("includes fresh latestCoachReview in workout and plan contexts and omits stale reviews", () => {
+    const input = {
+      profile: emptyTrainingProfile(),
+      snapshot: buildTrainingSnapshot({ weightLogs: [], cardioLogs: [], exercises }),
+      equipment: { gymMembership: true, equipment: [], enabledWeightExercisePackIds: [] },
+      exercises,
+      stretchCatalog: [],
+      cardioCatalog: [],
+      workouts,
+      weightRoutines: [],
+      cardioRoutines: [],
+      stretchRoutines: [],
+    };
+    const freshReview = {
+      generatedAtEpochSeconds: Math.floor(Date.parse("2026-12-27T12:00:00Z") / 1000),
+      periodLabel: "Last 4 weeks",
+      weightUnit: "lb" as const,
+      model: "maple",
+      headline: "Hold bench while recovering.",
+      nextWeek: [{ action: "Keep bench at 185 lb.", why: "Soreness." }],
+      liftTargets: [
+        {
+          exerciseId: "erv-weight-exercise-bench-v1",
+          name: "Barbell Bench Press",
+          trend: "flat" as const,
+          next: "185 lb × 3×5",
+          why: "Hold.",
+          hasNewData: false,
+          target: { weight: 185, sets: 3, reps: 5, action: "hold" as const },
+        },
+      ],
+      byExerciseId: new Map(),
+      targetsByExerciseId: new Map(),
+      isStale: false,
+    };
+
+    const wBundle = buildWorkoutAuthoringContext(input, {
+      subjectWorkout: workouts[0],
+      todayIso: "2026-12-28",
+      latestCoachReview: freshReview,
+    });
+    expect(wBundle.byteLength).toBeLessThan(64 * 1024);
+    expect(wBundle.context.latestCoachReview).toMatchObject({
+      date: "2026-12-27",
+      headline: "Hold bench while recovering.",
+      liftTargets: [
+        {
+          exerciseId: "erv-weight-exercise-bench-v1",
+          action: "hold",
+          hasNewData: false,
+        },
+      ],
+    });
+
+    const pBundle = buildPlanAuthoringContext(input, null, {
+      todayIso: "2026-12-28",
+      latestCoachReview: freshReview,
+    });
+    expect(pBundle.byteLength).toBeLessThan(64 * 1024);
+    const planTargets = (pBundle.context.latestCoachReview as { liftTargets: Record<string, unknown>[] }).liftTargets;
+    expect(planTargets[0]).not.toHaveProperty("exerciseId");
+
+    const staleBundle = buildWorkoutAuthoringContext(input, {
+      subjectWorkout: workouts[0],
+      todayIso: "2026-12-28",
+      latestCoachReview: { ...freshReview, isStale: true },
+    });
+    expect(staleBundle.context).not.toHaveProperty("latestCoachReview");
+  });
 });

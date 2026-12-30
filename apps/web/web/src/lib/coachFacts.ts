@@ -48,6 +48,17 @@ export type LiftFact = {
   ruleSuggestion: string | null;
 };
 
+export type WorkoutPlannedPrescriptionMeta = {
+  workoutId: string;
+  workoutName: string;
+  plannedWeight: number | null;
+  plannedSets: number | null;
+  plannedReps: number | null;
+  plannedRepRangeMin: number | null;
+  plannedRepRangeMax: number | null;
+  plannedTargetRir: number | null;
+};
+
 export type LiftGuardrailMeta = {
   exerciseId: string;
   name: string;
@@ -69,6 +80,7 @@ export type LiftGuardrailMeta = {
   hitTop: boolean;
   defaultIncrement: number;
   maxSingleJump: number;
+  plannedByWorkout?: WorkoutPlannedPrescriptionMeta[];
 };
 
 export type WeekFact = {
@@ -112,7 +124,7 @@ type LiftSession = { date: string; sets: WeightSet[] };
 type PlannedEntry = {
   prescription: WorkoutWeightPrescription | null;
   workoutNames: string[];
-  byWorkout: { workoutName: string; prescription: WorkoutWeightPrescription | null }[];
+  byWorkout: { workoutId: string; workoutName: string; prescription: WorkoutWeightPrescription | null }[];
 };
 
 function logsInWindow<T extends { date: string }>(
@@ -245,7 +257,7 @@ function liftFact(options: {
 
   const minReps = prescription?.repRangeMin ?? prescription?.targetReps ?? null;
   const maxReps = prescription?.repRangeMax ?? prescription?.targetReps ?? null;
-  const plannedSets = prescription?.setCount ?? prescription?.sets?.filter((s) => s.warmup !== true).length ?? null;
+  const plannedSets = plannedWorkingSets(prescription);
   const latestWorking = sessions[0].sets.filter(isWorkingSet);
   const missedLatest = minReps != null && missedTarget(latestWorking, minReps);
   const missedPrevious =
@@ -271,12 +283,48 @@ function liftFact(options: {
     prescription?.targetWeightKg && prescription.targetWeightKg > 0
       ? roundLoad(prescription.targetWeightKg, unit)
       : null;
-  const plannedAheadOfLogs = Boolean(
-    loaded &&
-      plannedLoad != null &&
-      latestTopLoad != null &&
-      plannedLoad > latestTopLoad + (unit === "KG" ? 0.25 : 0.5),
+
+  const byWorkoutEntries = (options.plan?.byWorkout ?? []).filter(
+    (entry): entry is { workoutId: string; workoutName: string; prescription: WorkoutWeightPrescription } =>
+      entry.prescription != null,
   );
+  const formattedByWorkout = byWorkoutEntries.map((entry) => ({
+    workoutName: entry.workoutName,
+    prescription: prescriptionText(entry.prescription, unit),
+  }));
+  const distinctPrescriptions = new Set(formattedByWorkout.map((entry) => entry.prescription));
+  const plannedByWorkoutMeta: WorkoutPlannedPrescriptionMeta[] = byWorkoutEntries.map((entry) => ({
+    workoutId: entry.workoutId,
+    workoutName: entry.workoutName,
+    plannedWeight:
+      entry.prescription.targetWeightKg && entry.prescription.targetWeightKg > 0
+        ? roundLoad(entry.prescription.targetWeightKg, unit)
+        : null,
+    plannedSets: plannedWorkingSets(entry.prescription),
+    plannedReps: entry.prescription.targetReps ?? entry.prescription.repRangeMin ?? null,
+    plannedRepRangeMin: entry.prescription.repRangeMin ?? null,
+    plannedRepRangeMax: entry.prescription.repRangeMax ?? null,
+    plannedTargetRir: entry.prescription.targetRir ?? null,
+  }));
+
+  const aheadThreshold = unit === "KG" ? 0.25 : 0.5;
+  let plannedAheadOfLogs: boolean;
+  if (distinctPrescriptions.size >= 2) {
+    const weightedPlans = plannedByWorkoutMeta.filter((entry) => entry.plannedWeight != null);
+    plannedAheadOfLogs = Boolean(
+      loaded &&
+        latestTopLoad != null &&
+        weightedPlans.length > 0 &&
+        weightedPlans.every((entry) => (entry.plannedWeight as number) > latestTopLoad + aheadThreshold),
+    );
+  } else {
+    plannedAheadOfLogs = Boolean(
+      loaded &&
+        plannedLoad != null &&
+        latestTopLoad != null &&
+        plannedLoad > latestTopLoad + aheadThreshold,
+    );
+  }
 
   if (!hasNewData) flags.push("no new session since last review — hold current target");
   if (plannedAheadOfLogs) flags.push(`upcoming workout already progressed to ${plannedLoad} ${unitText}`);
@@ -290,14 +338,6 @@ function liftFact(options: {
   const tenPct =
     latestTopLoad != null ? Math.round(latestTopLoad * 0.1 * 2) / 2 : increment * 2;
   const maxSingleJump = Math.max(increment * 2, tenPct);
-
-  const formattedByWorkout = (options.plan?.byWorkout ?? [])
-    .filter((entry) => entry.prescription != null)
-    .map((entry) => ({
-      workoutName: entry.workoutName,
-      prescription: prescriptionText(entry.prescription!, unit),
-    }));
-  const distinctPrescriptions = new Set(formattedByWorkout.map((entry) => entry.prescription));
 
   const suggestion = ruleSuggestion({
     hasNewData,
@@ -354,6 +394,7 @@ function liftFact(options: {
       hitTop,
       defaultIncrement: increment,
       maxSingleJump,
+      ...(plannedByWorkoutMeta.length > 0 ? { plannedByWorkout: plannedByWorkoutMeta } : {}),
     },
   };
 }
@@ -380,6 +421,15 @@ function collectLiftSessions(weightLogs: WeightDayLog[]): Map<string, LiftSessio
   return byExercise;
 }
 
+function plannedWorkingSets(prescription: WorkoutWeightPrescription | null | undefined): number | null {
+  if (!prescription) return null;
+  if (prescription.sets && prescription.sets.length > 0) {
+    const working = prescription.sets.filter((s) => s.warmup !== true).length;
+    return working > 0 ? working : null;
+  }
+  return prescription.setCount ?? null;
+}
+
 /** First saved workout supplies the primary prescription; all distinct workout prescriptions are also recorded. */
 function plannedPrescriptions(workouts: Workout[]): Map<string, PlannedEntry> {
   const out = new Map<string, PlannedEntry>();
@@ -393,9 +443,10 @@ function plannedPrescriptions(workouts: Workout[]): Map<string, PlannedEntry> {
           if (!existing.prescription && item.prescription) existing.prescription = item.prescription;
           if (
             item.prescription &&
-            !existing.byWorkout.some((entry) => entry.workoutName === workout.name)
+            !existing.byWorkout.some((entry) => entry.workoutId === workout.id)
           ) {
             existing.byWorkout.push({
+              workoutId: workout.id,
               workoutName: workout.name,
               prescription: item.prescription,
             });
@@ -406,7 +457,7 @@ function plannedPrescriptions(workouts: Workout[]): Map<string, PlannedEntry> {
           prescription: item.prescription ?? null,
           workoutNames: [workout.name],
           byWorkout: item.prescription
-            ? [{ workoutName: workout.name, prescription: item.prescription }]
+            ? [{ workoutId: workout.id, workoutName: workout.name, prescription: item.prescription }]
             : [],
         });
       }
@@ -693,7 +744,7 @@ function setsText(sets: WeightSet[], unit: BodyWeightUnit): string {
 }
 
 function prescriptionText(prescription: WorkoutWeightPrescription, unit: BodyWeightUnit): string {
-  const sets = prescription.setCount ?? prescription.sets?.length ?? null;
+  const sets = plannedWorkingSets(prescription);
   let reps = "";
   if (prescription.mode === "time_based" && prescription.durationSeconds) {
     reps = `${prescription.durationSeconds}s`;

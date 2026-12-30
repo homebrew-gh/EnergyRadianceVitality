@@ -6,6 +6,7 @@ type ContextPreviewModalProps = {
   byteLength: number;
   modelId: string;
   providerLabel: string;
+  checkInNote?: string;
   onConfirm: () => void;
   onClose: () => void;
 };
@@ -15,11 +16,13 @@ export function ContextPreviewModal({
   byteLength,
   modelId,
   providerLabel,
+  checkInNote,
   onConfirm,
   onClose,
 }: ContextPreviewModalProps) {
   const titleId = useId();
   const tokens = Math.max(1, Math.ceil(byteLength / 4));
+  const trimmedNote = checkInNote?.trim() ?? "";
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -76,6 +79,14 @@ export function ContextPreviewModal({
             </dd>
           </div>
         </dl>
+        {trimmedNote ? (
+          <div className="space-y-1">
+            <SectionHeader>Check-in note</SectionHeader>
+            <p className="rounded-card border border-[var(--erv-outline-variant)] bg-[var(--erv-input-bg)] p-3 text-sm text-heading">
+              {trimmedNote}
+            </p>
+          </div>
+        ) : null}
         <div className="space-y-1">
           <SectionHeader>Context JSON</SectionHeader>
           <pre className="max-h-80 overflow-auto rounded-card border border-[var(--erv-outline-variant)] bg-[var(--erv-input-bg)] p-3 font-mono text-xs text-heading whitespace-pre-wrap">

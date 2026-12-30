@@ -4,6 +4,7 @@ import {
   evaluateBuilderCoachChecks,
   parseCoachTargetPrescription,
   parseLatestCoachReview,
+  pickCoachTargetForWorkoutItem,
   resolveCoachTarget,
 } from "./coachBuilderSignals";
 import { COACH_REVIEW_D_TAG } from "./coachReviewSync";
@@ -307,5 +308,110 @@ describe("coachBuilderSignals", () => {
     );
     expect(fallback).toMatchObject({ setCount: 3, targetReps: 8, perSetReps: [8, 8, 8] });
     expect(fallback?.weightKg).toBeCloseTo(lbToKg(185), 3);
+  });
+
+  it("preserves multiple DUP targets in targetsByExerciseId and matches per workout", () => {
+    const nowSec = 1_700_000_000;
+    const records = [
+      {
+        event_id: "ev-dup",
+        d_tag: COACH_REVIEW_D_TAG,
+        created_at: nowSec,
+        ciphertext: "",
+        plaintext: JSON.stringify({
+          generatedAtEpochSeconds: nowSec,
+          periodLabel: "Last 4 Weeks",
+          weightUnit: "lb",
+          model: "maple",
+          review: {
+            headline: "DUP bench targets.",
+            status: { consistency: "on_track", progress: "improving", recovery: "ok" },
+            lifts: [
+              {
+                name: "Barbell Bench Press",
+                trend: "up",
+                next: "210 × 3×5",
+                why: "Heavy day.",
+                target: { weight: 210, sets: 3, reps: 5, action: "progress", workoutName: "Upper Heavy" },
+              },
+              {
+                name: "Barbell Bench Press",
+                trend: "up",
+                next: "170 × 3×8–12",
+                why: "Volume day.",
+                target: { weight: 170, sets: 3, reps: 8, repRangeMin: 8, repRangeMax: 12, action: "progress", workoutName: "Upper Volume" },
+              },
+            ],
+            nextWeek: [{ action: "Hit both days.", why: "Consistent." }],
+            wins: [],
+            watchOuts: [],
+            bodyWeight: null,
+            confidence: "high",
+            missingData: null,
+          },
+        }),
+      },
+    ];
+    const parsed = parseLatestCoachReview(records, exercises, nowSec * 1000);
+    const dupTargets = parsed?.targetsByExerciseId.get("ex-bench") ?? [];
+    expect(dupTargets).toHaveLength(2);
+
+    const heavyMatch = pickCoachTargetForWorkoutItem({
+      candidates: dupTargets,
+      workoutName: "Upper Heavy",
+      prescription: { setCount: 3, targetReps: 5, targetWeightKg: lbToKg(205) },
+      supportsWeight: true,
+      weightUnit: "lb",
+    });
+    expect(heavyMatch.kind).toBe("matched");
+    if (heavyMatch.kind === "matched") {
+      expect(heavyMatch.scopedByWorkoutName).toBe(true);
+      expect(heavyMatch.target.next).toBe("210 × 3×5");
+    }
+
+    const excluded = pickCoachTargetForWorkoutItem({
+      candidates: [dupTargets[0]!],
+      workoutName: "Upper Volume",
+      prescription: { setCount: 3, repRangeMin: 8, repRangeMax: 12, targetWeightKg: lbToKg(165) },
+      supportsWeight: true,
+      weightUnit: "lb",
+    });
+    expect(excluded.kind).toBe("excluded_other_workout");
+
+    const implicitMismatch = pickCoachTargetForWorkoutItem({
+      candidates: [
+        {
+          exerciseId: "ex-bench",
+          name: "Barbell Bench Press",
+          trend: "up",
+          next: "210 × 3×5",
+          why: "Unscoped heavy bump.",
+          target: { weight: 210, sets: 3, reps: 5, action: "progress" },
+        },
+      ],
+      workoutName: "Upper Volume",
+      prescription: { setCount: 3, targetReps: 10, targetWeightKg: lbToKg(165) },
+      supportsWeight: true,
+      weightUnit: "lb",
+    });
+    expect(implicitMismatch.kind === "matched" && implicitMismatch.dupMismatch).toBe(true);
+
+    const deloadOk = pickCoachTargetForWorkoutItem({
+      candidates: [
+        {
+          exerciseId: "ex-bench",
+          name: "Barbell Bench Press",
+          trend: "down",
+          next: "145 × 3×10",
+          why: "Deload.",
+          target: { weight: 145, sets: 3, reps: 10, action: "deload" },
+        },
+      ],
+      workoutName: "Upper Volume",
+      prescription: { setCount: 3, targetReps: 10, targetWeightKg: lbToKg(165) },
+      supportsWeight: true,
+      weightUnit: "lb",
+    });
+    expect(deloadOk.kind === "matched" && deloadOk.dupMismatch).toBe(false);
   });
 });

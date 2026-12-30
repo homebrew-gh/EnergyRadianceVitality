@@ -261,4 +261,65 @@ describe("buildCoachReviewSyncPayload", () => {
     expect(payload.liftTargets[0]?.target?.weight).toBe(185);
     expect(payload.liftTargets[0]?.target?.action).toBe("hold");
   });
+
+  it("scopes !hasNewData hold and rep range preservation to target.workoutName in DUP splits", () => {
+    const dupMeta = makeMeta({
+      hasNewData: false,
+      plannedWeight: 205,
+      plannedSets: 3,
+      plannedReps: 5,
+      plannedRepRangeMin: null,
+      plannedRepRangeMax: null,
+      plannedTargetRir: 1,
+      plannedByWorkout: [
+        {
+          workoutId: "wa",
+          workoutName: "Upper Heavy",
+          plannedWeight: 205,
+          plannedSets: 3,
+          plannedReps: 5,
+          plannedRepRangeMin: null,
+          plannedRepRangeMax: null,
+          plannedTargetRir: 1,
+        },
+        {
+          workoutId: "wb",
+          workoutName: "Upper Volume",
+          plannedWeight: 165,
+          plannedSets: 3,
+          plannedReps: 8,
+          plannedRepRangeMin: 8,
+          plannedRepRangeMax: 12,
+          plannedTargetRir: 2,
+        },
+      ],
+    });
+    const out = applyCoachReviewGuardrails(
+      {
+        ...review,
+        lifts: [
+          {
+            name: "Bench Press",
+            trend: "up",
+            next: "170 × 3×10",
+            why: "Model tried bumping Volume day without new data.",
+            target: { weight: 170, sets: 3, reps: 10, action: "progress", workoutName: "Upper Volume" },
+          },
+        ],
+      },
+      [dupMeta],
+      "LB",
+    );
+    expect(out.lifts[0]?.target).toMatchObject({
+      weight: 165,
+      sets: 3,
+      reps: 8,
+      repRangeMin: 8,
+      repRangeMax: 12,
+      rir: 2,
+      action: "hold",
+      workoutName: "Upper Volume",
+    });
+    expect(out.lifts[0]?.guardrailNote).toBe("Held current target — no new session logged");
+  });
 });

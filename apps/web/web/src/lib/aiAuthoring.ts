@@ -1,7 +1,7 @@
 import { completeAi } from "./aiClient";
-import { equipmentForReview, profileForReview } from "./aiContext";
+import { activeProgramForReview, equipmentForReview, profileForReview } from "./aiContext";
 import { isCustomWeightCatalogExercise } from "./catalog";
-import { evaluateBuilderCoachChecks } from "./coachBuilderSignals";
+import { evaluateBuilderCoachChecks, type LatestCoachReview } from "./coachBuilderSignals";
 import { buildLiftFacts, buildWeeklySetsByMuscle, buildWeeklyTraining } from "./coachFacts";
 import { stripThinking } from "./coachReview";
 import type { BodyWeightUnit } from "./fitnessEquipment";
@@ -137,13 +137,48 @@ function toBundle(context: Record<string, unknown>): AuthoringContextBundle {
   };
 }
 
+export function summarizeCoachReviewForAuthoring(
+  review: LatestCoachReview | null | undefined,
+  options: { includeExerciseIds: boolean },
+): Record<string, unknown> | null {
+  if (!review || review.isStale) return null;
+  return {
+    ...(review.generatedAtEpochSeconds > 0
+      ? { date: formatIsoDate(new Date(review.generatedAtEpochSeconds * 1000)) }
+      : {}),
+    periodLabel: review.periodLabel,
+    weightUnit: review.weightUnit,
+    ...(review.headline ? { headline: review.headline } : {}),
+    ...(review.nextWeek.length > 0
+      ? { nextWeek: review.nextWeek.slice(0, 3).map((item) => item.action) }
+      : {}),
+    ...(review.liftTargets.length > 0
+      ? {
+          liftTargets: review.liftTargets.slice(0, 10).map((t) => ({
+            ...(options.includeExerciseIds ? { exerciseId: t.exerciseId } : {}),
+            name: t.name,
+            trend: t.trend,
+            next: t.next,
+            ...(t.target?.action ? { action: t.target.action } : {}),
+            ...(t.target?.workoutName ? { workoutName: t.target.workoutName } : {}),
+            ...(typeof t.hasNewData === "boolean" ? { hasNewData: t.hasNewData } : {}),
+          })),
+        }
+      : {}),
+  };
+}
+
 /**
  * Compact workout-authoring context with valid catalog IDs, equipment, profile, and lift facts.
  * Stays well below the server's 64 KiB cap.
  */
 export function buildWorkoutAuthoringContext(
   input: TrainingContextBundleInput,
-  options: { subjectWorkout?: Workout | null; todayIso?: string } = {},
+  options: {
+    subjectWorkout?: Workout | null;
+    todayIso?: string;
+    latestCoachReview?: LatestCoachReview | null;
+  } = {},
 ): AuthoringContextBundle {
   const unit: BodyWeightUnit = input.equipmentUnit ?? "LB";
   const today = options.todayIso ?? formatIsoDate(new Date());
@@ -199,6 +234,11 @@ export function buildWorkoutAuthoringContext(
     sessionsPerLift: 3,
   });
 
+  const activeProgram = activeProgramForReview(input.activeProgram, input.workouts);
+  const latestCoachReview = summarizeCoachReviewForAuthoring(options.latestCoachReview, {
+    includeExerciseIds: true,
+  });
+
   const context: Record<string, unknown> = {
     ervTrainingContextVersion: 1,
     contextLevel: "STANDARD",
@@ -207,6 +247,8 @@ export function buildWorkoutAuthoringContext(
     profile: profileForReview(input.profile),
     equipment: equipmentForReview(input.equipment, unit),
     savedWorkouts: input.workouts.slice(0, 20).map((w) => ({ id: w.id, name: w.name, tags: w.tags ?? [] })),
+    ...(activeProgram ? { activeProgram } : {}),
+    ...(latestCoachReview ? { latestCoachReview } : {}),
     liftTrends: lifts,
     catalogs: {
       exercises,
@@ -218,11 +260,18 @@ export function buildWorkoutAuthoringContext(
   let bundle = toBundle(context);
   if (bundle.byteLength > 55_000) {
     // Trim recent lift sessions first so catalog IDs stay intact.
-    const slim = {
+    const slim: Record<string, unknown> = {
       ...context,
       liftTrends: lifts.slice(0, 6),
     };
     bundle = toBundle(slim);
+    if (bundle.byteLength > 55_000 && latestCoachReview && Array.isArray(latestCoachReview.liftTargets)) {
+      slim.latestCoachReview = {
+        ...latestCoachReview,
+        liftTargets: latestCoachReview.liftTargets.slice(0, 4),
+      };
+      bundle = toBundle(slim);
+    }
   }
   return bundle;
 }
@@ -231,7 +280,7 @@ export function buildWorkoutAuthoringContext(
 export function buildPlanAuthoringContext(
   input: TrainingContextBundleInput,
   activeProgram: FitnessProgram | null,
-  options: { todayIso?: string } = {},
+  options: { todayIso?: string; latestCoachReview?: LatestCoachReview | null } = {},
 ): AuthoringContextBundle {
   const unit: BodyWeightUnit = input.equipmentUnit ?? "LB";
   const today = options.todayIso ?? formatIsoDate(new Date());
@@ -263,6 +312,10 @@ export function buildPlanAuthoringContext(
     };
   });
 
+  const latestCoachReview = summarizeCoachReviewForAuthoring(options.latestCoachReview, {
+    includeExerciseIds: false,
+  });
+
   const context: Record<string, unknown> = {
     ervTrainingContextVersion: 1,
     contextLevel: "STANDARD",
@@ -283,6 +336,7 @@ export function buildPlanAuthoringContext(
           })),
         }
       : null,
+    ...(latestCoachReview ? { latestCoachReview } : {}),
     weeklyTraining: buildWeeklyTraining({
       weightLogs: input.weightLogs ?? [],
       cardioLogs: input.cardioLogs ?? [],

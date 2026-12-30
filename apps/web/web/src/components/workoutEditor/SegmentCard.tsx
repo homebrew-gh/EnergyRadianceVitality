@@ -343,7 +343,10 @@ export function SegmentCard({
   weightFilter?: WeightExercisePickerFilter;
   onWeightFilterChange?: (filter: WeightExercisePickerFilter) => void;
   onQuickPick?: (kind: LibraryItemKind, id: string) => string | null;
-  coachTargets?: ReadonlyMap<string, { target: CoachLiftTarget; weightUnit: "lb" | "kg" }>;
+  coachTargets?: ReadonlyMap<
+    string,
+    { target: CoachLiftTarget; weightUnit: "lb" | "kg"; dupMismatch?: boolean; mismatchReason?: string }
+  >;
 }) {
   const items = segmentItems(segment);
   const [openDetails, setOpenDetails] = useState<Set<string>>(() => new Set());
@@ -878,7 +881,8 @@ export function SegmentCard({
                   }),
                 );
               const hasLiftBelow = items.slice(index + 1).some((other) => other.type === "weight");
-              const coachEntry = coachTargets?.get(item.exerciseId);
+              const coachEntry =
+                coachTargets?.get(item.id ?? item.exerciseId) ?? coachTargets?.get(item.exerciseId);
               const rawCoachTarget = coachEntry
                 ? resolveCoachTarget(coachEntry.target, coachEntry.weightUnit)
                 : null;
@@ -894,6 +898,7 @@ export function SegmentCard({
               const coachTooltip = coachEntry
                 ? [
                     coachEntry.target.why,
+                    coachEntry.mismatchReason,
                     coachEntry.target.guardrailNote ??
                       (coachEntry.target.hasNewData === false
                         ? "No new session logged — holding target"
@@ -941,7 +946,13 @@ export function SegmentCard({
                           className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-heading"
                           title={coachTooltip}
                         >
-                          <span className="rounded-pill bg-[var(--erv-primary-container)]/50 px-2 py-0.5 font-medium">
+                          <span
+                            className={
+                              coachEntry.dupMismatch
+                                ? "rounded-pill border border-amber-500/60 bg-amber-500/10 px-2 py-0.5 font-medium text-amber-700"
+                                : "rounded-pill bg-[var(--erv-primary-container)]/50 px-2 py-0.5 font-medium"
+                            }
+                          >
                             Coach: {coachEntry.target.next}
                           </span>
                           {parsedCoachTarget ? (
