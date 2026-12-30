@@ -161,6 +161,7 @@ export function WeeklyCoachProvider({ children }: { children: ReactNode }) {
           contextLevel,
           periodWeeks: COACH_WEEKLY_CONTEXT_WEEKS,
           todayIso: week.weekEnd,
+          newDataSince: week.weekStart,
         });
         const result = await runCoachReview({
           context: analysis.context,
@@ -180,6 +181,7 @@ export function WeeklyCoachProvider({ children }: { children: ReactNode }) {
           promptVersion: result.promptVersion,
           kind: "weekly",
           weekStart: week.weekStart,
+          liftMeta: analysis.liftGuardrails,
         });
         const plaintext = JSON.stringify(payload);
         await api.publishAppData({ d_tag: coachWeeklyDTag(week.weekStart), plaintext });

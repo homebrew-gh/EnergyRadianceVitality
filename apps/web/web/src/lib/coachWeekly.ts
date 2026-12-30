@@ -62,17 +62,20 @@ export function weeklyBundleInput(
   week: CoachWeek,
 ): TrainingContextBundleInput {
   const end = week.weekEnd;
-  const weightLogs = (input.weightLogs ?? []).filter((log) => log.date <= end);
-  const cardioLogs = (input.cardioLogs ?? []).filter((log) => log.date <= end);
+  const start = addDays(end, -(COACH_WEEKLY_CONTEXT_WEEKS * 7) + 1);
+  const inWindow = (date: string) => date >= start && date <= end;
+  const weightLogs = (input.weightLogs ?? []).filter((log) => inWindow(log.date));
+  const cardioLogs = (input.cardioLogs ?? []).filter((log) => inWindow(log.date));
   return {
     ...input,
     weightLogs,
     cardioLogs,
-    bodyWeights: (input.bodyWeights ?? []).filter((entry) => entry.date <= end),
+    bodyWeights: (input.bodyWeights ?? []).filter((entry) => inWindow(entry.date)),
     snapshot: buildTrainingSnapshot({
       weightLogs,
       cardioLogs,
       exercises: input.exercises,
+      windowDays: COACH_WEEKLY_CONTEXT_WEEKS * 7,
       computedAtMs: endOfDayMs(end),
     }),
   };

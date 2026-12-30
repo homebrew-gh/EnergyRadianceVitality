@@ -262,6 +262,8 @@ export function AskCoachModal({
           modelId: effectiveModelId,
           catalogs,
           equipment: bundleInput.equipment,
+          profile: bundleInput.profile,
+          weightLoadUnit,
           onStatus: setStatusMessage,
         });
         setWorkoutResult(res);
@@ -416,7 +418,9 @@ export function AskCoachModal({
             <div className="space-y-2">
               <SectionHeader>Quick Options</SectionHeader>
               <div className="flex flex-wrap gap-2">
-                {QUICK_CHIPS[mode].map((chip) => {
+                {QUICK_CHIPS[mode]
+                  .filter((chip) => !(mode === "plan_suggest" && isMaple && chip === "Build new workouts too"))
+                  .map((chip) => {
                   const active = selectedChips.includes(chip);
                   return (
                     <button

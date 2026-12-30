@@ -4,6 +4,7 @@ import {
   evaluateBuilderCoachChecks,
   parseCoachTargetPrescription,
   parseLatestCoachReview,
+  resolveCoachTarget,
 } from "./coachBuilderSignals";
 import { COACH_REVIEW_D_TAG } from "./coachReviewSync";
 import { lbToKg } from "./fitnessEquipment";
@@ -77,6 +78,49 @@ describe("coachBuilderSignals", () => {
     expect(bw?.weightKg).toBeNull();
     expect(bw?.setCount).toBe(3);
     expect(bw?.targetReps).toBe(12);
+
+    const setsFirst = parseCoachTargetPrescription("3 × 8 @ 185 lb", "lb");
+    expect(setsFirst).toMatchObject({ setCount: 3, targetReps: 8, repRangeMin: null, repRangeMax: null });
+    expect(setsFirst?.weightKg).toBeCloseTo(lbToKg(185), 3);
+
+    const setsFirstRange = parseCoachTargetPrescription("3 × 8–10 @ 185 lb", "lb");
+    expect(setsFirstRange).toMatchObject({ setCount: 3, targetReps: 8, repRangeMin: 8, repRangeMax: 10 });
+    expect(setsFirstRange?.weightKg).toBeCloseTo(lbToKg(185), 3);
+
+    const holdPrefix = parseCoachTargetPrescription("Hold 185 lb × 8, 8, 8", "lb");
+    expect(holdPrefix).toMatchObject({ setCount: 3, targetReps: 8, perSetReps: [8, 8, 8] });
+    expect(holdPrefix?.weightKg).toBeCloseTo(lbToKg(185), 3);
+
+    const dropPrefix = parseCoachTargetPrescription("Drop to about 165 lb × 8, 8, 8", "lb");
+    expect(dropPrefix).toMatchObject({ setCount: 3, targetReps: 8, perSetReps: [8, 8, 8] });
+    expect(dropPrefix?.weightKg).toBeCloseTo(lbToKg(165), 3);
+
+    const trailingLb = parseCoachTargetPrescription("185 × 8, 8, 8 lb", "kg");
+    expect(trailingLb).toMatchObject({ setCount: 3, targetReps: 8, perSetReps: [8, 8, 8] });
+    expect(trailingLb?.weightKg).toBeCloseTo(lbToKg(185), 3);
+
+    const trailingKg = parseCoachTargetPrescription("80 × 8, 8, 8 kg", "lb");
+    expect(trailingKg).toMatchObject({ setCount: 3, targetReps: 8, perSetReps: [8, 8, 8] });
+    expect(trailingKg?.weightKg).toBeCloseTo(80, 3);
+
+    const varying = parseCoachTargetPrescription("185 × 9, 8, 8", "lb");
+    expect(varying).toMatchObject({
+      setCount: 3,
+      targetReps: 9,
+      repRangeMin: null,
+      repRangeMax: null,
+      perSetReps: [9, 8, 8],
+    });
+
+    const bwSetsFirst = parseCoachTargetPrescription("3 × 12 bodyweight", "lb");
+    expect(bwSetsFirst).toMatchObject({ weightKg: null, setCount: 3, targetReps: 12 });
+
+    const rpeStripped = parseCoachTargetPrescription("185 lb × 8, 8, 8 @ RPE 8 (clean reps)", "lb");
+    expect(rpeStripped).toMatchObject({ setCount: 3, targetReps: 8, perSetReps: [8, 8, 8] });
+    expect(rpeStripped?.weightKg).toBeCloseTo(lbToKg(185), 3);
+
+    const explicitSets = parseCoachTargetPrescription("135 × 10 × 4 sets", "lb");
+    expect(explicitSets).toMatchObject({ setCount: 4, targetReps: 10 });
   });
 
   it("applies coach target while preserving leading warm-up sets", () => {
@@ -102,6 +146,53 @@ describe("coachBuilderSignals", () => {
     expect(updated.sets?.[0]?.weightKg).toBeCloseTo(lbToKg(95), 2);
     expect(updated.sets?.slice(1).every((s) => s.targetReps === 8 && !s.warmup)).toBe(true);
     expect(updated.targetWeightKg).toBeCloseTo(lbToKg(185), 2);
+  });
+
+  it("preserves matching rep ranges, clears out-of-range ones, and writes varying per-set reps", () => {
+    const base = {
+      mode: "straight" as const,
+      setCount: 3,
+      targetReps: 8,
+      repRangeMin: 8,
+      repRangeMax: 10,
+      targetWeightKg: lbToKg(180),
+    };
+
+    const kept = applyCoachTargetToPrescription(
+      base,
+      parseCoachTargetPrescription("185 × 8, 8, 8", "lb")!,
+      "LB",
+    );
+    expect(kept.repRangeMin).toBe(8);
+    expect(kept.repRangeMax).toBe(10);
+    expect(kept.targetWeightKg).toBeCloseTo(lbToKg(185), 2);
+
+    const cleared = applyCoachTargetToPrescription(
+      base,
+      parseCoachTargetPrescription("205 × 5, 5, 5", "lb")!,
+      "LB",
+    );
+    expect(cleared.repRangeMin).toBeUndefined();
+    expect(cleared.repRangeMax).toBeUndefined();
+    expect(cleared.targetReps).toBe(5);
+
+    const varying = applyCoachTargetToPrescription(
+      {
+        ...base,
+        sets: [
+          { warmup: true, reps: 5, targetReps: 5, weightKg: lbToKg(95), targetWeightKg: lbToKg(95) },
+          { reps: 8, targetReps: 8, weightKg: lbToKg(180), targetWeightKg: lbToKg(180) },
+          { reps: 8, targetReps: 8, weightKg: lbToKg(180), targetWeightKg: lbToKg(180) },
+          { reps: 8, targetReps: 8, weightKg: lbToKg(180), targetWeightKg: lbToKg(180) },
+        ],
+      },
+      parseCoachTargetPrescription("185 × 9, 8, 8", "lb")!,
+      "LB",
+    );
+    expect(varying.repRangeMin).toBe(8);
+    expect(varying.repRangeMax).toBe(10);
+    expect(varying.sets?.[0]?.warmup).toBe(true);
+    expect(varying.sets?.slice(1).map((s) => s.targetReps)).toEqual([9, 8, 8]);
   });
 
   it("flags home equipment, avoided patterns, and long session duration", () => {
@@ -144,5 +235,77 @@ describe("coachBuilderSignals", () => {
     expect(messages).toContain("barbell equipment");
     expect(messages).toContain("heavy_overhead");
     expect(messages).toContain("typical 15 min session");
+  });
+
+  it("prefers structured target metadata in resolveCoachTarget and writes RIR and duration", () => {
+    const resolved = resolveCoachTarget(
+      {
+        exerciseId: "ex-bench",
+        name: "Barbell Bench Press",
+        trend: "up",
+        next: "unparseable advisory note",
+        why: "Hit all reps.",
+        target: {
+          weight: 190,
+          sets: 3,
+          reps: 8,
+          repRangeMin: 8,
+          repRangeMax: 10,
+          perSetReps: [9, 8, 8],
+          rir: 2,
+          action: "progress",
+        },
+      },
+      "lb",
+    );
+    expect(resolved).toMatchObject({
+      setCount: 3,
+      targetReps: 8,
+      repRangeMin: 8,
+      repRangeMax: 10,
+      perSetReps: [9, 8, 8],
+      targetRir: 2,
+    });
+    expect(resolved?.weightKg).toBeCloseTo(lbToKg(190), 3);
+
+    const applied = applyCoachTargetToPrescription(
+      { mode: "straight", setCount: 3, targetReps: 8, targetWeightKg: lbToKg(185) },
+      resolved!,
+      "LB",
+    );
+    expect(applied.targetRir).toBe(2);
+    expect(applied.repRangeMin).toBe(8);
+    expect(applied.repRangeMax).toBe(10);
+    expect(applied.sets?.map((s) => s.targetReps)).toEqual([9, 8, 8]);
+    expect(applied.sets?.every((s) => s.rir === 2)).toBe(true);
+
+    const timed = resolveCoachTarget(
+      {
+        exerciseId: "ex-plank",
+        name: "Plank",
+        trend: "flat",
+        next: "Bodyweight × 60s",
+        why: "Build hold time.",
+        target: { weight: null, sets: 3, durationSeconds: 60, action: "hold" },
+      },
+      "lb",
+    );
+    expect(timed).toMatchObject({ weightKg: null, setCount: 3, targetReps: null, durationSeconds: 60 });
+    const timedApplied = applyCoachTargetToPrescription({ setCount: 3 }, timed!, "LB");
+    expect(timedApplied.durationSeconds).toBe(60);
+    expect(timedApplied.setCount).toBe(3);
+
+    const fallback = resolveCoachTarget(
+      {
+        exerciseId: "ex-bench",
+        name: "Barbell Bench Press",
+        trend: "flat",
+        next: "185 × 8, 8, 8",
+        why: "Legacy review.",
+      },
+      "lb",
+    );
+    expect(fallback).toMatchObject({ setCount: 3, targetReps: 8, perSetReps: [8, 8, 8] });
+    expect(fallback?.weightKg).toBeCloseTo(lbToKg(185), 3);
   });
 });

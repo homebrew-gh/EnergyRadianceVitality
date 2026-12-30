@@ -4,7 +4,7 @@ import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import {
   applyCoachTargetToPrescription,
-  parseCoachTargetPrescription,
+  resolveCoachTarget,
 } from "../../lib/coachBuilderSignals";
 import type { CoachLiftTarget } from "../../lib/coachReviewSync";
 import { formatLastLift, formatLiftBests, lastLiftTopWeightKg, type LastLift } from "../../lib/lastLift";
@@ -879,10 +879,29 @@ export function SegmentCard({
                 );
               const hasLiftBelow = items.slice(index + 1).some((other) => other.type === "weight");
               const coachEntry = coachTargets?.get(item.exerciseId);
-              const parsedCoachTarget =
-                coachEntry && supportsWeight
-                  ? parseCoachTargetPrescription(coachEntry.target.next, coachEntry.weightUnit)
-                  : null;
+              const rawCoachTarget = coachEntry
+                ? resolveCoachTarget(coachEntry.target, coachEntry.weightUnit)
+                : null;
+              const parsedCoachTarget = rawCoachTarget
+                ? supportsWeight
+                  ? rawCoachTarget
+                  : rawCoachTarget.targetReps != null ||
+                      rawCoachTarget.setCount != null ||
+                      rawCoachTarget.durationSeconds != null
+                    ? { ...rawCoachTarget, weightKg: null }
+                    : null
+                : null;
+              const coachTooltip = coachEntry
+                ? [
+                    coachEntry.target.why,
+                    coachEntry.target.guardrailNote ??
+                      (coachEntry.target.hasNewData === false
+                        ? "No new session logged — holding target"
+                        : null),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ") || undefined
+                : undefined;
               return (
                 <Fragment key={rowKey}>
                   <SortableRow id={rowKey} segmentId={segmentId} index={index} className="border-t border-[var(--erv-outline-variant)] align-top">
@@ -920,7 +939,7 @@ export function SegmentCard({
                       {coachEntry ? (
                         <span
                           className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-heading"
-                          title={coachEntry.target.why || undefined}
+                          title={coachTooltip}
                         >
                           <span className="rounded-pill bg-[var(--erv-primary-container)]/50 px-2 py-0.5 font-medium">
                             Coach: {coachEntry.target.next}

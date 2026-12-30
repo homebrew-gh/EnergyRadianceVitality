@@ -184,7 +184,7 @@ async fn coach_context_is_what_was_shown() {
     assert!(got.starts_with("event: delta\ndata: Good\ndata: week\n\nevent: delta\ndata:  ✓\n\nevent: done\n"), "{got}");
     assert!(got.contains("\"finishReason\":\"stop\"") && got.contains("\"reasoningChars\":14") && !got.contains("hidden thought"), "{got}");
     let r = w.ts.post("/api/v1/ai/complete", web(&w.owner), &json!({"task": "analysis", "context": {"ervTrainingContextVersion": 1}, "user_prompt": "Hi"})).await;
-    assert_eq!((&r.json["content"], &r.json["model"], &r.json["prompt_version"]), (&json!("Fine."), &json!("m-1"), &json!("4")));
+    assert_eq!((&r.json["content"], &r.json["model"], &r.json["prompt_version"]), (&json!("Fine."), &json!("m-1"), &json!("5")));
     // Nothing of it was kept.
     for t in ["coach_reviews", "drafts", "jobs"] {
         assert_eq!(w.ts.count(&format!("SELECT count(*) FROM {t}")), 0, "{t}");

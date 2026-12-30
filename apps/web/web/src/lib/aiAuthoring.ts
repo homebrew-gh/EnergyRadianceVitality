@@ -1,15 +1,21 @@
 import { completeAi } from "./aiClient";
 import { equipmentForReview, profileForReview } from "./aiContext";
+import { isCustomWeightCatalogExercise } from "./catalog";
+import { evaluateBuilderCoachChecks } from "./coachBuilderSignals";
 import { buildLiftFacts, buildWeeklySetsByMuscle, buildWeeklyTraining } from "./coachFacts";
+import { stripThinking } from "./coachReview";
 import type { BodyWeightUnit } from "./fitnessEquipment";
 import { ISO_WEEK_DAYS, type FitnessProgram } from "./programTraining";
 import type { TrainingContextBundleInput } from "./trainingContextBundle";
 import { addDays, formatIsoDate } from "./trainingHistory";
+import type { TrainingProfilePayload } from "./trainingProfile";
+import { isExerciseAvailableForEquipment } from "./weightExerciseAvailability";
 import {
   parseWorkoutImportEnvelope,
   workoutImportHasErrors,
   type WorkoutImportCatalogs,
 } from "./workoutImport";
+import { roundWeightKg } from "./workoutPrescriptionHints";
 import { buildWorkoutPreview } from "./workoutPreview";
 import { validateWorkoutProposal } from "./workoutProposalCheck";
 import { segmentItems, type Workout } from "./workoutTraining";
@@ -66,10 +72,36 @@ export type AuthoringContextBundle = {
   byteLength: number;
 };
 
-function stripJsonFence(raw: string): string {
-  const trimmed = raw.trim();
-  const match = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  return (match ? match[1]! : trimmed).trim();
+function extractJsonObjectText(raw: string): string {
+  const unfenced = stripThinking(raw).replace(/```(?:json)?/gi, "").trim();
+  const start = unfenced.indexOf("{");
+  const end = unfenced.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    return unfenced.slice(start, end + 1);
+  }
+  return unfenced;
+}
+
+function collectUsedExerciseIds(input: TrainingContextBundleInput): Set<string> {
+  const used = new Set<string>();
+  for (const workout of input.workouts) {
+    for (const seg of workout.segments) {
+      for (const item of segmentItems(seg)) {
+        if (item.type === "weight") {
+          used.add(item.exerciseId);
+          for (const alt of item.alternativeExerciseIds ?? []) used.add(alt);
+        }
+      }
+    }
+  }
+  for (const day of input.weightLogs ?? []) {
+    for (const session of day.workouts) {
+      for (const entry of session.entries) {
+        used.add(entry.exerciseId);
+      }
+    }
+  }
+  return used;
 }
 
 function collectSubjectIds(workout: Workout | null | undefined): {
@@ -115,14 +147,26 @@ export function buildWorkoutAuthoringContext(
 ): AuthoringContextBundle {
   const unit: BodyWeightUnit = input.equipmentUnit ?? "LB";
   const today = options.todayIso ?? formatIsoDate(new Date());
-  const enabledPacks = new Set(input.equipment.enabledWeightExercisePackIds ?? []);
   const used = collectSubjectIds(options.subjectWorkout);
+  const recentOrSaved = collectUsedExerciseIds(input);
+
+  const exerciseRank = (exId: string): number => {
+    if (used.exerciseIds.has(exId)) return 0;
+    if (isCustomWeightCatalogExercise(exId)) return 1;
+    if (recentOrSaved.has(exId)) return 2;
+    return 3;
+  };
 
   const exercises = input.exercises
     .filter((ex) => {
       if (used.exerciseIds.has(ex.id)) return true;
-      if (ex.exercisePackId && !enabledPacks.has(ex.exercisePackId)) return false;
-      return true;
+      return isExerciseAvailableForEquipment(ex, input.equipment);
+    })
+    .slice()
+    .sort((a, b) => {
+      const rankDiff = exerciseRank(a.id) - exerciseRank(b.id);
+      if (rankDiff !== 0) return rankDiff;
+      return a.name.localeCompare(b.name);
     })
     .slice(0, 140)
     .map((ex) => ({
@@ -272,15 +316,47 @@ function readStringArray(raw: unknown): string[] {
   return raw.filter((x): x is string => typeof x === "string" && x.trim().length > 0).map((s) => s.trim());
 }
 
+function roundWorkoutWeights(workout: Workout, unit: BodyWeightUnit): Workout {
+  return {
+    ...workout,
+    segments: workout.segments.map((seg) => ({
+      ...seg,
+      items: segmentItems(seg).map((item) => {
+        if (item.type !== "weight" || !item.prescription) return item;
+        const p = { ...item.prescription };
+        if (p.targetWeightKg != null && p.targetWeightKg > 0) {
+          p.targetWeightKg = roundWeightKg(p.targetWeightKg, unit);
+        }
+        if (Array.isArray(p.sets)) {
+          p.sets = p.sets.map((s) => {
+            const nextSet = { ...s };
+            if (nextSet.targetWeightKg != null && nextSet.targetWeightKg > 0) {
+              nextSet.targetWeightKg = roundWeightKg(nextSet.targetWeightKg, unit);
+            }
+            if (nextSet.weightKg != null && nextSet.weightKg > 0) {
+              nextSet.weightKg = roundWeightKg(nextSet.weightKg, unit);
+            }
+            return nextSet;
+          });
+        }
+        return { ...item, prescription: p };
+      }),
+    })),
+  };
+}
+
 export function parseMapleWorkoutResponse(
   rawText: string,
   catalogs: WorkoutImportCatalogs,
   options: {
     expectedWorkoutId?: string;
     equipment: TrainingContextBundleInput["equipment"];
+    subjectWorkout?: Workout | null;
+    profile?: TrainingProfilePayload;
+    weightLoadUnit?: BodyWeightUnit;
   },
 ): { ok: true; workout: Workout; rationale: string[]; changes: string[]; warnings: string[] } | { ok: false; errors: string[] } {
-  const cleaned = stripJsonFence(rawText);
+  const cleaned = extractJsonObjectText(rawText);
   let rawObj: Record<string, unknown> | null = null;
   try {
     const parsed = JSON.parse(cleaned);
@@ -310,26 +386,74 @@ export function parseMapleWorkoutResponse(
     };
   }
 
-  const check = validateWorkoutProposal(workout as unknown as Record<string, unknown>, {
+  const checkCtx = {
     ...catalogs,
     equipment: options.equipment.equipment,
     gymMembership: options.equipment.gymMembership,
     enabledWeightExercisePackIds: options.equipment.enabledWeightExercisePackIds,
+  };
+  const check = options.profile
+    ? evaluateBuilderCoachChecks(workout, { ...checkCtx, profile: options.profile })
+    : validateWorkoutProposal(workout as unknown as Record<string, unknown>, checkCtx);
+  const hardErrors = check.errors.map((e) => (e.path ? `${e.path}: ${e.message}` : e.message));
+
+  const subjectIds = collectSubjectIds(options.subjectWorkout);
+  const exById = new Map(catalogs.exercises.map((e) => [e.id, e]));
+  workout.segments.forEach((seg, si) => {
+    segmentItems(seg).forEach((item, ii) => {
+      if (item.type !== "weight") return;
+      const ip = `segments[${si}].items[${ii}]`;
+      if (!subjectIds.exerciseIds.has(item.exerciseId)) {
+        const ex = exById.get(item.exerciseId);
+        if (ex && !isExerciseAvailableForEquipment(ex, options.equipment)) {
+          hardErrors.push(
+            `${ip}.exerciseId: ${ex.name} requires ${ex.equipment} equipment or an enabled specialty pack not available in your setup. Choose an exercise from context.catalogs.`,
+          );
+        }
+      }
+      (item.alternativeExerciseIds ?? []).forEach((altId, ai) => {
+        if (subjectIds.exerciseIds.has(altId)) return;
+        const alt = exById.get(altId);
+        if (alt && !isExerciseAvailableForEquipment(alt, options.equipment)) {
+          hardErrors.push(
+            `${ip}.alternativeExerciseIds[${ai}]: ${alt.name} requires ${alt.equipment} equipment or an enabled specialty pack not available in your setup. Choose an exercise from context.catalogs.`,
+          );
+        }
+      });
+    });
   });
-  if (check.errors.length > 0) {
+
+  const remainingWarnings: string[] = [];
+  for (const w of check.warnings) {
+    if (w.message.includes("avoided movement pattern")) {
+      const m = /^segments\[(\d+)\]\.items\[(\d+)\]\.exerciseId$/.exec(w.path);
+      const si = m ? Number(m[1]) : -1;
+      const ii = m ? Number(m[2]) : -1;
+      const seg = si >= 0 ? workout.segments[si] : undefined;
+      const item = seg && ii >= 0 ? segmentItems(seg)[ii] : undefined;
+      if (item?.type === "weight" && !subjectIds.exerciseIds.has(item.exerciseId)) {
+        hardErrors.push(w.path ? `${w.path}: ${w.message}` : w.message);
+        continue;
+      }
+    }
+    remainingWarnings.push(w.message);
+  }
+
+  if (hardErrors.length > 0) {
     return {
       ok: false,
-      errors: check.errors.map((e) => (e.path ? `${e.path}: ${e.message}` : e.message)),
+      errors: [...new Set(hardErrors)],
     };
   }
 
+  const roundedWorkout = roundWorkoutWeights(workout, options.weightLoadUnit ?? "LB");
   const rationale = readStringArray(rawObj.rationale);
   const changes = readStringArray(rawObj.changes);
   const warnings = [
     ...envelope.issues.filter((i) => i.severity === "warning").map((i) => i.message),
-    ...check.warnings.map((w) => w.message),
+    ...remainingWarnings,
   ];
-  return { ok: true, workout, rationale, changes, warnings };
+  return { ok: true, workout: roundedWorkout, rationale, changes, warnings };
 }
 
 export async function runMapleWorkoutSuggestion(options: {
@@ -340,6 +464,8 @@ export async function runMapleWorkoutSuggestion(options: {
   modelId?: string;
   catalogs: WorkoutImportCatalogs;
   equipment: TrainingContextBundleInput["equipment"];
+  profile?: TrainingProfilePayload;
+  weightLoadUnit?: BodyWeightUnit;
   onStatus?: (message: string) => void;
 }): Promise<MapleWorkoutResult> {
   const subject = options.subjectWorkout ? { workout: options.subjectWorkout } : undefined;
@@ -359,6 +485,9 @@ export async function runMapleWorkoutSuggestion(options: {
     const parsed = parseMapleWorkoutResponse(completion.content, options.catalogs, {
       expectedWorkoutId: options.task === "workout_suggest_changes" ? options.subjectWorkout?.id : undefined,
       equipment: options.equipment,
+      subjectWorkout: options.subjectWorkout,
+      profile: options.profile,
+      weightLoadUnit: options.weightLoadUnit,
     });
     if (parsed.ok) {
       return {
@@ -396,7 +525,7 @@ export function parseMaplePlanResponse(
   savedWorkouts: Workout[],
   fallbackProgram?: FitnessProgram | null,
 ): { ok: true; program: FitnessProgram; rationale: string[]; dayNotes: Record<number, string>; warnings: string[] } | { ok: false; errors: string[] } {
-  const cleaned = stripJsonFence(rawText);
+  const cleaned = extractJsonObjectText(rawText);
   let raw: Record<string, unknown> | null = null;
   try {
     const parsed = JSON.parse(cleaned);

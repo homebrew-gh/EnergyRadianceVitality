@@ -103,4 +103,149 @@ describe("aiAuthoring", () => {
       expect(parsed.warnings[0]).toContain("w-unknown");
     }
   });
+
+  it("filters authoring catalog by home equipment while keeping cable, dumbbell, bodyweight, and custom lifts", () => {
+    const richExercises = [
+      { id: "erv-weight-exercise-bench-v1", name: "Barbell Bench Press", muscleGroup: "Chest", pushOrPull: "push" as const, equipment: "barbell" },
+      { id: "erv-weight-exercise-m-leg-press-v1", name: "Leg Press", muscleGroup: "Legs", pushOrPull: "push" as const, equipment: "machine" },
+      { id: "erv-weight-exercise-m-lat-pulldown-v1", name: "Lat Pulldown", muscleGroup: "Back", pushOrPull: "pull" as const, equipment: "machine" },
+      { id: "erv-weight-exercise-db-press-v1", name: "Dumbbell Press", muscleGroup: "Chest", pushOrPull: "push" as const, equipment: "dumbbell" },
+      { id: "erv-weight-exercise-bw-pushup-v1", name: "Push-Up", muscleGroup: "Chest", pushOrPull: "push" as const, equipment: "other" },
+      { id: "erv-weight-exercise-web-landmine", name: "Custom Row", muscleGroup: "Back", pushOrPull: "pull" as const, equipment: "other" },
+    ];
+    const bundle = buildWorkoutAuthoringContext(
+      {
+        profile: emptyTrainingProfile(),
+        snapshot: buildTrainingSnapshot({ weightLogs: [], cardioLogs: [], exercises: richExercises }),
+        equipment: {
+          gymMembership: false,
+          equipment: [
+            { id: "eq-db", name: "Dumbbells", catalogKind: "DUMBBELLS", modalities: ["WEIGHT_TRAINING"] },
+            { id: "eq-cable", name: "Cable", catalogKind: "CABLE_STATION", modalities: ["WEIGHT_TRAINING"] },
+          ],
+          enabledWeightExercisePackIds: [],
+        },
+        exercises: richExercises,
+        stretchCatalog: [],
+        cardioCatalog: [],
+        workouts: [],
+        weightRoutines: [],
+        cardioRoutines: [],
+        stretchRoutines: [],
+      },
+      { todayIso: "2026-12-28" },
+    );
+    const ids = ((bundle.context.catalogs as { exercises: { id: string }[] }).exercises).map((e) => e.id);
+    expect(ids).toContain("erv-weight-exercise-m-lat-pulldown-v1");
+    expect(ids).toContain("erv-weight-exercise-db-press-v1");
+    expect(ids).toContain("erv-weight-exercise-bw-pushup-v1");
+    expect(ids).toContain("erv-weight-exercise-web-landmine");
+    expect(ids).not.toContain("erv-weight-exercise-bench-v1");
+    expect(ids).not.toContain("erv-weight-exercise-m-leg-press-v1");
+  });
+
+  it("strips think blocks, enforces equipment and avoided-pattern errors on new lifts, keeps subject warnings, and rounds weights", () => {
+    const testExercises = [
+      { id: "erv-weight-exercise-bench-v1", name: "Barbell Bench Press", muscleGroup: "Chest", pushOrPull: "push" as const, equipment: "barbell" },
+      { id: "erv-weight-exercise-db-press-v1", name: "Dumbbell Press", muscleGroup: "Chest", pushOrPull: "push" as const, equipment: "dumbbell" },
+      { id: "erv-weight-exercise-db-ohp-v1", name: "Dumbbell Shoulder Press", muscleGroup: "Shoulders", pushOrPull: "push" as const, equipment: "dumbbell" },
+    ];
+    const catalogs = { exercises: testExercises, stretchCatalog: [], cardioCatalog: [] };
+    const homeDb = {
+      gymMembership: false,
+      equipment: [{ id: "eq-db", name: "Dumbbells", catalogKind: "DUMBBELLS" as const, modalities: ["WEIGHT_TRAINING" as const] }],
+      enabledWeightExercisePackIds: [],
+    };
+    const profile = { ...emptyTrainingProfile(), avoidMovementPatterns: ["heavy_overhead"] };
+
+    // New workout with barbell lift -> hard error
+    const badGear = parseMapleWorkoutResponse(
+      `<think>Let's pick bench {yes}</think>Here:\n\`\`\`json\n${JSON.stringify({
+        ervWorkoutImportVersion: 1,
+        workouts: [
+          {
+            id: "gen-1",
+            name: "Home Push",
+            segments: [
+              { id: "s1", kind: "straight_sets", items: [{ id: "i1", type: "weight", exerciseId: "erv-weight-exercise-bench-v1", prescription: { setCount: 3, targetReps: 8 } }] },
+            ],
+          },
+        ],
+      })}\n\`\`\``,
+      catalogs,
+      { equipment: homeDb, profile, weightLoadUnit: "LB" },
+    );
+    expect(badGear.ok).toBe(false);
+    if (!badGear.ok) expect(badGear.errors.join(" ")).toContain("barbell");
+
+    // Existing subject workout keeping barbell lift -> warning only, weights rounded to 2.5 lb step
+    const subject: Workout = {
+      id: "w-1",
+      name: "Old Push",
+      segments: [
+        {
+          id: "s1",
+          kind: "straight_sets",
+          items: [{ id: "i1", type: "weight", exerciseId: "erv-weight-exercise-bench-v1", prescription: { setCount: 3, targetReps: 5, targetWeightKg: 80 } }],
+        },
+      ],
+    };
+    const keptOk = parseMapleWorkoutResponse(
+      `<think>Keeping existing lift</think>${JSON.stringify({
+        ervWorkoutImportVersion: 1,
+        workouts: [
+          {
+            id: "w-1",
+            name: "Old Push",
+            segments: [
+              {
+                id: "s1",
+                kind: "straight_sets",
+                items: [
+                  {
+                    id: "i1",
+                    type: "weight",
+                    exerciseId: "erv-weight-exercise-bench-v1",
+                    prescription: { setCount: 3, targetReps: 5, targetWeightKg: 84.1 },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      })}`,
+      catalogs,
+      { expectedWorkoutId: "w-1", subjectWorkout: subject, equipment: homeDb, profile, weightLoadUnit: "LB" },
+    );
+    expect(keptOk.ok).toBe(true);
+    if (keptOk.ok) {
+      expect(keptOk.warnings.some((w) => w.includes("barbell"))).toBe(true);
+      const item = keptOk.workout.segments[0]!.items![0]!;
+      expect(item.type).toBe("weight");
+      if (item.type === "weight") {
+        const lb = item.prescription!.targetWeightKg! * 2.2046226218;
+        expect(Math.abs(lb - Math.round(lb / 2.5) * 2.5)).toBeLessThan(0.01);
+      }
+    }
+
+    // Newly added avoided movement pattern -> hard error
+    const badPattern = parseMapleWorkoutResponse(
+      JSON.stringify({
+        ervWorkoutImportVersion: 1,
+        workouts: [
+          {
+            id: "gen-2",
+            name: "Shoulders",
+            segments: [
+              { id: "s1", kind: "straight_sets", items: [{ id: "i1", type: "weight", exerciseId: "erv-weight-exercise-db-ohp-v1", prescription: { setCount: 3, targetReps: 8 } }] },
+            ],
+          },
+        ],
+      }),
+      catalogs,
+      { equipment: homeDb, profile, weightLoadUnit: "LB" },
+    );
+    expect(badPattern.ok).toBe(false);
+    if (!badPattern.ok) expect(badPattern.errors.join(" ")).toContain("heavy_overhead");
+  });
 });

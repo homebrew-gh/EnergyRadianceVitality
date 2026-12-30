@@ -1,6 +1,6 @@
 //! Server-owned coach prompts. The browser cannot replace these.
 
-pub const PROMPT_VERSION: &str = "4";
+pub const PROMPT_VERSION: &str = "5";
 
 const WORKOUT_SCHEMA_GUIDE: &str = "\
 Workout schema (inside ervWorkoutImportVersion: 1 envelope):\n\
@@ -15,7 +15,8 @@ Workout schema (inside ervWorkoutImportVersion: 1 envelope):\n\
   - rest: {id, type: \"rest\", durationSeconds}\n\
   - note: {id, type: \"note\", text}\n\
 - Warm-up sets: place leading {warmup: true, reps, targetReps, weightKg, targetWeightKg} entries before working sets in prescription.sets, and set setCount to the total length of sets. Only use warm-up sets inside straight_sets segments (supersets and circuits run one set per round without warm-ups or per-lift rest).\n\
-- Respect equipment (when gym access is false, stick to listed home gear), avoidMovementPatterns, typicalSessionMinutes, and style preset hints.";
+- Use context.liftTrends (recentSessions, trend, flags, ruleSuggestion) when setting or progressing loads. Never raise a lift's target weight if it has no recent logged sessions or missed its rep target last session.\n\
+- Never prescribe exercises that require equipment missing from context.equipment; only use ids from context.catalogs (or already present in subject.workout). Respect context.profile.movementsToAvoid, context.profile.limitationNotes, context.profile.typicalSessionMinutes, and context.profile.trainingStyles.";
 
 pub fn system_prompt(task: &str, json_object: bool) -> String {
     let mut prompt = if task == "analysis" && json_object {
@@ -48,7 +49,7 @@ Return one JSON object with this exact shape:\n\
 Rules:\n\
 - Give the workout a new UUID-style id and set sourceLabel to \"AI · Maple\".\n\
 - Give every segment and item a stable id.\n\
-- Match the session length, primaryGoal, training styles, equipment, and avoidMovementPatterns from context.profile and context.equipment.\n\n"
+- Match the session length, primaryGoal, trainingStyles, equipment, movementsToAvoid, and limitationNotes from context.profile and context.equipment.\n\n"
         }
         "plan_suggest" => {
             "\n\nSuggest one weekly training plan using ONLY workouts in context.savedWorkouts.\n\
@@ -57,7 +58,7 @@ Return one JSON object with this exact shape:\n\
 Rules:\n\
 - days must contain all 7 days (dayOfWeek 1 = Monday through 7 = Sunday).\n\
 - Use ONLY exact id values from context.savedWorkouts[].id in workoutIds (empty array for rest days).\n\
-- Respect context.profile.typicalTrainingDaysPerWeek (do not exceed it by more than 1 day).\n\
+- Respect context.profile.trainingDaysPerWeek (do not exceed it by more than 1 day).\n\
 - Avoid scheduling the exact same workout on consecutive days (including Sunday -> Monday).\n\
 - Consider weeklySetsByMuscle, weeklyTraining, and context.activeProgram if present."
         }
@@ -81,7 +82,7 @@ Do not make medical claims. Advice is training guidance, not a diagnosis.";
 const CONTEXT_GUIDE: &str = "\
 How to read the context:\n\
 - savedWorkouts and savedWeightRoutines are the plan. Each lists the exercises programmed in it.\n\
-- liftTrends are computed by ERV from the logs, one row per lift, most-trained first. recentSessions lists the sets done each session, newest first, with an estimated one-rep max. planned is the prescription from the saved workouts named in plannedIn. trend, flags, and ruleSuggestion are computed, so trust them over your own arithmetic.\n\
+- liftTrends are computed by ERV from the logs, one row per lift, most-trained first. recentSessions lists the sets done each session, newest first, with avgRir when logged and an estimated one-rep max. planned is the prescription from the saved workouts named in plannedIn (or plannedByWorkout when different workouts prescribe different sets/reps/loads). hasNewData is false when no new session was logged since the previous review or period start — treat it as a missed or unlogged workout: NEVER raise load and NEVER penalize or deload; set target.action to \"hold\" and keep the current planned or last working target. trend, flags, and ruleSuggestion are computed, so trust them over your own arithmetic.\n\
 - ruleSuggestion is the next load from a standard double-progression rule. Follow it unless the flags, RPE, or weekly training give a reason not to, and say that reason.\n\
 - weeklyTraining compares training days in each recent week with plannedDaysPerWeek. weeklySetsByMuscle is the average working sets per week for each muscle group.\n\
 - bodyWeight, when present, is the logged body weight trend with weekly averages. Relate it to the goal, for example gaining while building muscle or losing while cutting. Do not comment on appearance or give diet prescriptions.\n\
@@ -137,6 +138,7 @@ Coaching rules:\n\
 - Prioritise by impact on profile.primaryGoal. Put the most important lift and action first.\n\
 - For each lift, start from ruleSuggestion. Change it only when flags, RPE, weekly training, or body weight give a reason, and give that reason in why.\n\
 - Never raise the load on a lift that missed its rep target last session.\n\
+- If a lift had no new logged sessions recently (for example a missed workout), do not penalize the athlete or raise its load; hold the current target.\n\
 - Prefer one change per lift. Do not rewrite the program.\n\
 - Only name lifts that appear in liftTrends, and use their names exactly.\n\
 - consistency: on_track when averageTrainingDaysPerWeek is within 0.5 of plannedDaysPerWeek, behind when lower, ahead when more than 1 higher, unknown when there is no plan.\n\
@@ -146,7 +148,7 @@ Coaching rules:\n\
 Reply with one JSON object with exactly these keys:\n\
 headline: one sentence of at most 25 words with the verdict and the single most important change.\n\
 status: an object with consistency (on_track, behind, ahead, or unknown), progress (improving, flat, slipping, or unknown), and recovery (ok, watch, or unknown).\n\
-lifts: up to 6 objects, most important first, each with name, trend (up, flat, down, or new), next (the next session's load and reps, for example \"185 × 8, 8, 8\"), and why (one sentence with numbers).\n\
+lifts: up to 6 objects, most important first, each with name, trend (up, flat, down, or new), next (the next session's load and reps, for example \"185 × 8, 8, 8\"), target (an object with weight in units.weight or null for bodyweight/timed lifts, sets, reps, optional repRangeMin, repRangeMax, perSetReps, rir, durationSeconds, workoutName, and action: \"progress\", \"add_reps\", \"hold\", or \"deload\"), and why (one sentence with numbers).\n\
 nextWeek: two or three objects, highest impact first, each with action (one sentence the athlete can do) and why (one sentence with numbers).\n\
 wins: zero to three short strings, each backed by a number.\n\
 watchOuts: zero to three objects, each with text and evidence.\n\
@@ -154,7 +156,7 @@ bodyWeight: one sentence relating the body weight trend to the goal, or null whe
 confidence: high, medium, or low.\n\
 missingData: one sentence on missing data that would change the advice, or null.\n\n\
 Shape example with placeholder values, not advice:\n\
-{{\"headline\":\"...\",\"status\":{{\"consistency\":\"on_track\",\"progress\":\"flat\",\"recovery\":\"unknown\"}},\"lifts\":[{{\"name\":\"...\",\"trend\":\"flat\",\"next\":\"...\",\"why\":\"...\"}}],\"nextWeek\":[{{\"action\":\"...\",\"why\":\"...\"}}],\"wins\":[\"...\"],\"watchOuts\":[{{\"text\":\"...\",\"evidence\":\"...\"}}],\"bodyWeight\":null,\"confidence\":\"medium\",\"missingData\":null}}"
+{{\"headline\":\"...\",\"status\":{{\"consistency\":\"on_track\",\"progress\":\"flat\",\"recovery\":\"unknown\"}},\"lifts\":[{{\"name\":\"...\",\"trend\":\"flat\",\"next\":\"...\",\"target\":{{\"weight\":185,\"sets\":3,\"reps\":8,\"action\":\"hold\"}},\"why\":\"...\"}}],\"nextWeek\":[{{\"action\":\"...\",\"why\":\"...\"}}],\"wins\":[\"...\"],\"watchOuts\":[{{\"text\":\"...\",\"evidence\":\"...\"}}],\"bodyWeight\":null,\"confidence\":\"medium\",\"missingData\":null}}"
     )
 }
 
@@ -199,6 +201,8 @@ mod tests {
             assert!(prompt.contains(key), "missing {key}");
         }
         assert!(prompt.contains("units.weight"));
+        assert!(prompt.contains("target"));
+        assert!(prompt.contains("hasNewData"));
         assert!(prompt.contains("\"headline\":\"...\""));
         assert!(prompt.ends_with("Do not wrap it in Markdown fences."));
     }

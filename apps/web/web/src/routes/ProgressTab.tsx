@@ -785,32 +785,49 @@ export function ProgressTab() {
     ],
   );
 
-  const reviewBundleInput = useMemo(
-    () => ({
+  const reviewBundleInput = useMemo(() => {
+    const computedAtMs = lastLoadedAt ?? 0;
+    const todayIso = formatIsoDate(new Date(computedAtMs > 0 ? computedAtMs : Date.now()));
+    let windowDays: number;
+    if (periodWeeks != null) {
+      windowDays = periodWeeks * 7;
+    } else {
+      const dates = [
+        ...filteredWeightLogs.map((log) => log.date),
+        ...filteredCardioLogs.map((log) => log.date),
+      ].sort();
+      const earliest = dates[0];
+      const spanDays = earliest
+        ? Math.round((Date.parse(`${todayIso}T00:00:00Z`) - Date.parse(`${earliest}T00:00:00Z`)) / 86_400_000) + 1
+        : 28;
+      windowDays = Math.max(28, spanDays);
+    }
+    return {
       ...contextBundleInput,
       snapshot: buildTrainingSnapshot({
         weightLogs: filteredWeightLogs,
         cardioLogs: filteredCardioLogs,
         exercises,
-        computedAtMs: lastLoadedAt ?? 0,
+        windowDays,
+        computedAtMs,
       }),
       weightLogs: filteredWeightLogs,
       cardioLogs: filteredCardioLogs,
       equipmentUnit: weightLoadUnit,
       bodyWeights,
       wellnessRecords: relayRecords,
-    }),
-    [
-      bodyWeights,
-      relayRecords,
-      contextBundleInput,
-      filteredWeightLogs,
-      filteredCardioLogs,
-      exercises,
-      lastLoadedAt,
-      weightLoadUnit,
-    ],
-  );
+    };
+  }, [
+    bodyWeights,
+    relayRecords,
+    contextBundleInput,
+    filteredWeightLogs,
+    filteredCardioLogs,
+    exercises,
+    lastLoadedAt,
+    periodWeeks,
+    weightLoadUnit,
+  ]);
 
   const [selectedExerciseId, setSelectedExerciseId] = useState<string>("");
 

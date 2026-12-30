@@ -3,6 +3,7 @@ import type { OwnedEquipmentItem } from "./fitnessEquipment";
 import { phoneCompatibilityWarnings } from "./phoneCompatibility";
 import { entryOf, type Entry, type Row } from "./server/entries";
 import type { DraftRow } from "./server/drafts";
+import { isExerciseAvailableForEquipment } from "./weightExerciseAvailability";
 import {
   previewWorkoutImport,
   SEGMENT_KINDS,
@@ -47,21 +48,6 @@ function isNonNegNum(v: unknown): boolean {
   return typeof v === "number" && Number.isFinite(v) && v >= 0;
 }
 
-function requiredCatalogKind(equipment: string): string | null {
-  switch (equipment.toLowerCase()) {
-    case "barbell":
-      return "BARBELL";
-    case "dumbbell":
-      return "DUMBBELLS";
-    case "kettlebell":
-      return "KETTLEBELLS";
-    case "machine":
-      return "CABLE_STATION";
-    default:
-      return null;
-  }
-}
-
 export function validateWorkoutProposal(
   workout: Entry,
   ctx: WorkoutProposalCheckContext,
@@ -72,9 +58,8 @@ export function validateWorkoutProposal(
   const exById = new Map(ctx.exercises.map((e) => [e.id, e]));
   const stretchIds = new Set(ctx.stretchCatalog.map((s) => s.id));
   const cardioIds = new Set(ctx.cardioCatalog.map((c) => c.id.toLowerCase()));
-  const ownedKinds = new Set(ctx.equipment.map((item) => item.catalogKind));
   const enabledPacks = new Set(ctx.enabledWeightExercisePackIds);
-  const checkHomeGear = !ctx.gymMembership && ctx.equipment.length > 0;
+  const checkHomeGear = !ctx.gymMembership;
 
   const name = typeof workout.name === "string" ? workout.name.trim() : "";
   if (!name) {
@@ -124,21 +109,25 @@ export function validateWorkoutProposal(
         } else if (!ex && ctx.exercises.length > 0) {
           errors.push({ severity: "error", path: `${ip}.exerciseId`, message: `Unknown exercise "${exId}".` });
         } else if (ex) {
-          if (checkHomeGear) {
-            const needed = requiredCatalogKind(ex.equipment);
-            if (needed && !ownedKinds.has(needed as OwnedEquipmentItem["catalogKind"])) {
-              warnings.push({
-                severity: "warning",
-                path: `${ip}.exerciseId`,
-                message: `${ex.name} uses ${ex.equipment} equipment, which is not in your listed home gear.`,
-              });
-            }
-          }
-          if (ex.exercisePackId && !enabledPacks.has(ex.exercisePackId)) {
+          const disabledPack = Boolean(ex.exercisePackId && !enabledPacks.has(ex.exercisePackId));
+          if (disabledPack) {
             warnings.push({
               severity: "warning",
               path: `${ip}.exerciseId`,
               message: `${ex.name} belongs to specialty pack "${ex.exercisePackId}", which is not enabled.`,
+            });
+          } else if (
+            checkHomeGear &&
+            !isExerciseAvailableForEquipment(ex, {
+              gymMembership: ctx.gymMembership,
+              equipment: ctx.equipment,
+              enabledWeightExercisePackIds: ctx.enabledWeightExercisePackIds,
+            })
+          ) {
+            warnings.push({
+              severity: "warning",
+              path: `${ip}.exerciseId`,
+              message: `${ex.name} uses ${ex.equipment} equipment, which is not in your listed home gear.`,
             });
           }
         }

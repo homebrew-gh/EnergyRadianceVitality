@@ -309,6 +309,10 @@ export function buildTrainingContextMarkdown(input: TrainingContextBundleInput):
     profile: input.profile,
     weightLogs: input.weightLogs ?? [],
     cardioLogs: input.cardioLogs ?? [],
+    computedAtMs:
+      input.snapshot.computedAtEpochSeconds > 0
+        ? input.snapshot.computedAtEpochSeconds * 1000
+        : undefined,
   });
   const customExercises = input.exercises
     .filter((e) => !e.id.startsWith("erv-weight-exercise-"))
@@ -411,6 +415,10 @@ export function buildTrainingContextJson(input: TrainingContextBundleInput): str
     profile: input.profile,
     weightLogs: input.weightLogs ?? [],
     cardioLogs: input.cardioLogs ?? [],
+    computedAtMs:
+      input.snapshot.computedAtEpochSeconds > 0
+        ? input.snapshot.computedAtEpochSeconds * 1000
+        : undefined,
   });
   const body = {
     ervTrainingContextVersion: TRAINING_CONTEXT_VERSION,

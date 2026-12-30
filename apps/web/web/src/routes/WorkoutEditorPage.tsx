@@ -54,8 +54,8 @@ import {
 import {
   applyCoachTargetToPrescription,
   evaluateBuilderCoachChecks,
-  parseCoachTargetPrescription,
   parseLatestCoachReview,
+  resolveCoachTarget,
 } from "../lib/coachBuilderSignals";
 import type { CoachLiftTarget } from "../lib/coachReviewSync";
 import type { TrainingContextBundleInput } from "../lib/trainingContextBundle";
@@ -86,6 +86,7 @@ import { formatWeightLoadNumber, weightLoadUnitSuffix } from "../lib/weightLoadU
 import { buildWorkoutPreview, formatDuration, workoutOverviewStats } from "../lib/workoutPreview";
 import {
   defaultCardioModeForSegment,
+  exerciseSupportsTargetWeight,
   newCardioItem,
   newMobilityItem,
   newWeightItem,
@@ -792,7 +793,15 @@ export function WorkoutEditorPage() {
         if (item.type !== "weight") return item;
         const entry = coachTargets.get(item.exerciseId);
         if (!entry) return item;
-        const parsed = parseCoachTargetPrescription(entry.target.next, entry.weightUnit);
+        const raw = resolveCoachTarget(entry.target, entry.weightUnit);
+        if (!raw) return item;
+        const ex = exercises.find((e) => e.id === item.exerciseId);
+        const supportsWeight = ex ? exerciseSupportsTargetWeight(ex) : true;
+        const parsed = supportsWeight
+          ? raw
+          : raw.targetReps != null || raw.setCount != null || raw.durationSeconds != null
+            ? { ...raw, weightKg: null }
+            : null;
         if (!parsed) return item;
         applied += 1;
         return {
