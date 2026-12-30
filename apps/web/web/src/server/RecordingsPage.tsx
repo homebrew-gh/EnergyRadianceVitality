@@ -1,6 +1,5 @@
 /** /app/media: every route and heart rate recording the server holds. Body photos stay on the phone's screen. */
 import { useState } from "react";
-import { SectionHeader } from "../components/FieldLabel";
 import { PageHeader } from "../components/PageHeader";
 import { recordings, theApp, type Role } from "../lib/server/app";
 import { useTrainingHistory } from "../lib/trainingHistoryData";
@@ -13,7 +12,8 @@ export function RecordingsPage() {
   const { reload, loading } = useTrainingHistory();
   const [role, setRole] = useState<Role | "all">("all");
   const [shown, setShown] = useState(PAGE);
-  const all = recordings(theApp().store).filter((r) => role === "all" || r.role === role);
+  const totalRecordings = recordings(theApp().store);
+  const all = totalRecordings.filter((r) => role === "all" || r.role === role);
   return (
     <div className="space-y-6">
       <PageHeader
@@ -43,10 +43,18 @@ export function RecordingsPage() {
         <span className="text-sm text-muted">{all.length === 1 ? "1 recording" : `${all.length} recordings`}</span>
       </div>
       {all.length === 0 ? (
-        <section className="card space-y-2 p-5">
-          <SectionHeader>No Recordings Yet</SectionHeader>
-          <p className="text-sm text-muted">Record a session with GPS or a heart rate strap on your phone. It shows here once it is on the server.</p>
-        </section>
+        totalRecordings.length === 0 ? (
+          <section className="card space-y-2 p-5">
+            <p className="text-sm text-muted">No recordings yet. Record a session with GPS or a heart rate strap on your phone.</p>
+          </section>
+        ) : (
+          <section className="card space-y-3 p-5">
+            <p className="text-sm text-muted">No recordings match this filter.</p>
+            <button type="button" className="btn-ghost text-sm" onClick={() => { setRole("all"); setShown(PAGE); }}>
+              Clear filters
+            </button>
+          </section>
+        )
       ) : (
         <section className="grid gap-4 lg:grid-cols-2">
           {all.slice(0, shown).map((r) => (

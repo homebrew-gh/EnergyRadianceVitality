@@ -162,7 +162,7 @@ suspend fun shouldShowFirstRunSetup(
     return true
 }
 
-private suspend fun hasExistingUserData(
+internal suspend fun hasExistingUserData(
     context: Context,
     userPreferences: UserPreferences,
 ): Boolean {
@@ -213,6 +213,12 @@ private suspend fun hasExistingUserData(
 
     val heatColdState = HeatColdRepository(appContext).currentState()
     if (heatColdState.saunaLogs.isNotEmpty() || heatColdState.coldLogs.isNotEmpty()) return true
+
+    val workoutState = com.erv.app.workouts.WorkoutRepository(appContext).currentState()
+    if (workoutState.workouts.isNotEmpty()) return true
+
+    val fastingState = com.erv.app.fasting.FastingRepository(appContext).currentState()
+    if (fastingState.history.isNotEmpty() || fastingState.activeSession != null) return true
 
     return false
 }

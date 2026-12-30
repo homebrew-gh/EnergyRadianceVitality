@@ -1,6 +1,6 @@
 import { utils } from '@start9labs/start-sdk'
 import { storeJson } from '../fileModels/store.json'
-import { firstAccountArgs } from '../firstAccount'
+import { firstAccountArgs, firstAccountResult } from '../firstAccount'
 import { sdk } from '../sdk'
 import { dataDir, mounts, timezone, uiAddresses, uiPort } from '../utils'
 
@@ -49,7 +49,7 @@ export const createAdmin = sdk.Action.withInput(
     npub: Value.text({
       name: 'Your npub',
       description:
-        'Needed to import: enter the public key your ERV app uses, because the import checks it. It also lets you sign in with that Nostr key. You get a password either way.',
+        'Optional. Leave empty unless you already use Nostr or are importing ERV 0.1 exports (the import checks that the export\'s npub is on the account). You always get a username and password.',
       required: false,
       default: null,
       placeholder: 'npub1…',
@@ -70,12 +70,7 @@ export const createAdmin = sdk.Action.withInput(
   async ({ effects, input }) => {
     const password = utils.getDefaultString({ charset: 'a-k,m-z,A-H,J-N,P-Z,2-9', len: 24 })
     await cli(effects, firstAccountArgs(input), `${password}\n`)
-    return {
-      version: '1',
-      title: 'Account created',
-      message: `Save this password now: it is shown only once. Start ERV, open the Web UI and sign in as "${input.username}" with it${input.npub ? ', or with your Nostr key' : ''}.`,
-      result: { type: 'single', value: password, masked: true, copyable: true, qr: false },
-    }
+    return firstAccountResult(input.username, password)
   },
 )
 

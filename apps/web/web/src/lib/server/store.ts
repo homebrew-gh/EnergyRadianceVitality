@@ -105,6 +105,11 @@ export class Store {
     return { values: p.preferences, version: p.version };
   }
 
+  /** True when the server holds at least one record for this person (built-in catalogs are excluded). */
+  hasAnyRecords(): boolean {
+    return this.rows.size > 0;
+  }
+
   /** This person's records of a type, oldest first. */
   all(type: string): Row[] {
     return [...this.rows.values()].filter((r) => r.type === type).sort((a, b) => (a.id < b.id ? -1 : 1));

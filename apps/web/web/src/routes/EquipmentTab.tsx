@@ -237,7 +237,7 @@ export function EquipmentTab() {
           Add anything else (bench, bike, cable attachments, etc.) — or edit items from quick add.
         </p>
         {equipment.length === 0 ? (
-          <p className="text-sm text-muted">No equipment added yet.</p>
+          <p className="text-sm text-muted">No home equipment yet. Add the gear you own so workout checks match your setup.</p>
         ) : (
           <ul className="space-y-2">
             {equipment.map((item) => (

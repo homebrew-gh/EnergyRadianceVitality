@@ -86,7 +86,8 @@ import com.erv.app.cycling.LocalFtms
 import com.erv.app.hr.LocalHeartRateBle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.erv.app.ui.onboarding.FirstRunSetupScreen
-import com.erv.app.ui.onboarding.RelaySetupScreen
+import com.erv.app.ui.onboarding.ServerOnboardingScreen
+import com.erv.app.ui.onboarding.hasExistingUserData
 import com.erv.app.ui.onboarding.shouldShowFirstRunSetup
 import com.erv.app.ui.theme.ErvTheme
 import androidx.core.content.ContextCompat
@@ -254,7 +255,7 @@ class MainActivity : AppCompatActivity() {
     }
 }
 
-private enum class AppState { LoggedOut, Onboarding, Ready }
+private enum class AppGate { Loading, Onboarding, Ready }
 
 @Composable
 private fun ErvApp(
@@ -270,16 +271,10 @@ private fun ErvApp(
     pendingCardioImport: MutableStateFlow<android.net.Uri?>,
 ) {
     val context = LocalContext.current
-    var appState by remember {
-        mutableStateOf(if (keyManager.isLoggedIn) AppState.Ready else AppState.LoggedOut)
-    }
-    LaunchedEffect(Unit) {
-        if (!keyManager.isLoggedIn && userPreferences.useAppWithoutNostrAccount.first()) {
-            appState = AppState.Ready
-        }
-    }
-    var onboardingLoading by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var appGate by remember { mutableStateOf(AppGate.Loading) }
     var firstRunSetupRequired by remember { mutableStateOf<Boolean?>(null) }
+    var nostrRevision by remember { mutableIntStateOf(0) }
 
     fun resolveSigner(): EventSigner? {
         return keyManager.createLocalSigner()
@@ -287,119 +282,72 @@ private fun ErvApp(
                 AmberSigner(keyManager.publicKeyHex!!, amberHost, context.contentResolver, keyManager.amberPackageName!!)
             else null)
     }
-    var onboardingPool by remember { mutableStateOf<RelayPool?>(null) }
-    val trustSelfSignedLanTls by userPreferences.trustSelfSignedLanTls.collectAsState(initial = false)
-    DisposableEffect(onboardingPool) {
-        val pool = onboardingPool
-        onDispose { pool?.disconnect() }
-    }
-
-    val scope = rememberCoroutineScope()
-
-    fun recreateOnboardingPool(signer: EventSigner, trustTls: Boolean) {
-        onboardingPool?.disconnect()
-        val pool = RelayPool(signer, RelayOkHttpClient.create(trustTls), trustTls)
-        pool.setRelays(keyManager.relayUrlsForPool())
-        onboardingPool = pool
-    }
 
     LaunchedEffect(Unit) {
         userPreferences.ensureMediaKeysSplitV1()
         userPreferences.ensureBleSavedDevicesMigration()
         userPreferences.ensureCardioDistanceDefaultMiles()
-    }
-    LaunchedEffect(appState) {
-        firstRunSetupRequired = if (appState == AppState.Ready) {
-            withContext(Dispatchers.IO) {
-                shouldShowFirstRunSetup(context.applicationContext, userPreferences)
+
+        val appCtx = context.applicationContext
+        val serverAccount = ServerSync.of(appCtx).session.account.value
+        val alreadySetUp = withContext(Dispatchers.IO) {
+            ServerSync.connected.value ||
+                serverAccount.connected ||
+                keyManager.isLoggedIn ||
+                userPreferences.useAppWithoutNostrAccount.first() ||
+                userPreferences.firstRunSetupCompleted.first() ||
+                hasExistingUserData(appCtx, userPreferences)
+        }
+        if (alreadySetUp) {
+            // An update or an already-configured install never re-runs Quick Setup.
+            firstRunSetupRequired = if (ServerSync.connected.value || serverAccount.connected) {
+                false
+            } else {
+                withContext(Dispatchers.IO) {
+                    shouldShowFirstRunSetup(appCtx, userPreferences)
+                }
             }
+            appGate = AppGate.Ready
         } else {
-            null
+            appGate = AppGate.Onboarding
         }
     }
 
-    when (appState) {
-        AppState.LoggedOut -> LoginScreen(
-            keyManager = keyManager,
-            amberHost = amberHost,
-            onContinueWithoutAccount = {
-                scope.launch {
-                    userPreferences.setUseAppWithoutNostrAccount(true)
-                    appState = AppState.Ready
-                }
-            },
-            onLoginSuccess = {
-                scope.launch { userPreferences.setUseAppWithoutNostrAccount(false) }
-                resolveSigner()?.let { activeSigner ->
-                    appState = AppState.Onboarding
-                    onboardingLoading = true
-                    onboardingPool = null
-                    scope.launch {
-                        val resolved = runPostLoginSetup(keyManager, activeSigner, userPreferences)
-                        if (resolved) {
-                            onboardingLoading = false
-                            appState = AppState.Ready
-                        } else {
-                            recreateOnboardingPool(
-                                activeSigner,
-                                userPreferences.peekTrustSelfSignedLanTls(),
-                            )
-                            onboardingLoading = false
-                        }
-                    }
-                } ?: run {
-                    onboardingLoading = false
-                    appState = AppState.LoggedOut
-                }
-            }
-        )
-        AppState.Onboarding -> {
-            if (onboardingLoading) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator()
-                        Spacer(Modifier.height(16.dp))
-                        Text("Setting up your relays…", style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-            } else {
-                RelaySetupScreen(
-                    keyManager = keyManager,
-                    relayPool = onboardingPool,
-                    trustSelfSignedLanTls = trustSelfSignedLanTls,
-                    onTrustTlsChange = { enabled ->
-                        scope.launch {
-                            userPreferences.setTrustSelfSignedLanTls(enabled)
-                            resolveSigner()?.let { recreateOnboardingPool(it, enabled) }
-                        }
-                    },
-                    onContinue = {
-                        scope.launch {
-                            onboardingPool?.let { pool ->
-                                pool.setRelays(keyManager.relayUrlsForPool())
-                                resolveSigner()?.let { currentSigner ->
-                                    RelayConfigImport.fetchAndApply(
-                                        keyManager,
-                                        currentSigner,
-                                        userPreferences,
-                                        pool,
-                                    )
-                                    SettingsSync.saveToNetwork(
-                                        context.applicationContext,
-                                        pool,
-                                        currentSigner,
-                                        keyManager,
-                                    )
-                                }
-                            }
-                            appState = AppState.Ready
-                            onboardingPool = null
-                        }
-                    }
-                )
-            }
+    when (appGate) {
+        AppGate.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
         }
-        AppState.Ready -> when (firstRunSetupRequired) {
+        AppGate.Onboarding -> {
+            val onboardingSigner = remember(nostrRevision) { resolveSigner() }
+            ServerOnboardingScreen(
+                signer = onboardingSigner,
+                amberHost = amberHost,
+                onUsePhoneOnly = {
+                    scope.launch {
+                        userPreferences.setUseAppWithoutNostrAccount(true)
+                        val showQuick = withContext(Dispatchers.IO) {
+                            shouldShowFirstRunSetup(context.applicationContext, userPreferences)
+                        }
+                        firstRunSetupRequired = showQuick
+                        appGate = AppGate.Ready
+                    }
+                },
+                onConnected = { skipQuickSetup ->
+                    scope.launch {
+                        if (skipQuickSetup) {
+                            userPreferences.setFirstRunSetupCompleted(true)
+                            firstRunSetupRequired = false
+                        } else {
+                            firstRunSetupRequired = withContext(Dispatchers.IO) {
+                                shouldShowFirstRunSetup(context.applicationContext, userPreferences)
+                            }
+                        }
+                        appGate = AppGate.Ready
+                    }
+                },
+            )
+        }
+        AppGate.Ready -> when (firstRunSetupRequired) {
             null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
@@ -411,6 +359,8 @@ private fun ErvApp(
                 keyManager = keyManager,
                 amberHost = amberHost,
                 userPreferences = userPreferences,
+                nostrRevision = nostrRevision,
+                onNostrChanged = { nostrRevision++ },
                 pendingReminderRoutineId = pendingReminderRoutineId,
                 consumePendingReminderRoutineId = consumePendingReminderRoutineId,
                 navigateToWeightLiveWorkout = navigateToWeightLiveWorkout,
@@ -418,48 +368,20 @@ private fun ErvApp(
                 navigateToFasting = navigateToFasting,
                 navigateToWorkoutRun = navigateToWorkoutRun,
                 pendingCardioImport = pendingCardioImport,
-                onRequestNostrLogin = {
-                    scope.launch {
-                        userPreferences.setUseAppWithoutNostrAccount(false)
-                        appState = AppState.LoggedOut
-                    }
-                },
                 onLogout = {
                     scope.launch {
                         RelayPayloadDigestStore.get(context.applicationContext).clear()
-                        userPreferences.setUseAppWithoutNostrAccount(false)
                         keyManager.logout()
-                        appState = AppState.LoggedOut
+                        nostrRevision++
                     }
                 },
                 onAllDataDeleted = {
-                    appState = AppState.LoggedOut
+                    nostrRevision++
+                    firstRunSetupRequired = null
+                    appGate = AppGate.Onboarding
                 },
             )
         }
-    }
-}
-
-/**
- * After login: when the user already has relays saved, connect and try to import NIP-65,
- * Blossom servers (kind 10063), and encrypted `erv/settings`. Returns true when settings
- * were found (skip relay onboarding), false when the user must add a relay first.
- */
-private suspend fun runPostLoginSetup(
-    keyManager: KeyManager,
-    signer: EventSigner,
-    userPreferences: UserPreferences
-): Boolean {
-    if (keyManager.relayUrlsForPool().isEmpty()) return false
-
-    val trustTls = userPreferences.peekTrustSelfSignedLanTls()
-    val pool = RelayPool(signer, RelayOkHttpClient.create(trustTls), trustTls)
-    try {
-        pool.setRelays(keyManager.relayUrlsForPool())
-        return RelayConfigImport.fetchAndApply(keyManager, signer, userPreferences, pool) ==
-            RelayConfigImportResult.SETTINGS_APPLIED
-    } finally {
-        pool.disconnect()
     }
 }
 
@@ -472,6 +394,8 @@ private fun MainAppShell(
     keyManager: KeyManager,
     amberHost: AmberLauncherHost,
     userPreferences: UserPreferences,
+    nostrRevision: Int,
+    onNostrChanged: () -> Unit,
     pendingReminderRoutineId: StateFlow<String?>,
     consumePendingReminderRoutineId: () -> Unit,
     navigateToWeightLiveWorkout: MutableStateFlow<Boolean>,
@@ -479,7 +403,6 @@ private fun MainAppShell(
     navigateToFasting: MutableStateFlow<Boolean>,
     navigateToWorkoutRun: MutableStateFlow<String?>,
     pendingCardioImport: MutableStateFlow<android.net.Uri?>,
-    onRequestNostrLogin: () -> Unit,
     onLogout: () -> Unit,
     onAllDataDeleted: () -> Unit,
 ) {
@@ -497,7 +420,7 @@ private fun MainAppShell(
     val workoutRepository = remember(context) { WorkoutRepository(context) }
     val bodyTrackerRepository = remember(context) { BodyTrackerRepository(context) }
     val reminderRepository = remember(context) { RoutineReminderRepository(context) }
-    val signer = remember(keyManager, amberHost) {
+    val signer = remember(keyManager, amberHost, nostrRevision) {
         keyManager.createLocalSigner()
             ?: (if (keyManager.loginMethod == KeyManager.LOGIN_AMBER && keyManager.publicKeyHex != null && keyManager.amberPackageName != null)
                 AmberSigner(keyManager.publicKeyHex!!, amberHost, context.contentResolver, keyManager.amberPackageName!!)
@@ -1098,7 +1021,7 @@ private fun MainAppShell(
                         runRelayDataSync(pool, sig, force = true)
                     },
                     showDeferNostrLoginEntry = !keyManager.isLoggedIn,
-                    onRequestNostrLogin = onRequestNostrLogin,
+                    onNostrChanged = onNostrChanged,
                     onLogout = onLogout,
                     onAllDataDeleted = onAllDataDeleted,
                 )
@@ -1108,291 +1031,5 @@ private fun MainAppShell(
             hostState = trainingRelaySnackbarHostState,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Login — routes between Welcome, Existing-user sign-in, and New-user backup
-// ---------------------------------------------------------------------------
-
-private enum class LoginStep { Welcome, ExistingUser, BackupKey }
-
-@Composable
-private fun LoginScreen(
-    keyManager: KeyManager,
-    amberHost: AmberLauncherHost,
-    onContinueWithoutAccount: () -> Unit,
-    onLoginSuccess: () -> Unit
-) {
-    var step by remember { mutableStateOf(LoginStep.Welcome) }
-    var generatedNsec by remember { mutableStateOf<String?>(null) }
-
-    when (step) {
-        LoginStep.Welcome -> WelcomeScreen(
-            onGetStarted = {
-                try {
-                    generatedNsec = keyManager.generateKeys()
-                    step = LoginStep.BackupKey
-                } catch (_: Exception) { /* astronomically unlikely */ }
-            },
-            onExistingAccount = { step = LoginStep.ExistingUser },
-            onContinueWithoutAccount = onContinueWithoutAccount
-        )
-        LoginStep.ExistingUser -> ExistingUserScreen(
-            keyManager = keyManager,
-            amberHost = amberHost,
-            onLoginSuccess = onLoginSuccess,
-            onBack = { step = LoginStep.Welcome }
-        )
-        LoginStep.BackupKey -> BackupKeyScreen(
-            nsec = generatedNsec!!,
-            onContinue = onLoginSuccess,
-            onBack = {
-                keyManager.logout()
-                generatedNsec = null
-                step = LoginStep.Welcome
-            }
-        )
-    }
-}
-
-@Composable
-private fun WelcomeScreen(
-    onGetStarted: () -> Unit,
-    onExistingAccount: () -> Unit,
-    onContinueWithoutAccount: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_sun),
-            contentDescription = null,
-            tint = Color(0xFFFFD600),
-            modifier = Modifier.size(72.dp)
-        )
-        Spacer(Modifier.height(16.dp))
-        Text("ERV", style = MaterialTheme.typography.headlineLarge)
-        Spacer(Modifier.height(4.dp))
-        Text("Energy Radiance Vitality", style = MaterialTheme.typography.bodyLarge)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Track your health and wellness.\nYour data stays yours.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-        Spacer(Modifier.height(48.dp))
-
-        Button(
-            onClick = onGetStarted,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Get started")
-        }
-        Spacer(Modifier.height(12.dp))
-        OutlinedButton(
-            onClick = onExistingAccount,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("I already have an account")
-        }
-        Spacer(Modifier.height(12.dp))
-        TextButton(
-            onClick = onContinueWithoutAccount,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Use ERV without a NOSTR Identity")
-        }
-    }
-}
-
-@Composable
-private fun ExistingUserScreen(
-    keyManager: KeyManager,
-    amberHost: AmberLauncherHost,
-    onLoginSuccess: () -> Unit,
-    onBack: () -> Unit
-) {
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    var nsecInput by remember { mutableStateOf("") }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    val amberAvailable = remember { AmberSigner.isAvailable(context) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text("Sign in", style = MaterialTheme.typography.headlineMedium)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Enter your private key to access your account.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-        Spacer(Modifier.height(24.dp))
-
-        OutlinedTextField(
-            value = nsecInput,
-            onValueChange = { nsecInput = it; errorMessage = null },
-            label = { FieldLabel("Private key (nsec or hex)") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(Modifier.height(12.dp))
-
-        Button(
-            onClick = {
-                try {
-                    keyManager.loginWithNsec(nsecInput.trim())
-                    onLoginSuccess()
-                } catch (e: Exception) {
-                    errorMessage = e.message ?: "Invalid key"
-                }
-            },
-            enabled = nsecInput.isNotBlank(),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Sign in")
-        }
-
-        if (amberAvailable) {
-            Spacer(Modifier.height(24.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(24.dp))
-
-            Button(
-                onClick = {
-                    scope.launch {
-                        try {
-                            val (pubkey, packageName) = AmberSigner.getPublicKey(amberHost)
-                            keyManager.loginWithAmber(pubkey, packageName)
-                            onLoginSuccess()
-                        } catch (e: Exception) {
-                            errorMessage = e.message ?: "Connection failed"
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Sign in with Amber")
-            }
-        }
-
-        errorMessage?.let {
-            Spacer(Modifier.height(16.dp))
-            Text(it, color = MaterialTheme.colorScheme.error)
-        }
-
-        Spacer(Modifier.height(24.dp))
-        TextButton(onClick = onBack) {
-            Text("Back")
-        }
-    }
-}
-
-@Composable
-private fun BackupKeyScreen(
-    nsec: String,
-    onContinue: () -> Unit,
-    onBack: () -> Unit
-) {
-    val clipboardManager = LocalClipboardManager.current
-    var copied by remember { mutableStateOf(false) }
-    var confirmed by remember { mutableStateOf(false) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text("Save your private key", style = MaterialTheme.typography.headlineMedium)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "This is the only way to access your account. " +
-                "Write it down or save it in a password manager. " +
-                "If you lose it, your data cannot be recovered.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-        Spacer(Modifier.height(24.dp))
-
-        ElevatedCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable {
-                    clipboardManager.setText(AnnotatedString(nsec))
-                    copied = true
-                },
-            elevation = CardDefaults.elevatedCardElevation(defaultElevation = 4.dp)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = "Your private key",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = nsec,
-                    style = MaterialTheme.typography.bodySmall,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = if (copied) "Copied!" else "Tap to copy",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (copied) MaterialTheme.colorScheme.primary
-                           else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        Spacer(Modifier.height(24.dp))
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(
-                checked = confirmed,
-                onCheckedChange = { confirmed = it }
-            )
-            Text(
-                text = "I have saved my private key",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.clickable { confirmed = !confirmed }
-            )
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        Button(
-            onClick = onContinue,
-            enabled = confirmed,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Continue")
-        }
-        Spacer(Modifier.height(8.dp))
-        TextButton(onClick = onBack) {
-            Text("Cancel")
-        }
     }
 }

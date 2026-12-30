@@ -23,6 +23,8 @@ internal data class Account(
     val householdTitle: String = "",
     /** The person said yes to connecting. It stays true after signing out. */
     val connected: Boolean = false,
+    /** Address awaiting certificate trust or retry so setup resumes without rescanning. */
+    val pendingAddress: String = "",
 ) {
     val signedIn get() = token != null
     val name get() = displayName.ifEmpty { username }
@@ -52,6 +54,20 @@ internal class Session(
 
     private fun http(token: String?): Http = Http.parseAddress(state.value.address, allowHttp)?.let { url -> Http(url, { token }) } ?: throw SignInProblem("Enter your server's address first.")
 
+    /** Remember an address across certificate-trust detours or restarts. */
+    fun setPendingAddress(origin: String) {
+        val parsed = Http.parseAddress(origin, allowHttp)?.toString()?.trimEnd('/') ?: return
+        if (state.value.pendingAddress != parsed) keep(state.value.copy(pendingAddress = parsed))
+    }
+
+    fun clearPendingAddress() {
+        if (state.value.pendingAddress.isNotEmpty()) keep(state.value.copy(pendingAddress = ""))
+    }
+
+    /** True if the phone database already holds any user records. */
+    suspend fun hasLocalRecords(stores: LocalStores): Boolean =
+        stores.sync { db, _ -> db.counts().values.sum() > 0L }
+
     /** The connection as the signed-in person, or null when there is nobody. */
     fun net(): Http? = state.value.token?.let(::http)
 
@@ -59,12 +75,14 @@ internal class Session(
     suspend fun useAddress(typed: String) {
         val url = Http.parseAddress(typed, allowHttp) ?: throw SignInProblem("That isn't an address ERV can use. It looks like https://your-server.local:12345")
         val http = Http(url, { null })
-        val wrong = "Something answered at that address, but it isn't ERV. Copy the address from ERV's page in StartOS."
         val health = try { http.send("GET", "/health") as? JsonObject } catch (e: ApiError) { null } catch (e: Unreachable) { if (e.reason == Unreachable.Reason.NOT_ERV) null else throw e }
-        if (health?.str("app") != "erv") throw SignInProblem(wrong)
+        if (health?.str("app") != "erv") throw SignInProblem(ServerSetupMessages.WRONG_APP)
         val was = state.value
         // The sign-in belongs to the old address, and is never shown to a new one.
-        keep(if (http.origin == was.address) was else was.copy(address = http.origin, token = null))
+        keep(
+            if (http.origin == was.address) was.copy(pendingAddress = "")
+            else was.copy(address = http.origin, token = null, pendingAddress = ""),
+        )
     }
 
     suspend fun signInWithPassword(stores: LocalStores, username: String, password: String) {
@@ -81,7 +99,7 @@ internal class Session(
         val answer = explained("The server didn't accept that signature. Check this phone's clock, then try again.") {
             http.send("POST", "/auth/nostr/verify", Engine.obj("event" to Json.parseToJsonElement(signed.toJson()), "bearer" to JsonPrimitive(true)))
         }
-        if ((answer as? JsonObject)?.str("signup_ticket") != null) throw SignInProblem(NO_ACCOUNT)
+        if ((answer as? JsonObject)?.str("signup_ticket") != null) throw SignInProblem(ServerSetupMessages.INVITED_KEY_WEB_FIRST)
         finish(stores, answer)
     }
 
@@ -112,6 +130,7 @@ internal class Session(
             state.value.copy(
                 token = token, userId = userId, username = me.str("username").orEmpty(), displayName = me.str("display_name").orEmpty(),
                 household = home.str("slug")!!, householdTitle = home.str("title").orEmpty(), connected = whose == Whose.SAME && state.value.connected,
+                pendingAddress = "",
             ),
         )
         // Someone who was connected before just goes on. Everyone else is asked first.
@@ -202,9 +221,9 @@ internal class Session(
 
 /** Why the server couldn't be reached, for a person. */
 internal fun Unreachable.explain(): String = when (reason) {
-    Unreachable.Reason.UNTRUSTED_CERTIFICATE -> "This phone doesn't trust your server's certificate yet."
-    Unreachable.Reason.WRONG_NAME -> "Your server's certificate isn't for this address. Use one of the addresses StartOS lists for ERV."
-    Unreachable.Reason.NOT_FOUND -> "This phone can't find that address. A .local address works only on your home network. Try your server's IP address or your VPN."
-    Unreachable.Reason.OFFLINE -> "Your server didn't answer. Check that this phone is on your home network or VPN and that ERV is running."
-    Unreachable.Reason.NOT_ERV -> "Something answered at your server's address, but it isn't ERV."
+    Unreachable.Reason.UNTRUSTED_CERTIFICATE -> ServerSetupMessages.UNTRUSTED_CERTIFICATE
+    Unreachable.Reason.WRONG_NAME -> ServerSetupMessages.WRONG_NAME
+    Unreachable.Reason.NOT_FOUND -> ServerSetupMessages.NOT_FOUND
+    Unreachable.Reason.OFFLINE -> ServerSetupMessages.OFFLINE
+    Unreachable.Reason.NOT_ERV -> ServerSetupMessages.WRONG_APP
 }

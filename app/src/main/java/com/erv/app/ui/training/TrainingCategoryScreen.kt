@@ -323,6 +323,7 @@ fun TrainingCategoryScreen(
                         state = workoutState,
                         onRun = onRunWorkout,
                         onEdit = { onOpenComposer(it) },
+                        onAddWorkout = { onOpenComposer(null) },
                         onDuplicate = { workout ->
                             scope.launch {
                                 workoutRepository.upsertWorkout(workout.duplicateCopy())

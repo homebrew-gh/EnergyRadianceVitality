@@ -257,7 +257,7 @@ export function CatalogEditorTab() {
         <p className="text-muted text-sm">Loading catalogs…</p>
       ) : tab === "weight" ? (
         weightGroups.length === 0 ? (
-          <EmptyCatalogHint kind="weight" />
+          <EmptyCatalogHint kind="weight" hasFilter={Boolean(query.trim())} onClearFilters={() => setQuery("")} />
         ) : (
           weightGroups.map((group) => (
             <CategorySection
@@ -298,7 +298,7 @@ export function CatalogEditorTab() {
         )
       ) : tab === "stretch" ? (
         stretchGroups.length === 0 ? (
-          <EmptyCatalogHint kind="stretch" />
+          <EmptyCatalogHint kind="stretch" hasFilter={Boolean(query.trim())} onClearFilters={() => setQuery("")} />
         ) : (
           stretchGroups.map((group) => (
             <CategorySection
@@ -340,7 +340,7 @@ export function CatalogEditorTab() {
           ))
         )
       ) : cardioGroups.length === 0 ? (
-        <EmptyCatalogHint kind="cardio" />
+        <EmptyCatalogHint kind="cardio" hasFilter={Boolean(query.trim())} onClearFilters={() => setQuery("")} />
       ) : (
         cardioGroups.map((group) => (
           <CategorySection key={group.key} title={group.label} count={group.items.length}>
@@ -593,16 +593,31 @@ function removalQuestion(type: "exercise" | "stretch", id: string, name: string)
   return words(`Remove “${name}” from the draft catalog?`, `Delete “${name}”? Workouts you already logged keep it.`);
 }
 
-function EmptyCatalogHint({ kind }: { kind: EditorTab }) {
+function EmptyCatalogHint({
+  kind,
+  hasFilter,
+  onClearFilters,
+}: {
+  kind: EditorTab;
+  hasFilter?: boolean;
+  onClearFilters?: () => void;
+}) {
   return (
-    <div className="card p-4 text-sm text-muted space-y-2">
+    <div className="card p-4 text-sm text-muted space-y-3">
       <p>
-        {kind === "weight"
-          ? words("No weight exercises match your filter, or the relay catalog has not synced yet.", "No weight exercises match your filter.")
-          : kind === "stretch"
-            ? words("No stretches on the relay yet. Sync ERV on your phone to bootstrap the stretch catalog, or add stretches here and publish.", "No stretches match your filter.")
-            : words("No cardio activities on the relay yet. Sync ERV on your phone to bootstrap the cardio catalog.", "No cardio activities match your filter.")}
+        {hasFilter
+          ? "No items match your filter."
+          : kind === "weight"
+            ? words("No weight exercises on the relay yet.", "No weight exercises yet.")
+            : kind === "stretch"
+              ? words("No stretches on the relay yet. Sync ERV on your phone to bootstrap the stretch catalog, or add stretches here.", "No stretches yet.")
+              : words("No cardio activities on the relay yet. Sync ERV on your phone to bootstrap the cardio catalog.", "No cardio activities yet.")}
       </p>
+      {hasFilter && onClearFilters ? (
+        <button type="button" className="btn-ghost text-sm" onClick={onClearFilters}>
+          Clear filters
+        </button>
+      ) : null}
     </div>
   );
 }

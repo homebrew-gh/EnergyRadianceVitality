@@ -506,9 +506,14 @@ export function PlannerTab() {
           </div>
 
           {workouts.length === 0 ? (
-            <p className="text-sm text-muted">
-              {words("Build and publish at least one workout on the Workouts page before assigning planner days.", "Build and save at least one workout on the Workouts page before assigning planner days.")}
-            </p>
+            <div className="space-y-2">
+              <p className="text-sm text-muted">
+                No workouts to schedule yet. Build a workout first, then assign it to days of the week.
+              </p>
+              <Link to="/app/workouts/new" className="btn-primary inline-block text-xs">
+                Add a workout
+              </Link>
+            </div>
           ) : (
             <>
               <label className="block space-y-1">
@@ -524,7 +529,12 @@ export function PlannerTab() {
               </label>
               <ul className="space-y-2 max-h-[60vh] overflow-y-auto pr-1">
                 {visibleWorkouts.length === 0 ? (
-                  <li className="text-sm text-muted">No workouts match “{librarySearch}”.</li>
+                  <li className="space-y-2 text-sm text-muted">
+                    <p>No workouts match “{librarySearch}”.</p>
+                    <button type="button" className="btn-ghost text-xs" onClick={() => setLibrarySearch("")}>
+                      Clear filters
+                    </button>
+                  </li>
                 ) : null}
                 {visibleWorkouts.map((workout) => {
                   const alreadyOnDay = selectedDayWorkoutIds.has(workout.id);

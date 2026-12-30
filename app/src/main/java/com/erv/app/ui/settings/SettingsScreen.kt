@@ -205,6 +205,8 @@ fun SettingsScreen(
     onPullRelayData: suspend () -> Unit = {},
     showDeferNostrLoginEntry: Boolean = false,
     onRequestNostrLogin: () -> Unit = {},
+    amberHost: com.erv.app.nostr.AmberLauncherHost? = null,
+    onNostrChanged: () -> Unit = {},
     onLogout: () -> Unit,
     onAllDataDeleted: () -> Unit,
     onOpenServer: () -> Unit = {},
@@ -413,7 +415,7 @@ fun SettingsScreen(
                     relayPool = relayPool,
                     relayStates = relayStates,
                     signer = signer,
-                    onRequestNostrLogin = onRequestNostrLogin,
+                    onRequestNostrLogin = { nestedNav.navigate(SettingsRoutes.ACCOUNT) },
                     onShowMessage = { snackbarMessage = it },
                     onAllDataDeleted = onAllDataDeleted,
                 )
@@ -585,7 +587,9 @@ fun SettingsScreen(
                         userPreferences = userPreferences,
                         relayPool = relayPool,
                         signer = signer,
+                        amberHost = amberHost,
                         scope = scope,
+                        onNostrChanged = onNostrChanged,
                         onShowMessage = { snackbarMessage = it },
                         onLogout = onLogout
                     )
@@ -874,7 +878,7 @@ fun SettingsScreen(
                             modifier = Modifier.padding(bottom = 12.dp),
                         )
                     }
-                    com.erv.app.ui.onboarding.RelaySelfSignedTlsRow(
+                    RelaySelfSignedTlsRow(
                         checked = trustSelfSignedLanTls,
                         onCheckedChange = { enabled ->
                             scope.launch { userPreferences.setTrustSelfSignedLanTls(enabled) }
@@ -1258,21 +1262,6 @@ private fun SettingsHomeScreen(
                 .padding(top = 12.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (showDeferNostrLoginEntry) {
-                FilledTonalButton(
-                    onClick = onRequestNostrLogin,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Login or Create NOSTR Identity")
-                }
-                Text(
-                    if (onServer) "Only needed to share workouts publicly, or to sign in to your server with your key."
-                    else "Sign in to encrypt and sync health data to your relays. You can keep using the app locally until then.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-            }
             SettingsHubSectionLabel("Personal")
             SettingsHubRow(
                 title = "Appearance",
@@ -1339,7 +1328,7 @@ private fun SettingsHomeScreen(
             )
             SettingsHubRow(
                 title = "Account",
-                subtitle = "Keys and logout",
+                subtitle = "Optional Nostr identity for public workout sharing",
                 icon = Icons.Default.Person,
                 onClick = { onOpenSection(SettingsRoutes.ACCOUNT) }
             )
@@ -3249,7 +3238,9 @@ private fun IdentitySection(
     userPreferences: UserPreferences,
     relayPool: RelayPool?,
     signer: EventSigner?,
+    amberHost: com.erv.app.nostr.AmberLauncherHost?,
     scope: CoroutineScope,
+    onNostrChanged: () -> Unit,
     onShowMessage: (String) -> Unit,
     onLogout: () -> Unit
 ) {
@@ -3558,8 +3549,137 @@ private fun IdentitySection(
             onClick = onLogout,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Logout")
+            Text("Disconnect Nostr key")
         }
+    } else {
+        Spacer(Modifier.height(12.dp))
+        OptionalNostrConnectCard(
+            keyManager = keyManager,
+            amberHost = amberHost,
+            scope = scope,
+            onConnected = {
+                onNostrChanged()
+                onShowMessage("Nostr key connected for optional public sharing.")
+            },
+        )
+    }
+}
+
+@Composable
+private fun OptionalNostrConnectCard(
+    keyManager: KeyManager,
+    amberHost: com.erv.app.nostr.AmberLauncherHost?,
+    scope: CoroutineScope,
+    onConnected: () -> Unit,
+) {
+    val context = LocalContext.current
+    val amberAvailable = remember(amberHost) {
+        amberHost != null && com.erv.app.nostr.AmberSigner.isAvailable(context)
+    }
+    var nsecInput by remember { mutableStateOf("") }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    SectionHeader("Optional Nostr Key", modifier = Modifier.padding(bottom = 8.dp))
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                "You don't need a Nostr key to use ERV or sync with your StartOS server. " +
+                    "Connect one here only if you want to share workouts publicly on Nostr. " +
+                    "A signer app like Amber is recommended.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (amberAvailable && amberHost != null) {
+                Button(
+                    onClick = {
+                        errorMessage = null
+                        scope.launch {
+                            try {
+                                val (pubkey, packageName) =
+                                    com.erv.app.nostr.AmberSigner.getPublicKey(amberHost)
+                                keyManager.loginWithAmber(pubkey, packageName)
+                                onConnected()
+                            } catch (e: Exception) {
+                                errorMessage = e.message ?: "Connection failed"
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Connect with Amber")
+                }
+            }
+            OutlinedTextField(
+                value = nsecInput,
+                onValueChange = {
+                    nsecInput = it
+                    errorMessage = null
+                },
+                label = { FieldLabel("Private key (nsec or hex)") },
+                singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedButton(
+                onClick = {
+                    try {
+                        keyManager.loginWithNsec(nsecInput.trim())
+                        nsecInput = ""
+                        errorMessage = null
+                        onConnected()
+                    } catch (e: Exception) {
+                        errorMessage = e.message ?: "Invalid key"
+                    }
+                },
+                enabled = nsecInput.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Connect key")
+            }
+            errorMessage?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RelaySelfSignedTlsRow(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.settings_relays_trust_self_signed_switch),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                text = stringResource(R.string.settings_relays_trust_self_signed_helper),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+        )
     }
 }
 

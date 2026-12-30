@@ -198,6 +198,7 @@ fun ErvNavHost(
     onPullRelayData: suspend () -> Unit = {},
     showDeferNostrLoginEntry: Boolean = false,
     onRequestNostrLogin: () -> Unit = {},
+    onNostrChanged: () -> Unit = {},
     onLogout: () -> Unit,
     onAllDataDeleted: () -> Unit,
     modifier: Modifier = Modifier
@@ -461,6 +462,8 @@ fun ErvNavHost(
                 onPullRelayData = onPullRelayData,
                 showDeferNostrLoginEntry = showDeferNostrLoginEntry,
                 onRequestNostrLogin = onRequestNostrLogin,
+                amberHost = amberHost,
+                onNostrChanged = onNostrChanged,
                 onLogout = onLogout,
                 onAllDataDeleted = onAllDataDeleted,
                 onOpenServer = { navController.navigate(Routes.SERVER) { launchSingleTop = true } },
@@ -471,8 +474,8 @@ fun ErvNavHost(
             val unit by userPreferences.weightTrainingLoadUnit.collectAsState(initial = com.erv.app.data.BodyWeightUnit.LB)
             com.erv.app.ui.server.ServerScreen(
                 signer = signer,
+                amberHost = amberHost,
                 weightUnit = unit,
-                onRequestNostrLogin = onRequestNostrLogin,
                 onBack = { navController.popBackStack() },
             )
         }
