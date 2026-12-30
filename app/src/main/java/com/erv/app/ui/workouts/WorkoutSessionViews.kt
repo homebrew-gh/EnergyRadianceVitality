@@ -224,8 +224,8 @@ internal data class WorkoutSessionSetRow(
 
 /**
  * What a set row shows greyed out until something is typed, and logs if the check is tapped as is.
- * [repRange] is the builder's "8-12" when it gave a range: it is shown in place of a number and
- * nothing is logged until the reps done are typed.
+ * [repRange] is the builder's "8-12" when it gave a range: it is shown in place of a number, and its
+ * leading number (e.g. 8) acts as the default for logging and +1/-1 stepping until another value is entered.
  */
 private data class SetSuggestion(val amount: Int?, val weightKg: Double?, val repRange: String? = null)
 
@@ -282,6 +282,23 @@ internal fun adjustQuickInt(
     maxValue: Int = 9999,
 ): Int = ((current ?: 0) + delta).coerceIn(minValue, maxValue)
 
+private val LEADING_POSITIVE_INT = Regex("^\\s*(\\d+)")
+
+internal fun quickAdjustBaseInt(current: Int?, placeholder: String?): Int? =
+    current?.takeIf { it > 0 }
+        ?: placeholder?.let {
+            LEADING_POSITIVE_INT.find(it)?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { n -> n > 0 }
+        }
+
+internal fun sessionEffectiveAmount(
+    typed: String,
+    suggestedAmount: Int?,
+    placeholder: String?,
+): Int? = quickAdjustBaseInt(
+    typed.trim().toIntOrNull()?.takeIf { it > 0 } ?: suggestedAmount,
+    placeholder,
+)
+
 internal fun adjustQuickWeightKg(
     currentKg: Double?,
     unit: BodyWeightUnit,
@@ -328,7 +345,7 @@ internal fun WorkoutSessionExerciseCard(
     onAddWarmup: ((Int) -> Unit)? = null,
     /** A superset or circuit takes away a whole round; null hides the button. */
     onRemoveRound: (() -> Unit)? = null,
-    /** Skip Set and Skip Exercise: only for a workout run from a training block. */
+    /** Skip Set (rounds only, where per-set remove is disabled) and Skip Exercise: only for a workout run from a training block. */
     onSkipSet: (() -> Unit)? = null,
     onSkipExercise: (() -> Unit)? = null,
     /** "Barbell", "Dumbbell" and so on, under the name. */
@@ -547,7 +564,8 @@ private fun SessionSetRow(
     var warmup by remember(row.stepIndex, logged?.warmup, row.step.target.warmup) {
         mutableStateOf(logged?.isWarmup() ?: row.step.target.isWarmup())
     }
-    val amount = inputs.amount.trim().toIntOrNull()?.takeIf { it > 0 } ?: suggestion.amount
+    val amountPlaceholder = suggestion.amount?.toString() ?: suggestion.repRange
+    val amount = sessionEffectiveAmount(inputs.amount, suggestion.amount, amountPlaceholder)
     val weightKg = if (inputs.load.isBlank()) suggestion.weightKg else inputs.loadKg(loadUnit)
     val warmupFlag = if (warmup) true else null
     /** The set as it would be logged with [effort], or null while there is no amount to log. */
@@ -637,7 +655,7 @@ private fun SessionSetRow(
                     touched = true
                     inputs.amount = text.filter { it.isDigit() }.take(4)
                 },
-                placeholder = suggestion.amount?.toString() ?: suggestion.repRange,
+                placeholder = amountPlaceholder,
                 keyboardType = KeyboardType.Number,
                 modifier = Modifier.weight(RepsColumnWeight),
             )
@@ -700,7 +718,11 @@ private fun SessionSetRow(
             onAdjustAmount = { delta ->
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 touched = true
-                val next = adjustQuickInt(amount, delta, minValue = if (timed) 5 else 1)
+                val next = adjustQuickInt(
+                    amount,
+                    delta,
+                    minValue = if (timed) 5 else 1,
+                )
                 inputs.amount = next.toString()
             },
             onAdjustWeight = { stepSign ->

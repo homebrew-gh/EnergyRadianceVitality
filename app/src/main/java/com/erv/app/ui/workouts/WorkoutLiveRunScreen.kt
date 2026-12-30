@@ -1686,7 +1686,10 @@ fun WorkoutLiveRunScreen(
             onRemove = if (activeRun?.canRemoveSessionSetAt(editing.stepIndex, plan) == true) {
                 {
                     editingSet = null
-                    scope.launch { repository.removeSessionSet(editing.stepIndex) }
+                    scope.launch {
+                        repository.removeSessionSet(editing.stepIndex)
+                        logFinishedSections()
+                    }
                 }
             } else {
                 null
@@ -2144,7 +2147,12 @@ fun WorkoutLiveRunScreen(
                         onEditSet = { index, set ->
                             scope.launch { repository.applySessionEvent(WorkoutSessionEvent.EditSet(index, set)) }
                         },
-                        onRemoveSet = { index -> scope.launch { repository.removeSessionSet(index) } },
+                        onRemoveSet = { index ->
+                            scope.launch {
+                                repository.removeSessionSet(index)
+                                logFinishedSections()
+                            }
+                        },
                         canSwap = item != null && rows.none { it.logged != null },
                         onSwap = { swapItem = focusStep.segmentId to focusStep.itemId },
                         lastTime = lastLog?.let { describeLastTime(it, loadUnit, LocalDate.now()) },
@@ -2182,7 +2190,7 @@ fun WorkoutLiveRunScreen(
                         } else {
                             null
                         },
-                        onSkipSet = if (canSkipLift) ({ send(WorkoutSessionEvent.SkipStep) }) else null,
+                        onSkipSet = if (canSkipLift && focusStep.inRounds) ({ send(WorkoutSessionEvent.SkipStep) }) else null,
                         onSkipExercise = if (canSkipLift) ({ pendingSkipLabel = liftName(focusStep) }) else null,
                         equipmentLabel = exercise?.equipment?.displayLabel(),
                         plateCalculator = plateCalculatorFor(exercise),

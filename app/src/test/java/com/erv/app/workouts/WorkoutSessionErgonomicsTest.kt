@@ -3,6 +3,8 @@ package com.erv.app.workouts
 import com.erv.app.data.BodyWeightUnit
 import com.erv.app.ui.workouts.adjustQuickInt
 import com.erv.app.ui.workouts.adjustQuickWeightKg
+import com.erv.app.ui.workouts.quickAdjustBaseInt
+import com.erv.app.ui.workouts.sessionEffectiveAmount
 import com.erv.app.weighttraining.WeightSet
 import com.erv.app.weighttraining.nominalWeight
 import org.junit.Assert.assertEquals
@@ -252,5 +254,83 @@ class WorkoutSessionErgonomicsTest {
 
         val downKg = adjustQuickWeightKg(22.5, BodyWeightUnit.KG, -1)
         assertEquals(20.0, nominalWeight(downKg, BodyWeightUnit.KG), 0.01)
+    }
+
+    @Test
+    fun quickAdjustBaseInt_usesLeadingNumberFromShadowedPlaceholder() {
+        assertEquals(9, adjustQuickInt(quickAdjustBaseInt(null, "8-12"), 1, minValue = 1))
+        assertEquals(7, adjustQuickInt(quickAdjustBaseInt(null, "8-12"), -1, minValue = 1))
+        assertEquals(9, adjustQuickInt(quickAdjustBaseInt(null, "8–12"), 1, minValue = 1))
+        assertEquals(11, adjustQuickInt(quickAdjustBaseInt(null, "10+"), 1, minValue = 1))
+        assertEquals(11, adjustQuickInt(quickAdjustBaseInt(null, "12"), -1, minValue = 1))
+
+        assertEquals(10, quickAdjustBaseInt(10, "8-12"))
+
+        assertNull(quickAdjustBaseInt(null, null))
+        assertNull(quickAdjustBaseInt(null, ""))
+        assertNull(quickAdjustBaseInt(null, "   "))
+        assertNull(quickAdjustBaseInt(null, "AMRAP"))
+        assertEquals(1, adjustQuickInt(quickAdjustBaseInt(null, null), 1, minValue = 1))
+        assertEquals(1, adjustQuickInt(quickAdjustBaseInt(null, null), -1, minValue = 1))
+    }
+
+    @Test
+    fun removingFinalOpenSet_completesSectionAndExposesLoggedSets() {
+        val twoSetWorkout = Workout(
+            id = "w-two-sets",
+            name = "Bench",
+            segments = listOf(
+                WorkoutSegment(
+                    id = "seg-1",
+                    kind = WorkoutSegmentKind.STRAIGHT_SETS,
+                    items = listOf(
+                        WorkoutItem.Weight(
+                            id = "item-bench",
+                            exerciseId = "bench",
+                            prescription = WorkoutWeightPrescription(
+                                setCount = 2,
+                                targetReps = 8,
+                                restBetweenSetsSeconds = 60,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val loggedSet = WeightSet(reps = 8, weightKg = 60.0)
+        val onRest = started(twoSetWorkout, at = 1_000L)
+            .withSessionEvent(WorkoutSessionEvent.SetLogged(loggedSet), 1_010L)
+        assertEquals(1, onRest.session!!.stepIndex)
+        assertTrue(onRest.canRemoveSessionSetAt(2))
+
+        val removedOnRest = onRest.withSessionSetRemoved(2)
+        assertTrue(removedOnRest.isSessionComplete())
+        val restSections = removedOnRest.sessionLiftSectionsToLog()
+        assertEquals(1, restSections.size)
+        assertEquals(listOf(loggedSet), restSections.single().entries.single().sets)
+
+        val onSecondSet = onRest.withSessionEvent(WorkoutSessionEvent.StepDone, 1_020L)
+        assertEquals(2, onSecondSet.session!!.stepIndex)
+        assertTrue(onSecondSet.canRemoveSessionSetAt(2))
+
+        val removedOnSecondSet = onSecondSet.withSessionSetRemoved(2)
+        assertTrue(removedOnSecondSet.isSessionComplete())
+        val secondSetSections = removedOnSecondSet.sessionLiftSectionsToLog()
+        assertEquals(1, secondSetSections.size)
+        assertEquals(listOf(loggedSet), secondSetSections.single().entries.single().sets)
+    }
+
+    @Test
+    fun sessionEffectiveAmount_defaultsToRepRangeLowerBound() {
+        assertEquals(8, sessionEffectiveAmount("", null, "8-12"))
+        assertEquals(8, sessionEffectiveAmount("", null, "8–12"))
+        assertEquals(10, sessionEffectiveAmount("", null, "10+"))
+
+        assertEquals(12, sessionEffectiveAmount("", 12, "12"))
+        assertEquals(10, sessionEffectiveAmount("10", null, "8-12"))
+
+        assertNull(sessionEffectiveAmount("", null, "AMRAP"))
+        assertNull(sessionEffectiveAmount("", null, ""))
+        assertNull(sessionEffectiveAmount("", null, null))
     }
 }
