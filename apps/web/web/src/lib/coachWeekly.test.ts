@@ -92,6 +92,21 @@ describe("weeklyBundleInput", () => {
     expect(hasRecentTraining(input([day("2026-09-01")]), week)).toBe(false);
     expect(hasRecentTraining(input([day("2026-10-27")]), week)).toBe(true);
   });
+
+  it("drops logs older than the 4-week window so weeklySetsByMuscle is not inflated", () => {
+    const base = input([day("2026-08-15"), day("2026-08-22"), day("2026-11-18")]);
+    base.exercises = [
+      { id: "bench", name: "Bench Press", muscleGroup: "chest", pushOrPull: "push", equipment: "barbell" },
+    ];
+    const result = weeklyBundleInput(base, week);
+    expect(result.weightLogs?.map((log) => log.date)).toEqual(["2026-11-18"]);
+    const context = buildAnalysisContext(result, {
+      contextLevel: "STANDARD",
+      periodWeeks: 4,
+      todayIso: week.weekEnd,
+    }).context as { weeklySetsByMuscle: { muscleGroup: string; setsPerWeek: number }[] };
+    expect(context.weeklySetsByMuscle).toEqual([{ muscleGroup: "Chest", setsPerWeek: 0.3 }]);
+  });
 });
 
 describe("weeklyUpdatesFromRecords", () => {

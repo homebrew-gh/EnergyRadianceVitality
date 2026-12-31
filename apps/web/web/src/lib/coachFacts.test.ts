@@ -120,6 +120,240 @@ describe("buildLiftFacts", () => {
     expect(only.flags).toContain("last done 54 days ago");
     expect(only.ruleSuggestion).toBe("hold 135 lb and add a rep per set");
   });
+
+  it("respects periodStart when supplied", () => {
+    const oldLog = day("2026-08-01", [{ exerciseId: "bench", sets: sets(205, [5, 5, 5]) }]);
+    const res = buildLiftFacts({
+      weightLogs: [...logs, oldLog],
+      exercises: [bench, squat],
+      workouts: [plan],
+      unit: "LB",
+      today: "2026-11-24",
+      periodStart: "2026-10-28",
+      liftLimit: 8,
+      sessionsPerLift: 3,
+    });
+    expect(res[0].sessionsInPeriod).toBe(3);
+    expect(res[0].recentSessions.some((s) => s.date === "2026-08-01")).toBe(false);
+  });
+
+  it("holds planned load when no new session was logged since newDataSince", () => {
+    const [benchFact] = buildLiftFacts({
+      weightLogs: [day("2026-11-18", [{ exerciseId: "bench", sets: sets(180, [10, 10, 10]) }])],
+      exercises: [bench],
+      workouts: [plan],
+      unit: "LB",
+      today: "2026-11-24",
+      newDataSince: "2026-11-20",
+      liftLimit: 8,
+      sessionsPerLift: 3,
+    });
+    expect(benchFact.hasNewData).toBe(false);
+    expect(benchFact.flags).toContain("no new session since last review — hold current target");
+    expect(benchFact.ruleSuggestion).toBe("no new session logged: hold 185 lb (do not increase or penalize)");
+  });
+
+  it("holds planned load when upcoming workout is already progressed ahead of logs", () => {
+    const [benchFact] = buildLiftFacts({
+      weightLogs: [day("2026-11-22", [{ exerciseId: "bench", sets: sets(175, [10, 10, 10]) }])],
+      exercises: [bench],
+      workouts: [plan],
+      unit: "LB",
+      today: "2026-11-24",
+      liftLimit: 8,
+      sessionsPerLift: 3,
+    });
+    expect(benchFact.flags).toContain("upcoming workout already progressed to 185 lb");
+    expect(benchFact.ruleSuggestion).toBe("hold planned 185 lb until logged");
+  });
+
+  it("detects hitTop on top-set plus back-off sets", () => {
+    const [squatFact] = buildLiftFacts({
+      weightLogs: [
+        day("2026-11-22", [
+          {
+            exerciseId: "squat",
+            sets: [
+              { reps: 6, weightKg: lbToKg(225) },
+              { reps: 6, weightKg: lbToKg(195) },
+              { reps: 6, weightKg: lbToKg(195) },
+            ],
+          },
+        ]),
+      ],
+      exercises: [squat],
+      workouts: [plan],
+      unit: "LB",
+      today: "2026-11-24",
+      liftLimit: 8,
+      sessionsPerLift: 3,
+    });
+    expect(squatFact.flags).toContain("hit top of rep range on every set");
+    expect(squatFact.ruleSuggestion).toBe("add 10 lb: 235 lb × 5");
+  });
+
+  it("suppresses load bump on hitTop when RPE is too high or RIR is far below target", () => {
+    const [highRpe] = buildLiftFacts({
+      weightLogs: [day("2026-11-22", [{ exerciseId: "squat", sets: sets(225, [6, 6, 6], 9.5) }])],
+      exercises: [squat],
+      workouts: [plan],
+      unit: "LB",
+      today: "2026-11-24",
+      liftLimit: 8,
+      sessionsPerLift: 3,
+    });
+    expect(highRpe.ruleSuggestion).toBe("hold 225 lb and repeat reps with lower effort before adding weight");
+
+    const rirPlan: Workout = {
+      id: "w-rir",
+      name: "Strength",
+      segments: [
+        {
+          kind: "straight_sets",
+          items: [
+            {
+              type: "weight",
+              exerciseId: "squat",
+              prescription: { setCount: 3, repRangeMin: 5, repRangeMax: 6, targetRir: 2 },
+            },
+          ],
+        },
+      ],
+    };
+    const [lowRir] = buildLiftFacts({
+      weightLogs: [
+        day("2026-11-22", [
+          {
+            exerciseId: "squat",
+            sets: [6, 6, 6].map((reps) => ({ reps, weightKg: lbToKg(225), rir: 0 })),
+          },
+        ]),
+      ],
+      exercises: [squat],
+      workouts: [rirPlan],
+      unit: "LB",
+      today: "2026-11-24",
+      liftLimit: 8,
+      sessionsPerLift: 3,
+    });
+    expect(lowRir.recentSessions[0]?.avgRir).toBe(0);
+    expect(lowRir.ruleSuggestion).toBe("hold 225 lb and repeat reps with lower effort before adding weight");
+  });
+
+  it("uses smaller steps for conservative progression and caps light lifts at +2.5 lb", () => {
+    const curl: WeightExercise = {
+      id: "curl",
+      name: "Dumbbell Curl",
+      muscleGroup: "arms",
+      pushOrPull: "pull",
+      equipment: "dumbbell",
+    };
+    const workouts: Workout[] = [
+      {
+        id: "w-cons",
+        name: "Full Body",
+        segments: [
+          {
+            kind: "straight_sets",
+            items: [
+              { type: "weight", exerciseId: "squat", prescription: { setCount: 3, repRangeMin: 5, repRangeMax: 6 } },
+              { type: "weight", exerciseId: "curl", prescription: { setCount: 3, repRangeMin: 10, repRangeMax: 12 } },
+            ],
+          },
+        ],
+      },
+    ];
+    const [consSquat] = buildLiftFacts({
+      weightLogs: [day("2026-11-22", [{ exerciseId: "squat", sets: sets(225, [6, 6, 6]) }])],
+      exercises: [squat],
+      workouts,
+      unit: "LB",
+      today: "2026-11-24",
+      progressionStyle: "conservative",
+      liftLimit: 8,
+      sessionsPerLift: 3,
+    });
+    expect(consSquat.ruleSuggestion).toBe("add 5 lb: 230 lb × 5");
+
+    const [lightCurl] = buildLiftFacts({
+      weightLogs: [day("2026-11-22", [{ exerciseId: "curl", sets: sets(25, [12, 12, 12]) }])],
+      exercises: [curl],
+      workouts,
+      unit: "LB",
+      today: "2026-11-24",
+      progressionStyle: "moderate",
+      liftLimit: 8,
+      sessionsPerLift: 3,
+    });
+    expect(lightCurl.ruleSuggestion).toBe("add 2.5 lb: 27.5 lb × 10");
+  });
+
+  it("suggests rep progression for bodyweight lifts", () => {
+    const pushup: WeightExercise = {
+      id: "pushup",
+      name: "Push-Up",
+      muscleGroup: "chest",
+      pushOrPull: "push",
+      equipment: "bodyweight",
+    };
+    const [bw] = buildLiftFacts({
+      weightLogs: [day("2026-11-22", [{ exerciseId: "pushup", sets: [{ reps: 10 }, { reps: 10 }, { reps: 10 }] }])],
+      exercises: [pushup],
+      workouts: [
+        {
+          id: "w-bw",
+          name: "BW Day",
+          segments: [
+            {
+              kind: "straight_sets",
+              items: [{ type: "weight", exerciseId: "pushup", prescription: { setCount: 3, repRangeMin: 8, repRangeMax: 12 } }],
+            },
+          ],
+        },
+      ],
+      unit: "LB",
+      today: "2026-11-24",
+      liftLimit: 8,
+      sessionsPerLift: 3,
+    });
+    expect(bw.ruleSuggestion).toBe("add reps toward 12 on every set");
+  });
+
+  it("records plannedByWorkout when two workouts prescribe different loads or reps", () => {
+    const wA: Workout = {
+      id: "wa",
+      name: "Upper Heavy",
+      segments: [
+        {
+          kind: "straight_sets",
+          items: [{ type: "weight", exerciseId: "bench", prescription: { setCount: 3, targetReps: 5, targetWeightKg: lbToKg(205) } }],
+        },
+      ],
+    };
+    const wB: Workout = {
+      id: "wb",
+      name: "Upper Volume",
+      segments: [
+        {
+          kind: "straight_sets",
+          items: [{ type: "weight", exerciseId: "bench", prescription: { setCount: 3, repRangeMin: 8, repRangeMax: 12, targetWeightKg: lbToKg(165) } }],
+        },
+      ],
+    };
+    const [benchFact] = buildLiftFacts({
+      weightLogs: [day("2026-11-22", [{ exerciseId: "bench", sets: sets(205, [5, 5, 5]) }])],
+      exercises: [bench],
+      workouts: [wA, wB],
+      unit: "LB",
+      today: "2026-11-24",
+      liftLimit: 8,
+      sessionsPerLift: 3,
+    });
+    expect(benchFact.plannedByWorkout).toEqual([
+      { workoutName: "Upper Heavy", prescription: "3 × 5 @ 205 lb" },
+      { workoutName: "Upper Volume", prescription: "3 × 8–12 @ 165 lb" },
+    ]);
+  });
 });
 
 describe("weekly facts", () => {
@@ -139,6 +373,22 @@ describe("weekly facts", () => {
   it("averages sets per muscle group per week", () => {
     const rows = buildWeeklySetsByMuscle({
       weightLogs: logs,
+      exercises: [bench, squat],
+      today: "2026-11-24",
+      periodStart: "2026-10-28",
+    });
+    expect(rows).toEqual([
+      { muscleGroup: "Chest", setsPerWeek: 2.3 },
+      { muscleGroup: "Legs", setsPerWeek: 1.5 },
+    ]);
+  });
+
+  it("ignores logs before periodStart so all-time sets never inflate weekly averages", () => {
+    const oldLog = day("2026-08-01", [
+      { exerciseId: "bench", sets: sets(185, [8, 8, 8, 8, 8, 8]) },
+    ]);
+    const rows = buildWeeklySetsByMuscle({
+      weightLogs: [...logs, oldLog],
       exercises: [bench, squat],
       today: "2026-11-24",
       periodStart: "2026-10-28",

@@ -104,6 +104,52 @@ describe("validateWorkoutProposal", () => {
     expect(res.warnings.some((w) => w.message.includes("2 rounds"))).toBe(true);
     expect(res.warnings.some((w) => w.message.includes("own rest"))).toBe(true);
   });
+
+  it("checks bodyweight-only home setups and distinguishes cable stations from commercial machines", () => {
+    const machineExercises: WeightCatalogExercise[] = [
+      ...exercises,
+      { id: "erv-weight-exercise-m-lat-pulldown-v1", name: "Lat Pulldown", muscleGroup: "back", pushOrPull: "pull", equipment: "machine" },
+      { id: "erv-weight-exercise-m-leg-press-v1", name: "Leg Press", muscleGroup: "legs", pushOrPull: "push", equipment: "machine" },
+    ];
+    const workout = {
+      name: "Home Mix",
+      segments: [
+        {
+          id: "s1",
+          kind: "straight_sets",
+          items: [
+            { id: "i1", type: "weight", exerciseId: "erv-weight-exercise-bench-v1" },
+            { id: "i2", type: "weight", exerciseId: "erv-weight-exercise-m-lat-pulldown-v1" },
+            { id: "i3", type: "weight", exerciseId: "erv-weight-exercise-m-leg-press-v1" },
+          ],
+        },
+      ],
+    };
+
+    const bwOnly = validateWorkoutProposal(workout, {
+      exercises: machineExercises,
+      stretchCatalog,
+      cardioCatalog,
+      equipment: [],
+      gymMembership: false,
+      enabledWeightExercisePackIds: [],
+    });
+    expect(bwOnly.warnings.some((w) => w.message.includes("Bench Press"))).toBe(true);
+    expect(bwOnly.warnings.some((w) => w.message.includes("Lat Pulldown"))).toBe(true);
+    expect(bwOnly.warnings.some((w) => w.message.includes("Leg Press"))).toBe(true);
+
+    const cableOnly = validateWorkoutProposal(workout, {
+      exercises: machineExercises,
+      stretchCatalog,
+      cardioCatalog,
+      equipment: [{ id: "eq-cable", name: "Cable Tower", catalogKind: "CABLE_STATION", modalities: ["WEIGHT_TRAINING"] }],
+      gymMembership: false,
+      enabledWeightExercisePackIds: [],
+    });
+    expect(cableOnly.warnings.some((w) => w.message.includes("Bench Press"))).toBe(true);
+    expect(cableOnly.warnings.some((w) => w.message.includes("Lat Pulldown"))).toBe(false);
+    expect(cableOnly.warnings.some((w) => w.message.includes("Leg Press"))).toBe(true);
+  });
 });
 
 describe("buildWorkoutProposalDiff", () => {

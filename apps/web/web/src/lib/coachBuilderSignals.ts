@@ -1,11 +1,13 @@
 import type { AppDataRecord } from "./api";
 import type { CardioRoutine } from "./cardioTraining";
 import type { CardioCatalogActivity, StretchCatalogEntry, WeightCatalogExercise } from "./catalog";
-import { parseCoachReviewJson, type CoachReviewJson } from "./coachReview";
+import { parseCoachReviewJson, type CoachReviewJson, type CoachStructuredTarget } from "./coachReview";
 import {
   COACH_REVIEW_D_TAG,
   liftTargets as matchLiftTargets,
+  parseCoachTargetPrescription,
   type CoachLiftTarget,
+  type ParsedCoachTarget,
 } from "./coachReviewSync";
 import { lbToKg, type BodyWeightUnit, type OwnedEquipmentItem } from "./fitnessEquipment";
 import type { TrainingProfilePayload } from "./trainingProfile";
@@ -14,6 +16,8 @@ import { roundWeightKg } from "./workoutPrescriptionHints";
 import { buildWorkoutPreview } from "./workoutPreview";
 import { validateWorkoutProposal, type WorkoutProposalIssue } from "./workoutProposalCheck";
 import { segmentItems, type Workout, type WorkoutWeightPrescription } from "./workoutTraining";
+
+export { parseCoachTargetPrescription, type ParsedCoachTarget };
 
 const STALE_REVIEW_SECONDS = 10 * 24 * 60 * 60;
 
@@ -27,14 +31,6 @@ export type LatestCoachReview = {
   liftTargets: CoachLiftTarget[];
   byExerciseId: Map<string, CoachLiftTarget>;
   isStale: boolean;
-};
-
-export type ParsedCoachTarget = {
-  weightKg: number | null;
-  targetReps: number | null;
-  repRangeMin: number | null;
-  repRangeMax: number | null;
-  setCount: number | null;
 };
 
 /** Reads the newest approved/published coach review (`erv/coach/review`) and indexes lift targets by exerciseId. */
@@ -61,12 +57,16 @@ export function parseLatestCoachReview(
             const o = item as Record<string, unknown>;
             return typeof o.exerciseId === "string" && o.exerciseId.trim().length > 0 && typeof o.next === "string";
           })
-          .map((t) => ({
+          .map((t): CoachLiftTarget => ({
             exerciseId: t.exerciseId,
             name: t.name ?? t.exerciseId,
             trend: t.trend ?? "flat",
             next: t.next,
             why: t.why ?? "",
+            ...(t.target ? { target: t.target } : {}),
+            ...(t.guardrailNote ? { guardrailNote: t.guardrailNote } : {}),
+            ...(t.basedOnSessionDate !== undefined ? { basedOnSessionDate: t.basedOnSessionDate } : {}),
+            ...(typeof t.hasNewData === "boolean" ? { hasNewData: t.hasNewData } : {}),
           }))
       : [];
     const targets = storedTargets.length > 0 ? storedTargets : review ? matchLiftTargets(review, exercises) : [];
@@ -95,91 +95,86 @@ export function parseLatestCoachReview(
   }
 }
 
-/**
- * Parses coach prescription strings like `"185 × 8, 8, 8"`, `"80 kg x 3x5"`,
- * `"135 x 8-10"`, or `"Bodyweight × 12, 12, 12"` into structured targets.
- */
-export function parseCoachTargetPrescription(
-  next: string,
+export function structuredTargetToParsed(
+  target: CoachStructuredTarget,
   unit: "lb" | "kg",
 ): ParsedCoachTarget | null {
-  const cleaned = next.trim().replace(/[×✕]/g, "x");
-  if (!cleaned) return null;
+  const weightKg =
+    typeof target.weight === "number" && Number.isFinite(target.weight) && target.weight > 0
+      ? unit === "kg"
+        ? target.weight
+        : lbToKg(target.weight)
+      : null;
+  const perSetReps =
+    Array.isArray(target.perSetReps) && target.perSetReps.length > 0
+      ? target.perSetReps.filter((n) => typeof n === "number" && Number.isFinite(n) && n > 0)
+      : null;
+  const setCount =
+    typeof target.sets === "number" && target.sets > 0
+      ? Math.round(target.sets)
+      : perSetReps && perSetReps.length > 0
+        ? perSetReps.length
+        : null;
+  const targetReps =
+    typeof target.reps === "number" && target.reps > 0
+      ? Math.round(target.reps)
+      : perSetReps && perSetReps.length > 0
+        ? perSetReps[0]!
+        : null;
+  const repRangeMin =
+    typeof target.repRangeMin === "number" &&
+    typeof target.repRangeMax === "number" &&
+    target.repRangeMin > 0 &&
+    target.repRangeMax >= target.repRangeMin
+      ? Math.round(target.repRangeMin)
+      : null;
+  const repRangeMax =
+    repRangeMin != null && typeof target.repRangeMax === "number"
+      ? Math.round(target.repRangeMax)
+      : null;
+  const targetRir =
+    typeof target.rir === "number" && Number.isFinite(target.rir) && target.rir >= 0 && target.rir <= 5
+      ? target.rir
+      : null;
+  const durationSeconds =
+    typeof target.durationSeconds === "number" && target.durationSeconds > 0
+      ? Math.round(target.durationSeconds)
+      : null;
 
-  const sep = cleaned.match(/^(.+?)\s*x\s*(.+)$/i);
-  if (!sep) return null;
-
-  const left = sep[1]!.trim();
-  const right = sep[2]!.trim();
-
-  let weightKg: number | null = null;
-  if (/^(bw|body\s*weight)$/i.test(left)) {
-    weightKg = null;
-  } else {
-    const wMatch = left.match(/^(\d+(?:\.\d+)?)\s*(lb|lbs|kg)?$/i);
-    if (!wMatch) return null;
-    const num = Number(wMatch[1]);
-    if (!Number.isFinite(num) || num <= 0) return null;
-    const parsedUnit = (wMatch[2] ?? unit).toLowerCase();
-    weightKg = parsedUnit === "kg" ? num : lbToKg(num);
+  if (
+    weightKg == null &&
+    targetReps == null &&
+    setCount == null &&
+    durationSeconds == null &&
+    repRangeMin == null
+  ) {
+    return null;
   }
-
-  let setCount: number | null = null;
-  let targetReps: number | null = null;
-  let repRangeMin: number | null = null;
-  let repRangeMax: number | null = null;
-
-  // Format: "3x5" or "3x8-10"
-  const setsReps = right.match(/^(\d+)\s*x\s*(\d+)(?:\s*[-–]\s*(\d+))?/i);
-  if (setsReps) {
-    const s = Number(setsReps[1]);
-    const r1 = Number(setsReps[2]);
-    const r2 = setsReps[3] ? Number(setsReps[3]) : null;
-    if (s > 0) setCount = s;
-    if (r1 > 0) {
-      targetReps = r1;
-      if (r2 != null && r2 >= r1) {
-        repRangeMin = r1;
-        repRangeMax = r2;
-      }
-    }
-  } else if (/^\d+(?:\s*,\s*\d+)+/.test(right)) {
-    // Format: "8, 8, 8"
-    const repList = right
-      .split(",")
-      .map((part) => Number(part.trim().match(/^\d+/)?.[0] ?? "0"))
-      .filter((n) => n > 0);
-    if (repList.length > 0) {
-      setCount = repList.length;
-      const min = Math.min(...repList);
-      const max = Math.max(...repList);
-      targetReps = repList[0]!;
-      if (min !== max) {
-        repRangeMin = min;
-        repRangeMax = max;
-      }
-    }
-  } else {
-    // Format: "8-10" or "8" or "8 reps"
-    const single = right.match(/^(\d+)(?:\s*[-–]\s*(\d+))?/);
-    if (single) {
-      const r1 = Number(single[1]);
-      const r2 = single[2] ? Number(single[2]) : null;
-      if (r1 > 0) {
-        targetReps = r1;
-        if (r2 != null && r2 >= r1) {
-          repRangeMin = r1;
-          repRangeMax = r2;
-        }
-      }
-    }
-  }
-
-  if (weightKg == null && targetReps == null && setCount == null) return null;
-  return { weightKg, targetReps, repRangeMin, repRangeMax, setCount };
+  return {
+    weightKg,
+    targetReps,
+    repRangeMin,
+    repRangeMax,
+    setCount,
+    ...(perSetReps && perSetReps.length > 0 ? { perSetReps } : {}),
+    ...(targetRir != null ? { targetRir } : {}),
+    ...(durationSeconds != null ? { durationSeconds } : {}),
+  };
 }
 
-/** Applies a parsed coach target to a weight prescription while preserving leading warm-up sets. */
+/** Prefers structured target metadata; falls back to parsing the display text `next`. */
+export function resolveCoachTarget(
+  liftTarget: CoachLiftTarget,
+  unit: "lb" | "kg",
+): ParsedCoachTarget | null {
+  if (liftTarget.target) {
+    const parsed = structuredTargetToParsed(liftTarget.target, unit);
+    if (parsed) return parsed;
+  }
+  return parseCoachTargetPrescription(liftTarget.next, unit);
+}
+
+/** Applies a parsed coach target to a weight prescription while preserving leading warm-up sets and matching rep ranges. */
 export function applyCoachTargetToPrescription(
   prescription: WorkoutWeightPrescription | undefined,
   target: ParsedCoachTarget,
@@ -193,18 +188,34 @@ export function applyCoachTargetToPrescription(
   if (target.targetReps != null) {
     base.targetReps = target.targetReps;
   }
+  if (target.durationSeconds != null && target.targetReps == null) {
+    base.durationSeconds = target.durationSeconds;
+  }
+  if (target.targetRir != null) {
+    base.targetRir = target.targetRir;
+  }
   if (target.repRangeMin != null && target.repRangeMax != null) {
     base.repRangeMin = target.repRangeMin;
     base.repRangeMax = target.repRangeMax;
   } else if (target.targetReps != null) {
-    delete base.repRangeMin;
-    delete base.repRangeMax;
+    const hasRange = base.repRangeMin != null && base.repRangeMax != null;
+    const inRange =
+      hasRange && target.targetReps >= base.repRangeMin! && target.targetReps <= base.repRangeMax!;
+    if (!inRange) {
+      delete base.repRangeMin;
+      delete base.repRangeMax;
+    }
   }
 
   const { warmups, working } = splitPrescriptionSets(base);
   const desiredWorking = target.setCount ?? (working.length > 0 ? working.length : base.setCount ?? 3);
+  const hasVaryingReps = Boolean(
+    target.perSetReps &&
+      target.perSetReps.length > 1 &&
+      new Set(target.perSetReps).size > 1,
+  );
 
-  if (warmups.length > 0 || (base.sets && base.sets.length > 0)) {
+  if (warmups.length > 0 || (base.sets && base.sets.length > 0) || hasVaryingReps) {
     const nextWorking = Array.from({ length: desiredWorking }, (_, idx) => {
       const existing = working[idx] ?? working[working.length - 1] ?? {};
       const updated = { ...existing };
@@ -212,9 +223,13 @@ export function applyCoachTargetToPrescription(
         updated.targetWeightKg = nextKg;
         updated.weightKg = nextKg;
       }
-      if (target.targetReps != null) {
-        updated.targetReps = target.targetReps;
-        updated.reps = target.targetReps;
+      const setReps = target.perSetReps?.[idx] ?? target.targetReps;
+      if (setReps != null) {
+        updated.targetReps = setReps;
+        updated.reps = setReps;
+      }
+      if (target.targetRir != null) {
+        updated.rir = target.targetRir;
       }
       delete updated.warmup;
       return updated;

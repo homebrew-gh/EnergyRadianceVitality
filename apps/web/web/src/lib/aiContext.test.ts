@@ -127,4 +127,24 @@ describe("buildAnalysisContext", () => {
       heartRate: "No heart-rate data in this period.",
     });
   });
+
+  it("keeps liftGuardrails out of wire JSON while preserving metadata client-side", () => {
+    const { context, json, liftGuardrails } = buildAnalysisContext(input(), {
+      contextLevel: "STANDARD",
+      periodWeeks: 4,
+      newDataSince: "2026-11-22",
+    });
+    expect(context).not.toHaveProperty("liftGuardrails");
+    expect(json).not.toMatch(/Kg"/);
+    expect(json).not.toMatch(/\bkg\b/);
+    expect(json).not.toMatch(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i);
+    expect(json).not.toContain(bench.id);
+    expect(liftGuardrails).toHaveLength(1);
+    expect(liftGuardrails[0]).toMatchObject({
+      exerciseId: bench.id,
+      name: "Bench Press",
+      hasNewData: false,
+      lastLoggedWeight: 185,
+    });
+  });
 });

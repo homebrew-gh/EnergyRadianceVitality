@@ -13,9 +13,11 @@ import {
   type WeightDayLog,
   type WeightSet,
 } from "./trainingHistory";
+import type { TrainingProgressionStyle } from "./trainingProfile";
 import type { WeightExercise } from "./weightTraining";
 import { exerciseLabel } from "./weightTraining";
 import {
+  exerciseSupportsTargetWeight,
   segmentItems,
   type Workout,
   type WorkoutWeightPrescription,
@@ -28,6 +30,7 @@ export type LiftSessionFact = {
   sets: string;
   estimatedOneRepMax: number | null;
   avgRpe?: number;
+  avgRir?: number;
 };
 
 export type LiftFact = {
@@ -35,12 +38,37 @@ export type LiftFact = {
   muscleGroup: string;
   plannedIn: string[];
   planned: string | null;
+  plannedByWorkout?: { workoutName: string; prescription: string }[];
   sessionsInPeriod: number;
+  hasNewData: boolean;
   /** Newest first. */
   recentSessions: LiftSessionFact[];
   trend: LiftTrend;
   flags: string[];
   ruleSuggestion: string | null;
+};
+
+export type LiftGuardrailMeta = {
+  exerciseId: string;
+  name: string;
+  unit: "lb" | "kg";
+  supportsWeight: boolean;
+  loaded: boolean;
+  lastSessionDate: string;
+  daysSince: number;
+  hasNewData: boolean;
+  lastLoggedWeight: number | null;
+  plannedWeight: number | null;
+  plannedSets: number | null;
+  plannedReps: number | null;
+  plannedRepRangeMin: number | null;
+  plannedRepRangeMax: number | null;
+  plannedTargetRir: number | null;
+  plannedAheadOfLogs: boolean;
+  missedLatest: boolean;
+  hitTop: boolean;
+  defaultIncrement: number;
+  maxSingleJump: number;
 };
 
 export type WeekFact = {
@@ -69,6 +97,9 @@ export type CoachFactsInput = {
   workouts: Workout[];
   unit: BodyWeightUnit;
   today: string;
+  periodStart?: string | null;
+  newDataSince?: string | null;
+  progressionStyle?: TrainingProgressionStyle | null;
   liftLimit: number;
   sessionsPerLift: number;
 };
@@ -78,45 +109,108 @@ const MAX_WEEKS = 12;
 
 type LiftSession = { date: string; sets: WeightSet[] };
 
+type PlannedEntry = {
+  prescription: WorkoutWeightPrescription | null;
+  workoutNames: string[];
+  byWorkout: { workoutName: string; prescription: WorkoutWeightPrescription | null }[];
+};
+
+function logsInWindow<T extends { date: string }>(
+  logs: T[],
+  periodStart: string | null | undefined,
+  today: string,
+): T[] {
+  return logs.filter((log) => log.date <= today && (!periodStart || log.date >= periodStart));
+}
+
 export function buildLiftFacts(input: CoachFactsInput): LiftFact[] {
-  const byExercise = collectLiftSessions(input.weightLogs);
+  return buildLiftFactsWithMeta(input).facts;
+}
+
+export function buildLiftFactsWithMeta(input: CoachFactsInput): {
+  facts: LiftFact[];
+  meta: LiftGuardrailMeta[];
+} {
+  const byExercise = collectLiftSessions(logsInWindow(input.weightLogs, input.periodStart, input.today));
   const plans = plannedPrescriptions(input.workouts);
   const exerciseById = new Map(input.exercises.map((exercise) => [exercise.id, exercise]));
+  const preferPlanned = input.workouts.length > 0;
 
   const ranked = [...byExercise.entries()]
     .filter(([, sessions]) => sessions.some((session) => session.sets.some(isWorkingSet)))
-    .sort(([, a], [, b]) => {
+    .sort(([idA, a], [idB, b]) => {
+      if (preferPlanned) {
+        const plannedDiff = (plans.has(idB) ? 1 : 0) - (plans.has(idA) ? 1 : 0);
+        if (plannedDiff !== 0) return plannedDiff;
+      }
       if (b.length !== a.length) return b.length - a.length;
       return b[0].date.localeCompare(a[0].date);
     })
     .slice(0, input.liftLimit);
 
-  return ranked.map(([exerciseId, sessions]) => {
+  const facts: LiftFact[] = [];
+  const meta: LiftGuardrailMeta[] = [];
+
+  for (const [exerciseId, sessions] of ranked) {
     const exercise = exerciseById.get(exerciseId);
     const muscleGroup = exercise?.muscleGroup?.trim().toLowerCase() || "unknown";
+    const supportsWeight = exercise ? exerciseSupportsTargetWeight(exercise) : true;
     const plan = plans.get(exerciseId) ?? null;
-    return liftFact({
+    const result = liftFact({
+      exerciseId,
       name: exerciseLabel(exerciseId, input.exercises),
       muscleGroup,
+      supportsWeight,
       sessions,
       plan,
       unit: input.unit,
       today: input.today,
+      newDataSince: input.newDataSince ?? null,
+      progressionStyle: input.progressionStyle ?? null,
       sessionsPerLift: input.sessionsPerLift,
     });
-  });
+    facts.push(result.fact);
+    meta.push(result.meta);
+  }
+
+  return { facts, meta };
+}
+
+function progressionIncrement(options: {
+  unit: BodyWeightUnit;
+  lowerBody: boolean;
+  latestTopLoad: number | null;
+  progressionStyle: TrainingProgressionStyle | null;
+}): number {
+  const { unit, lowerBody, latestTopLoad, progressionStyle } = options;
+  let increment: number;
+  if (progressionStyle === "conservative") {
+    increment = unit === "KG" ? (lowerBody ? 2.5 : 1.5) : lowerBody ? 5 : 2.5;
+  } else {
+    increment = unit === "KG" ? (lowerBody ? 5 : 2.5) : lowerBody ? 10 : 5;
+  }
+  const lightThreshold = unit === "KG" ? 16 : 35;
+  if (latestTopLoad != null && latestTopLoad <= lightThreshold && progressionStyle !== "aggressive") {
+    increment = Math.min(increment, unit === "KG" ? 1 : 2.5);
+  }
+  return increment;
 }
 
 function liftFact(options: {
+  exerciseId: string;
   name: string;
   muscleGroup: string;
+  supportsWeight: boolean;
   sessions: LiftSession[];
-  plan: { prescription: WorkoutWeightPrescription | null; workoutNames: string[] } | null;
+  plan: PlannedEntry | null;
   unit: BodyWeightUnit;
   today: string;
+  newDataSince: string | null;
+  progressionStyle: TrainingProgressionStyle | null;
   sessionsPerLift: number;
-}): LiftFact {
+}): { fact: LiftFact; meta: LiftGuardrailMeta } {
   const { sessions, unit } = options;
+  const unitText: "lb" | "kg" = unit === "KG" ? "kg" : "lb";
   const prescription = options.plan?.prescription ?? null;
   const e1rms = sessions.map((session) => sessionOneRepMaxKg(session.sets));
   const loaded = e1rms.some((value) => value != null);
@@ -129,6 +223,8 @@ function liftFact(options: {
     };
     const rpe = averageRpe(session.sets);
     if (rpe != null) fact.avgRpe = rpe;
+    const rir = averageRir(session.sets);
+    if (rir != null) fact.avgRir = rir;
     return fact;
   });
 
@@ -149,44 +245,116 @@ function liftFact(options: {
 
   const minReps = prescription?.repRangeMin ?? prescription?.targetReps ?? null;
   const maxReps = prescription?.repRangeMax ?? prescription?.targetReps ?? null;
-  const plannedSets = prescription?.setCount ?? null;
+  const plannedSets = prescription?.setCount ?? prescription?.sets?.filter((s) => s.warmup !== true).length ?? null;
   const latestWorking = sessions[0].sets.filter(isWorkingSet);
   const missedLatest = minReps != null && missedTarget(latestWorking, minReps);
   const missedPrevious =
     minReps != null && sessions.length >= 2 && missedTarget(sessions[1].sets.filter(isWorkingSet), minReps);
   const hitTop =
-    maxReps != null && hitTopOfRange(latestWorking, maxReps, plannedSets ?? latestWorking.length);
+    maxReps != null &&
+    hitTopOfRange(latestWorking, maxReps, plannedSets ?? latestWorking.length, minReps);
 
   if (missedLatest) flags.push(`missed rep target last session (planned ${minReps}+)`);
   else if (hitTop) flags.push("hit top of rep range on every set");
 
   const latestRpe = averageRpe(sessions[0].sets);
   if (latestRpe != null && latestRpe >= 9.5) flags.push(`RPE ${latestRpe} last session`);
+  const latestRir = averageRir(sessions[0].sets);
 
   const daysSince = daysBetween(sessions[0].date, options.today);
   if (daysSince > LONG_GAP_DAYS) flags.push(`last done ${daysSince} days ago`);
 
+  const hasNewData = options.newDataSince ? sessions[0].date >= options.newDataSince : true;
+  const latestTopKg = Math.max(0, ...latestWorking.map((set) => set.weightKg ?? 0));
+  const latestTopLoad = loaded && latestTopKg > 0 ? roundLoad(latestTopKg, unit) : null;
+  const plannedLoad =
+    prescription?.targetWeightKg && prescription.targetWeightKg > 0
+      ? roundLoad(prescription.targetWeightKg, unit)
+      : null;
+  const plannedAheadOfLogs = Boolean(
+    loaded &&
+      plannedLoad != null &&
+      latestTopLoad != null &&
+      plannedLoad > latestTopLoad + (unit === "KG" ? 0.25 : 0.5),
+  );
+
+  if (!hasNewData) flags.push("no new session since last review — hold current target");
+  if (plannedAheadOfLogs) flags.push(`upcoming workout already progressed to ${plannedLoad} ${unitText}`);
+
+  const increment = progressionIncrement({
+    unit,
+    lowerBody: isLowerBody(options.muscleGroup),
+    latestTopLoad,
+    progressionStyle: options.progressionStyle,
+  });
+  const tenPct =
+    latestTopLoad != null ? Math.round(latestTopLoad * 0.1 * 2) / 2 : increment * 2;
+  const maxSingleJump = Math.max(increment * 2, tenPct);
+
+  const formattedByWorkout = (options.plan?.byWorkout ?? [])
+    .filter((entry) => entry.prescription != null)
+    .map((entry) => ({
+      workoutName: entry.workoutName,
+      prescription: prescriptionText(entry.prescription!, unit),
+    }));
+  const distinctPrescriptions = new Set(formattedByWorkout.map((entry) => entry.prescription));
+
+  const suggestion = ruleSuggestion({
+    hasNewData,
+    plannedAheadOfLogs,
+    loaded,
+    sets: latestWorking,
+    unit,
+    increment,
+    latestTopLoad,
+    plannedLoad,
+    daysSince,
+    latestRpe,
+    latestRir,
+    targetRir: prescription?.targetRir ?? null,
+    minReps,
+    maxReps,
+    hitTop,
+    missedLatest,
+    missedPrevious,
+  });
+
   return {
-    name: options.name,
-    muscleGroup: options.muscleGroup,
-    plannedIn: options.plan?.workoutNames ?? [],
-    planned: prescription ? prescriptionText(prescription, unit) : null,
-    sessionsInPeriod: sessions.length,
-    recentSessions,
-    trend,
-    flags,
-    ruleSuggestion: loaded
-      ? ruleSuggestion({
-          sets: latestWorking,
-          unit,
-          lowerBody: isLowerBody(options.muscleGroup),
-          minReps,
-          maxReps,
-          hitTop,
-          missedLatest,
-          missedPrevious,
-        })
-      : null,
+    fact: {
+      name: options.name,
+      muscleGroup: options.muscleGroup,
+      plannedIn: options.plan?.workoutNames ?? [],
+      planned: prescription ? prescriptionText(prescription, unit) : null,
+      ...(distinctPrescriptions.size >= 2 ? { plannedByWorkout: formattedByWorkout } : {}),
+      sessionsInPeriod: sessions.length,
+      hasNewData,
+      recentSessions,
+      trend,
+      flags,
+      ruleSuggestion: suggestion,
+    },
+    meta: {
+      exerciseId: options.exerciseId,
+      name: options.name,
+      unit: unitText,
+      supportsWeight: options.supportsWeight,
+      loaded,
+      lastSessionDate: sessions[0].date,
+      daysSince,
+      hasNewData,
+      lastLoggedWeight: latestTopLoad,
+      plannedWeight: plannedLoad,
+      plannedSets,
+      plannedReps: prescription?.targetReps ?? prescription?.repRangeMin ?? null,
+      plannedRepRangeMin: prescription?.repRangeMin ?? null,
+      plannedRepRangeMax: prescription?.repRangeMax ?? null,
+      plannedTargetRir: prescription?.targetRir ?? null,
+      plannedAheadOfLogs,
+      missedLatest,
+      hitTop,
+      defaultIncrement: increment,
+      maxSingleJump,
+    },
   };
 }
 
@@ -212,11 +380,9 @@ function collectLiftSessions(weightLogs: WeightDayLog[]): Map<string, LiftSessio
   return byExercise;
 }
 
-/** First saved workout that programs the exercise supplies its prescription. */
-function plannedPrescriptions(
-  workouts: Workout[],
-): Map<string, { prescription: WorkoutWeightPrescription | null; workoutNames: string[] }> {
-  const out = new Map<string, { prescription: WorkoutWeightPrescription | null; workoutNames: string[] }>();
+/** First saved workout supplies the primary prescription; all distinct workout prescriptions are also recorded. */
+function plannedPrescriptions(workouts: Workout[]): Map<string, PlannedEntry> {
+  const out = new Map<string, PlannedEntry>();
   for (const workout of workouts) {
     for (const segment of workout.segments) {
       for (const item of segmentItems(segment)) {
@@ -225,11 +391,23 @@ function plannedPrescriptions(
         if (existing) {
           if (!existing.workoutNames.includes(workout.name)) existing.workoutNames.push(workout.name);
           if (!existing.prescription && item.prescription) existing.prescription = item.prescription;
+          if (
+            item.prescription &&
+            !existing.byWorkout.some((entry) => entry.workoutName === workout.name)
+          ) {
+            existing.byWorkout.push({
+              workoutName: workout.name,
+              prescription: item.prescription,
+            });
+          }
           continue;
         }
         out.set(item.exerciseId, {
           prescription: item.prescription ?? null,
           workoutNames: [workout.name],
+          byWorkout: item.prescription
+            ? [{ workoutName: workout.name, prescription: item.prescription }]
+            : [],
         });
       }
     }
@@ -250,26 +428,68 @@ function liftTrend(sessions: LiftSession[], e1rms: (number | null)[], loaded: bo
 }
 
 function ruleSuggestion(options: {
+  hasNewData: boolean;
+  plannedAheadOfLogs: boolean;
+  loaded: boolean;
   sets: WeightSet[];
   unit: BodyWeightUnit;
-  lowerBody: boolean;
+  increment: number;
+  latestTopLoad: number | null;
+  plannedLoad: number | null;
+  daysSince: number;
+  latestRpe: number | null;
+  latestRir: number | null;
+  targetRir: number | null;
   minReps: number | null;
   maxReps: number | null;
   hitTop: boolean;
   missedLatest: boolean;
   missedPrevious: boolean;
 }): string | null {
-  const top = Math.max(0, ...options.sets.map((set) => set.weightKg ?? 0));
-  if (top <= 0) return null;
   const unitText = options.unit === "KG" ? "kg" : "lb";
-  const load = roundLoad(top, options.unit);
-  const increment =
-    options.unit === "KG" ? (options.lowerBody ? 5 : 2.5) : options.lowerBody ? 10 : 5;
+
+  if (!options.hasNewData) {
+    const holdLoad = options.loaded ? (options.plannedLoad ?? options.latestTopLoad) : null;
+    if (holdLoad != null) {
+      return `no new session logged: hold ${holdLoad} ${unitText} (do not increase or penalize)`;
+    }
+    return "no new session logged: hold current reps (do not increase or penalize)";
+  }
+
+  if (options.loaded && options.plannedAheadOfLogs && options.plannedLoad != null) {
+    return `hold planned ${options.plannedLoad} ${unitText} until logged`;
+  }
+
+  if (!options.loaded) {
+    if (!options.sets.some((set) => set.reps > 0)) return null;
+    if (options.missedLatest && options.minReps != null) {
+      return `hold and get ${options.minReps}+ reps on every set`;
+    }
+    if (options.hitTop && options.maxReps != null) {
+      return `hit ${options.maxReps} reps on every set: add a rep, add weight, or progress variation`;
+    }
+    if (options.maxReps != null) {
+      return `add reps toward ${options.maxReps} on every set`;
+    }
+    return "add 1 rep per set";
+  }
+
+  const load = options.latestTopLoad;
+  if (load == null || load <= 0) return null;
   const targetReps = options.minReps ?? options.maxReps;
 
+  if (options.hitTop && options.daysSince > LONG_GAP_DAYS) {
+    return `returning after ${options.daysSince} days: hold ${load} ${unitText} before adding weight`;
+  }
+  const effortTooHigh =
+    (options.latestRpe != null && options.latestRpe >= 9.5) ||
+    (options.targetRir != null && options.latestRir != null && options.latestRir < options.targetRir - 1);
+  if (options.hitTop && effortTooHigh) {
+    return `hold ${load} ${unitText} and repeat reps with lower effort before adding weight`;
+  }
   if (options.hitTop) {
     const reps = targetReps != null ? ` × ${targetReps}` : "";
-    return `add ${increment} ${unitText}: ${load + increment} ${unitText}${reps}`;
+    return `add ${options.increment} ${unitText}: ${load + options.increment} ${unitText}${reps}`;
   }
   if (options.missedLatest && options.missedPrevious) {
     const step = options.unit === "KG" ? 2.5 : 5;
@@ -337,7 +557,7 @@ export function buildWeeklySetsByMuscle(input: {
   periodStart: string | null;
 }): MuscleSetsFact[] {
   const weeks = weeksInPeriod(input.today, input.periodStart, Number.POSITIVE_INFINITY);
-  return volumeByMuscleGroup(input.weightLogs, input.exercises)
+  return volumeByMuscleGroup(logsInWindow(input.weightLogs, input.periodStart, input.today), input.exercises)
     .map((row) => ({ muscleGroup: row.muscleGroup, setsPerWeek: round1(row.setCount / weeks) }))
     .filter((row) => row.setsPerWeek > 0)
     .sort((a, b) => b.setsPerWeek - a.setsPerWeek);
@@ -405,12 +625,34 @@ function missedTarget(sets: WeightSet[], minReps: number): boolean {
   return repSets.length > 0 && repSets.some((set) => set.reps < minReps);
 }
 
-function hitTopOfRange(sets: WeightSet[], maxReps: number, plannedSets: number): boolean {
+function hitTopOfRange(
+  sets: WeightSet[],
+  maxReps: number,
+  plannedSets: number,
+  minReps: number | null = null,
+): boolean {
   const repSets = sets.filter((set) => set.reps > 0);
   if (repSets.length === 0 || repSets.length < plannedSets) return false;
   const top = Math.max(...repSets.map((set) => set.weightKg ?? 0));
   const atTop = repSets.filter((set) => (set.weightKg ?? 0) >= top - 0.01);
-  return atTop.length >= Math.min(plannedSets, repSets.length) && atTop.every((set) => set.reps >= maxReps);
+  if (atTop.length >= Math.min(plannedSets, repSets.length) && atTop.every((set) => set.reps >= maxReps)) {
+    return true;
+  }
+  // Top-set + back-off structure: single heaviest set first (>= 5% heavier than back-off sets)
+  if (
+    repSets.length >= 2 &&
+    top > 0 &&
+    atTop.length === 1 &&
+    (repSets[0].weightKg ?? 0) >= top - 0.01
+  ) {
+    const backOff = repSets.slice(1);
+    const allBackOffLighter = backOff.every((set) => (set.weightKg ?? 0) <= top * 0.95);
+    const backOffTarget = minReps ?? maxReps;
+    if (allBackOffLighter && repSets[0].reps >= maxReps && backOff.every((set) => set.reps >= backOffTarget)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function sessionOneRepMaxKg(sets: WeightSet[]): number | null {
@@ -430,6 +672,14 @@ function averageRpe(sets: WeightSet[]): number | null {
     .filter((rpe): rpe is number => typeof rpe === "number" && rpe > 0);
   if (values.length === 0) return null;
   return round1(values.reduce((sum, rpe) => sum + rpe, 0) / values.length);
+}
+
+function averageRir(sets: WeightSet[]): number | null {
+  const values = sets
+    .map((set) => set.rir)
+    .filter((rir): rir is number => typeof rir === "number" && rir >= 0);
+  if (values.length === 0) return null;
+  return round1(values.reduce((sum, rir) => sum + rir, 0) / values.length);
 }
 
 function setsText(sets: WeightSet[], unit: BodyWeightUnit): string {

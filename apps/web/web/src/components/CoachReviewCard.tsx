@@ -13,14 +13,17 @@ import {
   parseCoachReviewJson,
   statusLabel,
   type CoachReviewJson,
+  type CoachTargetAction,
 } from "../lib/coachReview";
 import {
+  applyCoachReviewGuardrails,
   buildCoachReviewSyncPayload,
   COACH_REVIEW_D_TAG,
   readSendToPhone,
   writeSendToPhone,
 } from "../lib/coachReviewSync";
 import type { TrainingContextBundleInput } from "../lib/trainingContextBundle";
+import { addDays, formatIsoDate } from "../lib/trainingHistory";
 import { coachWeekLabel, type StoredWeeklyUpdate } from "../lib/coachWeekly";
 import { useWeeklyCoach } from "../lib/coachWeeklyData";
 import { FieldLabel, SectionHeader } from "./FieldLabel";
@@ -123,9 +126,35 @@ export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: Coach
 
   const modelId = chosenModel || settingsModelId;
 
+  const previousReviewCutoff = useMemo<string | null>(() => {
+    const rec = (bundleInput.wellnessRecords ?? []).find((r) => r.d_tag === COACH_REVIEW_D_TAG);
+    if (!rec?.plaintext) return null;
+    try {
+      const raw = JSON.parse(rec.plaintext) as { periodEnd?: unknown };
+      if (typeof raw.periodEnd !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw.periodEnd)) {
+        return null;
+      }
+      const today = formatIsoDate(
+        new Date(
+          bundleInput.snapshot.computedAtEpochSeconds > 0
+            ? bundleInput.snapshot.computedAtEpochSeconds * 1000
+            : Date.now(),
+        ),
+      );
+      return raw.periodEnd < today ? addDays(raw.periodEnd, 1) : null;
+    } catch {
+      return null;
+    }
+  }, [bundleInput.wellnessRecords, bundleInput.snapshot.computedAtEpochSeconds]);
+
   const analysis = useMemo(
-    () => buildAnalysisContext(bundleInput, { contextLevel, periodWeeks }),
-    [bundleInput, contextLevel, periodWeeks],
+    () =>
+      buildAnalysisContext(bundleInput, {
+        contextLevel,
+        periodWeeks,
+        newDataSince: previousReviewCutoff,
+      }),
+    [bundleInput, contextLevel, periodWeeks, previousReviewCutoff],
   );
 
   useEffect(() => {
@@ -185,6 +214,7 @@ export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: Coach
   const publishToPhone = async (
     reviewJson: CoachReviewJson,
     meta: { generatedAt: string; model: string; promptVersion: string },
+    liftMeta = analysis.liftGuardrails,
   ) => {
     setSyncing(true);
     setSyncStatus(null);
@@ -199,6 +229,7 @@ export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: Coach
         unit: bundleInput.equipmentUnit ?? "LB",
         model: meta.model,
         promptVersion: meta.promptVersion,
+        liftMeta,
       });
       await api.publishAppData({ d_tag: COACH_REVIEW_D_TAG, plaintext: JSON.stringify(payload) });
       setSyncStatus(words("Sent to your phone.", "Saved."));
@@ -224,25 +255,35 @@ export function CoachReviewCard({ bundleInput, periodWeeks, periodLabel }: Coach
         modelId,
         onStatus: setProgress,
       });
-      setContent(result.text);
+      const safeguarded = applyCoachReviewGuardrails(
+        result.review,
+        analysis.liftGuardrails,
+        bundleInput.equipmentUnit ?? "LB",
+      );
+      const savedContent = JSON.stringify(safeguarded);
+      setContent(savedContent);
       setFormat("json");
       setModel(result.model);
       setPromptVersion(result.promptVersion);
       setGeneratedAt(result.generatedAt);
       writeCache(periodKey(periodWeeks), {
         contextHash: analysis.hash,
-        content: result.text,
+        content: savedContent,
         format: "json",
         model: result.model,
         promptVersion: result.promptVersion,
         generatedAt: result.generatedAt,
       });
       if (SERVER || sendToPhone) {
-        await publishToPhone(result.review, {
-          generatedAt: result.generatedAt,
-          model: result.model,
-          promptVersion: result.promptVersion,
-        });
+        await publishToPhone(
+          safeguarded,
+          {
+            generatedAt: result.generatedAt,
+            model: result.model,
+            promptVersion: result.promptVersion,
+          },
+          analysis.liftGuardrails,
+        );
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not review training.");
@@ -580,6 +621,32 @@ function PastReviews() {
   );
 }
 
+function actionLabel(action: CoachTargetAction): string {
+  switch (action) {
+    case "progress":
+      return "Progress";
+    case "add_reps":
+      return "Add Reps";
+    case "deload":
+      return "Deload";
+    default:
+      return "Hold";
+  }
+}
+
+function actionClass(action: CoachTargetAction): string {
+  switch (action) {
+    case "progress":
+      return "text-success border-outline";
+    case "add_reps":
+      return "text-primary border-outline";
+    case "deload":
+      return "text-amber-600 border-outline";
+    default:
+      return "text-muted border-outline";
+  }
+}
+
 export function ReviewBody({ review }: { review: CoachReviewJson }) {
   const chips: { label: string; value: string; tone: string }[] = [
     { label: "Consistency", value: statusLabel(review.status.consistency), tone: review.status.consistency },
@@ -620,8 +687,26 @@ export function ReviewBody({ review }: { review: CoachReviewJson }) {
                   <tr key={lift.name} className="border-b border-outline align-top last:border-0">
                     <td className="py-2 pr-3 font-medium text-heading">{lift.name}</td>
                     <td className={`py-2 pr-3 ${trendClass(lift.trend)}`}>{liftTrendLabel(lift.trend)}</td>
-                    <td className="whitespace-nowrap py-2 pr-3 tabular-nums text-heading">{lift.next}</td>
-                    <td className="py-2 text-muted">{lift.why}</td>
+                    <td className="whitespace-nowrap py-2 pr-3 tabular-nums text-heading">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span>{lift.next}</span>
+                        {lift.target?.action ? (
+                          <span
+                            className={`rounded-pill border px-1.5 py-0.5 text-[11px] font-medium leading-none ${actionClass(lift.target.action)}`}
+                          >
+                            {actionLabel(lift.target.action)}
+                          </span>
+                        ) : null}
+                      </span>
+                    </td>
+                    <td className="py-2 text-muted">
+                      <span>{lift.why}</span>
+                      {lift.guardrailNote ? (
+                        <span className="mt-0.5 block text-xs italic text-muted">
+                          {lift.guardrailNote}
+                        </span>
+                      ) : null}
+                    </td>
                   </tr>
                 ))}
               </tbody>

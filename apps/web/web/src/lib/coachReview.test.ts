@@ -85,6 +85,99 @@ describe("parseCoachReviewJson", () => {
     );
     expect(parsed.ok && parsed.review.lifts).toEqual([{ name: "Row", trend: "up", next: "155 × 10", why: "" }]);
   });
+
+  it("parses structured target fields and bodyweight null weight", () => {
+    const parsed = parseCoachReviewJson(
+      JSON.stringify({
+        ...valid,
+        lifts: [
+          {
+            name: "Bench Press",
+            trend: "up",
+            next: "190 × 3×8",
+            why: "Hit 185×10 on all sets.",
+            target: {
+              weight: 190,
+              sets: 3,
+              reps: 8,
+              repRangeMin: 8,
+              repRangeMax: 10,
+              perSetReps: [8, 8, 8],
+              rir: 2,
+              action: "progress",
+              workoutName: "Push Day",
+            },
+          },
+          {
+            name: "Pull-Up",
+            trend: "flat",
+            next: "Bodyweight × 3×10",
+            why: "Building volume.",
+            target: {
+              weight: null,
+              sets: 3,
+              reps: 10,
+              action: "add_reps",
+            },
+          },
+        ],
+      }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.review.lifts[0]?.target).toEqual({
+        weight: 190,
+        sets: 3,
+        reps: 8,
+        repRangeMin: 8,
+        repRangeMax: 10,
+        perSetReps: [8, 8, 8],
+        rir: 2,
+        action: "progress",
+        workoutName: "Push Day",
+      });
+      expect(parsed.review.lifts[1]?.target).toEqual({
+        weight: null,
+        sets: 3,
+        reps: 10,
+        action: "add_reps",
+      });
+    }
+  });
+
+  it("ignores invalid target fields gracefully while preserving legacy reviews without target", () => {
+    const parsed = parseCoachReviewJson(
+      JSON.stringify({
+        ...valid,
+        lifts: [
+          {
+            name: "Bench Press",
+            trend: "flat",
+            next: "185 × 8, 8, 8",
+            why: "Steady.",
+            target: {
+              weight: -10,
+              sets: 0,
+              reps: "eight",
+              rir: 99,
+              action: "bogus",
+            },
+          },
+          {
+            name: "Squat",
+            trend: "up",
+            next: "225 × 5, 5, 5",
+            why: "Legacy entry.",
+          },
+        ],
+      }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.review.lifts[0]).not.toHaveProperty("target");
+      expect(parsed.review.lifts[1]).not.toHaveProperty("target");
+    }
+  });
 });
 
 describe("coachReviewToMarkdown", () => {
@@ -95,5 +188,25 @@ describe("coachReviewToMarkdown", () => {
     expect(markdown).toContain("**Training four days a week");
     expect(markdown).toContain("- **Bench Press** (Flat): 185 × 8, 8, 8");
     expect(markdown).toContain("1. Add a fourth set of rows.");
+  });
+
+  it("appends guardrailNote when present", () => {
+    const parsed = parseCoachReviewJson(
+      JSON.stringify({
+        ...valid,
+        lifts: [
+          {
+            name: "Bench Press",
+            trend: "flat",
+            next: "185 × 3×8",
+            why: "No session logged.",
+            guardrailNote: "Held current target — no new session logged",
+          },
+        ],
+      }),
+    );
+    if (!parsed.ok) throw new Error("expected a valid review");
+    const markdown = coachReviewToMarkdown(parsed.review);
+    expect(markdown).toContain("(Held current target — no new session logged)");
   });
 });

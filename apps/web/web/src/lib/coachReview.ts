@@ -85,10 +85,43 @@ export type CoachRecovery = "ok" | "watch" | "unknown";
 export type CoachConfidence = "high" | "medium" | "low";
 export type CoachLiftTrend = "up" | "flat" | "down" | "new";
 
+export type CoachTargetAction = "progress" | "add_reps" | "hold" | "deload";
+
+export type CoachStructuredTarget = {
+  /** Target working load in the review's weightUnit ("lb" or "kg"), or null for bodyweight/timed lifts. */
+  weight?: number | null;
+  /** Working sets count (excluding warm-ups). */
+  sets?: number | null;
+  /** Target reps per set (or starting target inside a rep range). */
+  reps?: number | null;
+  /** Optional double-progression rep range bounds. */
+  repRangeMin?: number | null;
+  repRangeMax?: number | null;
+  /** Optional per-set rep targets when sets differ, e.g. [9, 8, 8]. */
+  perSetReps?: number[] | null;
+  /** Optional target RIR (0..5). */
+  rir?: number | null;
+  /** Optional hold/work duration in seconds for timed lifts. */
+  durationSeconds?: number | null;
+  /** Coaching intent behind this target. */
+  action?: CoachTargetAction | null;
+  /** Optional workout name when the lift has distinct prescriptions across workouts. */
+  workoutName?: string | null;
+};
+
+export type CoachReviewLift = {
+  name: string;
+  trend: CoachLiftTrend;
+  next: string;
+  why: string;
+  target?: CoachStructuredTarget;
+  guardrailNote?: string;
+};
+
 export type CoachReviewJson = {
   headline: string;
   status: { consistency: CoachConsistency; progress: CoachProgress; recovery: CoachRecovery };
-  lifts: { name: string; trend: CoachLiftTrend; next: string; why: string }[];
+  lifts: CoachReviewLift[];
   nextWeek: { action: string; why: string }[];
   wins: string[];
   watchOuts: { text: string; evidence: string }[];
@@ -103,6 +136,68 @@ export type CoachReviewParse =
 
 const MAX_LIFTS = 6;
 const MAX_ACTIONS = 3;
+
+function parsePositiveInt(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  const rounded = Math.round(value);
+  return rounded > 0 && Math.abs(value - rounded) < 1e-6 ? rounded : undefined;
+}
+
+function parseStructuredTarget(raw: unknown): CoachStructuredTarget | undefined {
+  if (!isRecord(raw)) return undefined;
+  const out: CoachStructuredTarget = {};
+
+  if (raw.weight === null) {
+    out.weight = null;
+  } else if (typeof raw.weight === "number" && Number.isFinite(raw.weight) && raw.weight > 0) {
+    out.weight = Math.round(raw.weight * 2) / 2;
+  }
+
+  const sets = parsePositiveInt(raw.sets);
+  if (sets !== undefined) out.sets = sets;
+
+  const reps = parsePositiveInt(raw.reps);
+  if (reps !== undefined) out.reps = reps;
+
+  const minReps = parsePositiveInt(raw.repRangeMin);
+  const maxReps = parsePositiveInt(raw.repRangeMax);
+  if (minReps !== undefined && maxReps !== undefined && minReps <= maxReps) {
+    out.repRangeMin = minReps;
+    out.repRangeMax = maxReps;
+  }
+
+  if (Array.isArray(raw.perSetReps)) {
+    const list = raw.perSetReps
+      .map(parsePositiveInt)
+      .filter((n): n is number => n !== undefined);
+    if (list.length > 0) out.perSetReps = list;
+  }
+
+  if (typeof raw.rir === "number" && Number.isFinite(raw.rir) && raw.rir >= 0 && raw.rir <= 5) {
+    out.rir = Math.round(raw.rir * 10) / 10;
+  }
+
+  const durationSeconds = parsePositiveInt(raw.durationSeconds);
+  if (durationSeconds !== undefined) out.durationSeconds = durationSeconds;
+
+  const actionRaw =
+    typeof raw.action === "string"
+      ? raw.action.trim().toLowerCase().replace(/[\s-]+/g, "_")
+      : "";
+  if (
+    actionRaw === "progress" ||
+    actionRaw === "add_reps" ||
+    actionRaw === "hold" ||
+    actionRaw === "deload"
+  ) {
+    out.action = actionRaw;
+  }
+
+  const workoutName = cleanText(raw.workoutName);
+  if (workoutName) out.workoutName = workoutName;
+
+  return Object.keys(out).length > 0 ? out : undefined;
+}
 
 /**
  * Parse and validate the model's JSON review. Tolerates Markdown fences and text around the
@@ -139,19 +234,23 @@ export function parseCoachReviewJson(text: string): CoachReviewParse {
   } as CoachReviewJson["status"];
 
   const lifts = arrayOf(source.lifts)
-    .map((row) => {
+    .map((row): CoachReviewLift | null => {
       if (!isRecord(row)) return null;
       const name = cleanText(row.name);
       const next = cleanText(row.next);
       if (!name || !next) return null;
+      const target = parseStructuredTarget(row.target);
+      const guardrailNote = cleanText(row.guardrailNote);
       return {
         name,
         trend: oneOf(row.trend, ["up", "flat", "down", "new"], "flat") as CoachLiftTrend,
         next,
         why: cleanText(row.why),
+        ...(target ? { target } : {}),
+        ...(guardrailNote ? { guardrailNote } : {}),
       };
     })
-    .filter((row): row is CoachReviewJson["lifts"][number] => row != null)
+    .filter((row): row is CoachReviewLift => row != null)
     .slice(0, MAX_LIFTS);
 
   const nextWeek = arrayOf(source.nextWeek)
@@ -203,7 +302,8 @@ export function coachReviewToMarkdown(review: CoachReviewJson): string {
   if (review.lifts.length > 0) {
     lines.push("## Next Session", "");
     for (const lift of review.lifts) {
-      lines.push(`- **${lift.name}** (${liftTrendLabel(lift.trend)}): ${lift.next}${lift.why ? `. ${lift.why}` : ""}`);
+      const note = lift.guardrailNote ? ` (${lift.guardrailNote})` : "";
+      lines.push(`- **${lift.name}** (${liftTrendLabel(lift.trend)}): ${lift.next}${lift.why ? `. ${lift.why}` : ""}${note}`);
     }
     lines.push("");
   }

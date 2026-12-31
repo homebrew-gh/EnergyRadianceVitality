@@ -10,9 +10,10 @@ import {
 } from "./fitnessEquipment";
 import {
   buildBodyWeightTrend,
-  buildLiftFacts,
+  buildLiftFactsWithMeta,
   buildWeeklySetsByMuscle,
   buildWeeklyTraining,
+  type LiftGuardrailMeta,
 } from "./coachFacts";
 import {
   buildTrainingContextJson,
@@ -57,6 +58,8 @@ export type AnalysisContext = {
   json: string;
   hash: string;
   byteLength: number;
+  /** Deterministic guardrail metadata kept client-side (never included in JSON sent to the model). */
+  liftGuardrails: LiftGuardrailMeta[];
 };
 
 /**
@@ -66,12 +69,18 @@ export type AnalysisContext = {
  */
 export function buildAnalysisContext(
   input: TrainingContextBundleInput,
-  options: { contextLevel: AiContextLevel; periodWeeks: number | null; todayIso?: string },
+  options: {
+    contextLevel: AiContextLevel;
+    periodWeeks: number | null;
+    todayIso?: string;
+    newDataSince?: string | null;
+  },
 ): AnalysisContext {
   const base = JSON.parse(buildTrainingContextJson(input)) as Record<string, unknown>;
   const level = options.contextLevel;
   const unit: BodyWeightUnit = input.equipmentUnit ?? "LB";
   const today = options.todayIso ?? todayFromSnapshot(input);
+  let liftGuardrails: LiftGuardrailMeta[] = [];
   const context: Record<string, unknown> = {
     ervTrainingContextVersion: base.ervTrainingContextVersion,
     contextLevel: level,
@@ -99,17 +108,23 @@ export function buildAnalysisContext(
     const weightLogs = input.weightLogs ?? [];
     const cardioLogs = input.cardioLogs ?? [];
     const start = context.periodStart as string | null;
+    const inPeriod = (log: { date: string }) => log.date <= today && (!start || log.date >= start);
     const limits = LIFT_LIMITS[level];
     context.snapshot = snapshotForReview(base.snapshot);
-    context.liftTrends = buildLiftFacts({
+    const liftResult = buildLiftFactsWithMeta({
       weightLogs,
       exercises: input.exercises,
       workouts: input.workouts,
       unit,
       today,
+      periodStart: start,
+      newDataSince: options.newDataSince ?? null,
+      progressionStyle: input.profile.progressionStyle ?? null,
       liftLimit: limits.lifts,
       sessionsPerLift: limits.sessions,
     });
+    context.liftTrends = liftResult.facts;
+    liftGuardrails = liftResult.meta;
     context.weeklyTraining = buildWeeklyTraining({
       weightLogs,
       cardioLogs,
@@ -139,8 +154,8 @@ export function buildAnalysisContext(
       base.progressionGuardrails as ProgressionGuardrailContext | undefined,
     );
     context.recentSessionSummaries = recentSessionSummaries(
-      weightLogs,
-      cardioLogs,
+      weightLogs.filter(inPeriod),
+      cardioLogs.filter(inPeriod),
       input.workouts,
       limits.recentSessions,
     );
@@ -152,6 +167,7 @@ export function buildAnalysisContext(
     json,
     hash: hashTrainingContext(context),
     byteLength: new TextEncoder().encode(json).length,
+    liftGuardrails,
   };
 }
 
