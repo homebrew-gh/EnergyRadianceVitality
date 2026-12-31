@@ -261,6 +261,27 @@ class WorkoutRepository(context: Context) {
         }
     }
 
+    /** Applies a resolved coach target to today's session snapshot without mutating the library copy. */
+    suspend fun applySessionCoachTarget(
+        segmentId: String,
+        itemId: String,
+        resolved: com.erv.app.data.ResolvedCoachTarget,
+        loadUnit: com.erv.app.data.BodyWeightUnit,
+        reviewWeightUnit: String,
+        supportsWeight: Boolean = true,
+    ) {
+        updateActiveRun { run ->
+            run?.withSessionCoachTargetApplied(
+                segmentId = segmentId,
+                itemId = itemId,
+                resolved = resolved,
+                loadUnit = loadUnit,
+                reviewWeightUnit = reviewWeightUnit,
+                supportsWeight = supportsWeight,
+            )
+        }
+    }
+
     /**
      * Logs the set after the rest on screen, cutting the rest short (see [withSessionRestCutForSet]);
      * only while the rest at [restStepIndex] is still on screen.

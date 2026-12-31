@@ -313,6 +313,20 @@ private const val RepsColumnWeight = 1f
 private const val WeightColumnWeight = 1.3f
 private const val RpeColumnWeight = 0.85f
 
+/** Coach target summary and guardrail metadata shown on the live lift card. */
+internal data class WorkoutSessionCoachTargetUi(
+    val targetLine: String,
+    val actionLabel: String? = null,
+    val why: String? = null,
+    val guardrailNote: String? = null,
+    val workoutScopeLabel: String? = null,
+    val dupMismatch: Boolean = false,
+    val mismatchReason: String? = null,
+    val blockedHold: Boolean = false,
+    val alreadyMatchesPlan: Boolean = false,
+    val canApply: Boolean = false,
+)
+
 /**
  * The exercise on screen with all its sets stacked as rows, as the old weight screen had them:
  * type reps, weight and RPE on any row, check the next one off to log it (blank fields take the
@@ -335,8 +349,10 @@ internal fun WorkoutSessionExerciseCard(
     lastTime: String? = null,
     /** The same sets, for the greyed suggestions. */
     lastTimeSets: List<WeightSet> = emptyList(),
-    /** Read-only next-session target from the latest web coach review, e.g. "Coach: 185 × 8, 8, 8 lb". */
-    coachTarget: String? = null,
+    /** Next-session target from the latest web coach review, with optional 1-tap apply state. */
+    coachTarget: WorkoutSessionCoachTargetUi? = null,
+    onApplyCoachTarget: (() -> Unit)? = null,
+    coachApplyRevision: Int = 0,
     onShowHistory: (() -> Unit)? = null,
     canAddSet: Boolean = false,
     onAddSet: () -> Unit = {},
@@ -429,7 +445,7 @@ internal fun WorkoutSessionExerciseCard(
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             coachTarget?.let {
-                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                CoachTargetBanner(target = it, onApply = onApplyCoachTarget)
             }
             if (onStartIntervals != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -457,6 +473,7 @@ internal fun WorkoutSessionExerciseCard(
                         onRemove = if (row.canRemove) ({ onRemoveSet(row.stepIndex) }) else null,
                         onStartTimer = onStartTimer?.takeIf { row.isNext && timed },
                         rpeLogsSet = rpeLogsSet,
+                        coachApplyRevision = coachApplyRevision,
                     )
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
@@ -512,6 +529,107 @@ internal fun WorkoutSessionExerciseCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CoachTargetBanner(
+    target: WorkoutSessionCoachTargetUi,
+    onApply: (() -> Unit)?,
+) {
+    val haptic = LocalHapticFeedback.current
+    val isWarning = target.dupMismatch || target.blockedHold
+    val containerColor = if (isWarning) {
+        MaterialTheme.colorScheme.secondaryContainer
+    } else {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+    }
+    val contentColor = if (isWarning) {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    } else {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    }
+    val supportingText = when {
+        target.dupMismatch && !target.mismatchReason.isNullOrBlank() -> target.mismatchReason
+        !target.guardrailNote.isNullOrBlank() -> target.guardrailNote
+        !target.why.isNullOrBlank() -> target.why
+        else -> null
+    }
+    val metaParts = listOfNotNull(
+        target.actionLabel?.takeIf { it.isNotBlank() },
+        target.workoutScopeLabel?.takeIf { it.isNotBlank() }?.let { "For $it" },
+        "On target".takeIf { target.alreadyMatchesPlan },
+        "Hold enforced".takeIf { target.blockedHold },
+    )
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = containerColor,
+        contentColor = contentColor,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = target.targetLine,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (metaParts.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            metaParts.forEach { part ->
+                                Text(
+                                    text = part,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = contentColor.copy(alpha = 0.85f),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (target.canApply && onApply != null) {
+                    if (target.dupMismatch) {
+                        TextButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onApply()
+                            },
+                        ) {
+                            Text("Use Anyway")
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onApply()
+                            },
+                        ) {
+                            Text("Use Target")
+                        }
+                    }
+                }
+            }
+            if (!supportingText.isNullOrBlank()) {
+                Text(
+                    text = supportingText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = contentColor.copy(alpha = 0.85f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
 /** Captions over the set rows, once, so the fields themselves stay wide enough for a number. */
 @Composable
 private fun SetColumnHeaders(timed: Boolean, inRounds: Boolean, loadUnit: BodyWeightUnit) {
@@ -549,6 +667,7 @@ private fun SessionSetRow(
     onRemove: (() -> Unit)?,
     onStartTimer: ((WeightSet) -> Unit)?,
     rpeLogsSet: Boolean,
+    coachApplyRevision: Int = 0,
 ) {
     val logged = row.logged
     val haptic = LocalHapticFeedback.current
@@ -556,10 +675,11 @@ private fun SessionSetRow(
     val keyboardController = LocalSoftwareKeyboardController.current
     // Fields for a set still to come start blank, with the suggestion greyed in; a logged set's
     // fields hold what was logged.
-    val inputs = remember(row.stepIndex, logged != null) {
+    val resetRevision = if (logged == null) coachApplyRevision else 0
+    val inputs = remember(row.stepIndex, logged != null, resetRevision) {
         SetInputState(logged ?: WeightSet(), timed, loadUnit)
     }
-    var touched by remember(row.stepIndex, logged != null) { mutableStateOf(false) }
+    var touched by remember(row.stepIndex, logged != null, resetRevision) { mutableStateOf(false) }
     // Warm-up mark: from the builder's plan, or toggled by tapping the set number.
     var warmup by remember(row.stepIndex, logged?.warmup, row.step.target.warmup) {
         mutableStateOf(logged?.isWarmup() ?: row.step.target.isWarmup())

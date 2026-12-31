@@ -8,7 +8,12 @@ import com.erv.app.weighttraining.WeightRecords
 import com.erv.app.weighttraining.WeightNewRecord
 import kotlin.math.roundToInt
 import com.erv.app.workouts.WorkoutCardioPrescription
-import com.erv.app.data.coachLineFor
+import com.erv.app.data.coachTargetActionLabel
+import com.erv.app.data.newestCoachReview
+import com.erv.app.workouts.WorkoutCoachTargetMatch
+import com.erv.app.workouts.canApplySessionCoachTargetSetCount
+import com.erv.app.workouts.matchWorkoutCoachTarget
+import com.erv.app.workouts.supportsCoachTargetWeight
 import androidx.activity.compose.BackHandler
 import com.erv.app.cardio.CardioGpsSplits
 import com.erv.app.cardio.formatCardioElapsedClock
@@ -646,6 +651,11 @@ fun WorkoutLiveRunScreen(
     }
 
     val coachReview by userPreferences.coachReview.collectAsState(initial = null)
+    val coachWeeklyUpdates by userPreferences.coachWeeklyUpdates.collectAsState(initial = emptyList())
+    val latestCoachReview = remember(coachReview, coachWeeklyUpdates) {
+        newestCoachReview(coachReview, coachWeeklyUpdates)
+    }
+    var coachApplyRevisions by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
 
     /** Sets logged for [exerciseId] the last time, so a standalone workout starts with as many. */
     fun lastSetCountFor(exerciseId: String): Int? =
@@ -1023,6 +1033,7 @@ fun WorkoutLiveRunScreen(
                     cardioRepository = cardioRepository,
                     weightRepository = weightRepository,
                     stretchingRepository = stretchingRepository,
+                    baselineWorkout = if (run.standalone != null) run.workoutSnapshot else workout,
                 )
                 // What today's adjustments would change in the library copy, for "Save Changes to Workout".
                 // A standalone workout has no library copy to change.
@@ -2124,6 +2135,52 @@ fun WorkoutLiveRunScreen(
                     val liftStep = (step as? WorkoutSessionStep.LiftSet)?.takeIf { !viewingOther }
                     val goalSeconds = liftStep?.target?.takeIf { (it.targetReps ?: 0) <= 0 }?.targetDurationSeconds?.takeIf { it > 0 }
                     val canSkipLift = run?.standalone == null && liftStep != null
+                    val itemKey = sessionItemKey(focusStep.segmentId, focusStep.itemId)
+                    val supportsWeight = exercise.supportsCoachTargetWeight()
+                    val allowSetCountChange = run?.canApplySessionCoachTargetSetCount(plan, focusStep.segmentId, focusStep.itemId) == true
+                    val coachMatch = latestCoachReview?.matchWorkoutCoachTarget(
+                        exerciseId = exerciseId,
+                        workoutName = if (run?.standalone != null) "" else runWorkout.name,
+                        prescription = item?.prescription,
+                        loadUnit = loadUnit,
+                        nowEpochSeconds = System.currentTimeMillis() / 1000,
+                        supportsWeight = supportsWeight,
+                        allowSetCountChange = allowSetCountChange,
+                    )
+                    val matchedCoach = coachMatch as? WorkoutCoachTargetMatch.Matched
+                    val hasUnloggedWorkingSet = rows.any { it.logged == null && !it.skipped && !it.step.target.isWarmup() }
+                    val coachTargetUi = matchedCoach?.let { match ->
+                        WorkoutSessionCoachTargetUi(
+                            targetLine = match.displayLine,
+                            actionLabel = coachTargetActionLabel(match.resolved.action),
+                            why = match.liftTarget.why.takeIf { it.isNotBlank() },
+                            guardrailNote = match.liftTarget.guardrailNote?.takeIf { it.isNotBlank() },
+                            workoutScopeLabel = if (match.scopedByWorkoutName) match.resolved.workoutName else null,
+                            dupMismatch = match.dupMismatch,
+                            mismatchReason = match.mismatchReason,
+                            blockedHold = match.blockedHold,
+                            alreadyMatchesPlan = match.alreadyMatchesPlan,
+                            canApply = item != null && hasUnloggedWorkingSet && !match.blockedHold && !match.alreadyMatchesPlan,
+                        )
+                    }
+                    val onApplyCoachTarget: (() -> Unit)? = matchedCoach
+                        ?.takeIf { coachTargetUi?.canApply == true }
+                        ?.let { match ->
+                            {
+                                scope.launch {
+                                    repository.applySessionCoachTarget(
+                                        segmentId = focusStep.segmentId,
+                                        itemId = focusStep.itemId,
+                                        resolved = match.resolved,
+                                        loadUnit = loadUnit,
+                                        reviewWeightUnit = match.reviewWeightUnit,
+                                        supportsWeight = supportsWeight,
+                                    )
+                                    coachApplyRevisions = coachApplyRevisions +
+                                        (itemKey to ((coachApplyRevisions[itemKey] ?: 0) + 1))
+                                }
+                            }
+                        }
                     WorkoutSessionExerciseCard(
                         exerciseName = liftName(focusStep),
                         sectionTitle = segment?.takeIf { focusStep.inRounds }?.displayTitle(),
@@ -2157,7 +2214,9 @@ fun WorkoutLiveRunScreen(
                         onSwap = { swapItem = focusStep.segmentId to focusStep.itemId },
                         lastTime = lastLog?.let { describeLastTime(it, loadUnit, LocalDate.now()) },
                         lastTimeSets = lastLog?.entry?.sets.orEmpty(),
-                        coachTarget = coachReview?.coachLineFor(exerciseId, System.currentTimeMillis() / 1000),
+                        coachTarget = coachTargetUi,
+                        onApplyCoachTarget = onApplyCoachTarget,
+                        coachApplyRevision = coachApplyRevisions[itemKey] ?: 0,
                         onShowHistory = { historyFor = exerciseId to liftName(focusStep) },
                         canAddSet = run?.canAddSessionSet(plan, shownIndex) == true,
                         onAddSet = {

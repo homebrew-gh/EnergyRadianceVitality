@@ -330,6 +330,7 @@ suspend fun buildComposedWorkoutHrSummary(
     cardioRepository: CardioRepository,
     weightRepository: WeightRepository,
     stretchingRepository: StretchingRepository,
+    baselineWorkout: Workout = run.workoutSnapshot,
 ): ComposedWorkoutHrSummary {
     val weightState = weightRepository.currentState()
     val cardioState = cardioRepository.currentState()
@@ -399,12 +400,15 @@ suspend fun buildComposedWorkoutHrSummary(
         sectionCount = run.workoutSnapshot.segments.size,
         skippedItems = run.skippedItemLabels { exerciseId -> weightState.exerciseById(exerciseId)?.name },
         workoutId = run.workoutId,
-        weightTargetChanges = run.weightTargetChanges(weightState),
+        weightTargetChanges = run.weightTargetChanges(weightState, baselineWorkout = baselineWorkout),
     )
 }
 
 /** What "Save today's weights" would change, from the weight sessions this run logged. */
-fun WorkoutActiveRun.weightTargetChanges(weightState: WeightLibraryState): List<WorkoutTargetWeightChange> {
+fun WorkoutActiveRun.weightTargetChanges(
+    weightState: WeightLibraryState,
+    baselineWorkout: Workout = workoutSnapshot,
+): List<WorkoutTargetWeightChange> {
     val sessionsBySegmentId = linkedMapOf<String, MutableList<WeightWorkoutSession>>()
     itemRecaps
         .filter { !it.skipped && it.kind == WorkoutLoggedItemKind.WEIGHT }
@@ -417,7 +421,7 @@ fun WorkoutActiveRun.weightTargetChanges(weightState: WeightLibraryState): List<
         }
     if (sessionsBySegmentId.isEmpty()) return emptyList()
     val skippedKeys = itemRecaps.filter { it.skipped }.map { it.segmentId to it.itemId }.toSet()
-    return proposeWorkoutTargetWeightChanges(workoutSnapshot, sessionsBySegmentId, skippedKeys)
+    return proposeWorkoutTargetWeightChanges(baselineWorkout, sessionsBySegmentId, skippedKeys)
 }
 
 /** "Section · step" labels for every recap marked skipped, in storyboard order. */

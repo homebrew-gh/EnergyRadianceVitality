@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import com.erv.app.data.CoachReviewSyncPayload
 import com.erv.app.data.ageDays
 import com.erv.app.data.coachStatusLabel
+import com.erv.app.data.coachTargetActionLabel
 import com.erv.app.data.isWeekly
 import com.erv.app.ui.components.FormSectionLabel
 
@@ -42,8 +43,21 @@ internal fun CoachReviewContent(payload: CoachReviewSyncPayload, nowEpochSeconds
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(lift.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                        Text(coachStatusLabel(lift.trend), color = statusColor(lift.trend))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(lift.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                            lift.target?.workoutName?.takeIf { it.isNotBlank() }?.let { scopedWorkout ->
+                                Text(
+                                    scopedWorkout,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        val statusText = listOfNotNull(
+                            coachTargetActionLabel(lift.target?.action),
+                            coachStatusLabel(lift.trend),
+                        ).joinToString(" · ")
+                        Text(statusText, color = statusColor(lift.trend))
                     }
                     Text(lift.next, style = MaterialTheme.typography.bodyLarge)
                     if (lift.why.isNotBlank()) {
@@ -51,6 +65,13 @@ internal fun CoachReviewContent(payload: CoachReviewSyncPayload, nowEpochSeconds
                             lift.why,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    lift.guardrailNote?.takeIf { it.isNotBlank() }?.let { note ->
+                        Text(
+                            note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.secondary,
                         )
                     }
                 }
