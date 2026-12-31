@@ -13,6 +13,7 @@ import {
 import { cancelAi } from "../lib/aiClient";
 import type { AiSettings, CoachChoice } from "../lib/api";
 import { SERVER } from "../lib/backend";
+import { parseLatestCoachReview, type LatestCoachReview } from "../lib/coachBuilderSignals";
 import type { BodyWeightUnit } from "../lib/fitnessEquipment";
 import { buildProgramWeekDiff } from "../lib/programProposalCheck";
 import type { FitnessProgram } from "../lib/programTraining";
@@ -77,6 +78,7 @@ type AskCoachModalProps = {
   weightLoadUnit: BodyWeightUnit;
   subjectWorkout?: Workout | null;
   activeProgram?: FitnessProgram | null;
+  latestCoachReview?: LatestCoachReview | null;
   onClose: () => void;
   onApplyWorkout?: (workout: Workout, meta: AiDraftMeta) => void;
   onApplyProgram?: (program: FitnessProgram, meta: { model: string; rationale: string[] }) => void;
@@ -106,6 +108,7 @@ export function AskCoachModal({
   weightLoadUnit,
   subjectWorkout = null,
   activeProgram = null,
+  latestCoachReview,
   onClose,
   onApplyWorkout,
   onApplyProgram,
@@ -160,13 +163,26 @@ export function AskCoachModal({
     return parts.join(" ");
   }, [selectedChips, promptText]);
 
+  const effectiveCoachReview = useMemo(
+    () =>
+      latestCoachReview !== undefined
+        ? latestCoachReview
+        : parseLatestCoachReview(bundleInput.wellnessRecords ?? [], bundleInput.exercises),
+    [latestCoachReview, bundleInput.wellnessRecords, bundleInput.exercises],
+  );
+
   const contextBundle = useMemo(() => {
     if (!isMaple) return null;
     if (mode === "plan_suggest") {
-      return buildPlanAuthoringContext(bundleInput, activeProgram);
+      return buildPlanAuthoringContext(bundleInput, activeProgram, {
+        latestCoachReview: effectiveCoachReview,
+      });
     }
-    return buildWorkoutAuthoringContext(bundleInput, { subjectWorkout });
-  }, [isMaple, mode, bundleInput, activeProgram, subjectWorkout]);
+    return buildWorkoutAuthoringContext(bundleInput, {
+      subjectWorkout,
+      latestCoachReview: effectiveCoachReview,
+    });
+  }, [isMaple, mode, bundleInput, activeProgram, subjectWorkout, effectiveCoachReview]);
 
   const catalogs = useMemo(
     () => ({
@@ -462,6 +478,12 @@ export function AskCoachModal({
                 onChange={(e) => setPromptText(e.target.value)}
               />
             </label>
+
+            {isMaple && effectiveCoachReview && !effectiveCoachReview.isStale ? (
+              <p className="text-xs text-muted">
+                Using context from your latest coach review ({effectiveCoachReview.periodLabel}).
+              </p>
+            ) : null}
 
             {isMaple ? (
               <div className="flex flex-wrap items-end justify-between gap-3">

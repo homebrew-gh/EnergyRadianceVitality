@@ -134,7 +134,7 @@ export type CoachReviewParse =
   | { ok: true; review: CoachReviewJson }
   | { ok: false; errors: string[] };
 
-const MAX_LIFTS = 6;
+const MAX_LIFTS = 10;
 const MAX_ACTIONS = 3;
 
 function parsePositiveInt(value: unknown): number | undefined {

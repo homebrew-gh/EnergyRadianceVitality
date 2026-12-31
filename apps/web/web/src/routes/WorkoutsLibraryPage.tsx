@@ -12,6 +12,7 @@ import { useCoachMode } from "../hooks/useCoachMode";
 import { usePendingApprovals } from "../hooks/usePendingApprovals";
 import { useFreshWorkouts, useWorkoutDrafts } from "../hooks/useWorkoutDrafts";
 import { writeAiDraftMeta } from "../lib/aiAuthoring";
+import { parseLatestCoachReview } from "../lib/coachBuilderSignals";
 import { useEquipment } from "../lib/equipmentData";
 import type { TrainingContextBundleInput } from "../lib/trainingContextBundle";
 import { useTraining } from "../lib/trainingData";
@@ -63,6 +64,7 @@ export function WorkoutsLibraryPage() {
     routines,
     stretchRoutines,
     cardioRoutines,
+    programMaster,
     loading,
     saving,
     error,
@@ -70,8 +72,15 @@ export function WorkoutsLibraryPage() {
     saveWorkouts,
     reload,
   } = useTraining();
+  const activeProgram = useMemo(
+    () =>
+      programMaster.activeProgramId
+        ? programMaster.programs.find((p) => p.id === programMaster.activeProgramId) ?? null
+        : null,
+    [programMaster],
+  );
   const { equipment, gymMembership, enabledWeightExercisePackIds } = useEquipment();
-  const { weightLogs, cardioLogs, lastLoadedAt } = useTrainingHistory();
+  const { weightLogs, cardioLogs, relayRecords, lastLoadedAt } = useTrainingHistory();
   const { profile } = useTrainingProfile();
   const [weightLoadUnit] = useWeightLoadUnit();
   const { drafts, updateDrafts, removeDraft } = useWorkoutDrafts();
@@ -83,6 +92,11 @@ export function WorkoutsLibraryPage() {
   const [coachOpen, setCoachOpen] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+
+  const latestCoachReview = useMemo(
+    () => parseLatestCoachReview(relayRecords, exercises),
+    [relayRecords, exercises],
+  );
 
   const snapshot = useMemo(
     () => buildTrainingSnapshot({ weightLogs, cardioLogs, exercises, computedAtMs: lastLoadedAt ?? Date.now() }),
@@ -104,6 +118,8 @@ export function WorkoutsLibraryPage() {
       weightLogs,
       cardioLogs,
       equipmentUnit: weightLoadUnit,
+      wellnessRecords: relayRecords,
+      activeProgram,
     }),
     [
       profile,
@@ -121,6 +137,8 @@ export function WorkoutsLibraryPage() {
       weightLogs,
       cardioLogs,
       weightLoadUnit,
+      relayRecords,
+      activeProgram,
     ],
   );
   const showCoachButton = coachMode.mapleEnabled || (SERVER && coachMode.coach === "AGENT");
@@ -374,6 +392,7 @@ export function WorkoutsLibraryPage() {
           models={coachMode.models}
           bundleInput={bundleInput}
           weightLoadUnit={weightLoadUnit}
+          latestCoachReview={latestCoachReview}
           onClose={() => setCoachOpen(false)}
           onApplyWorkout={(workout, meta) => {
             const id = workout.id || crypto.randomUUID();

@@ -1,10 +1,13 @@
 import type { ProgressionGuardrailContext } from "./aiProgressionGuardrails";
-import type { AiContextLevel } from "./api";
+import type { AiContextLevel, AppDataRecord } from "./api";
 import { cardioActivityLabel, stretchLabel } from "./catalog";
+import { stripOpaqueIds } from "./coachReview";
+import { COACH_REVIEW_D_TAG, type CoachReviewSyncPayload } from "./coachReviewSync";
 import {
   displayEquipmentTitle,
   equipmentSummaryLine,
   kgToLb,
+  lbToKg,
   type BodyWeightUnit,
   type FitnessEquipmentPayload,
 } from "./fitnessEquipment";
@@ -15,6 +18,7 @@ import {
   buildWeeklyTraining,
   type LiftGuardrailMeta,
 } from "./coachFacts";
+import { ISO_WEEK_DAYS, type FitnessProgram } from "./programTraining";
 import {
   buildTrainingContextJson,
   STYLE_PRESET_AI_HINTS,
@@ -23,6 +27,7 @@ import {
 import {
   addDays,
   formatIsoDate,
+  parseIsoDate,
   summarizeCardioSession,
   summarizeWeightSession,
   type CardioDayLog,
@@ -62,6 +67,124 @@ export type AnalysisContext = {
   liftGuardrails: LiftGuardrailMeta[];
 };
 
+const MAX_PREVIOUS_REVIEW_AGE_DAYS = 60;
+
+/** Compact active weekly schedule using names only (zero opaque IDs). */
+export function activeProgramForReview(
+  program: FitnessProgram | null | undefined,
+  workouts: Workout[],
+): Record<string, unknown> | null {
+  if (!program) return null;
+  const workoutNameById = new Map(workouts.map((w) => [w.id, stripOpaqueIds(w.name)]));
+  const days = ISO_WEEK_DAYS.map((meta) => {
+    const day = program.weeklySchedule.find((d) => d.dayOfWeek === meta.value);
+    const names = (day?.blocks ?? [])
+      .filter((b) => b.kind === "workout")
+      .map((b) => {
+        const resolved = b.workoutId ? workoutNameById.get(b.workoutId) : undefined;
+        return (resolved ?? stripOpaqueIds(b.title ?? "")).trim();
+      })
+      .filter((n) => n.length > 0);
+    return { day: meta.label, workouts: names };
+  });
+  if (days.every((d) => d.workouts.length === 0)) return null;
+  return { name: stripOpaqueIds(program.name), days };
+}
+
+function extractStoredCoachReviewPayload(
+  records: AppDataRecord[] | undefined,
+): CoachReviewSyncPayload | null {
+  const rec = (records ?? []).find((r) => r.d_tag === COACH_REVIEW_D_TAG);
+  if (!rec?.plaintext) return null;
+  try {
+    const parsed = JSON.parse(rec.plaintext) as CoachReviewSyncPayload;
+    if (!parsed?.review?.headline) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function previousReviewForAnalysis(
+  payload: CoachReviewSyncPayload | null | undefined,
+  today: string,
+  unit: BodyWeightUnit,
+): Record<string, unknown> | null {
+  if (!payload?.review?.headline) return null;
+  let prevDate: string | null = null;
+  if (typeof payload.periodEnd === "string" && /^\d{4}-\d{2}-\d{2}$/.test(payload.periodEnd)) {
+    prevDate = payload.periodEnd;
+  } else if (payload.generatedAtEpochSeconds > 0) {
+    prevDate = formatIsoDate(new Date(payload.generatedAtEpochSeconds * 1000));
+  }
+  if (!prevDate || prevDate >= today) return null;
+  const ageDays = Math.round(
+    (parseIsoDate(today).getTime() - parseIsoDate(prevDate).getTime()) / 86_400_000,
+  );
+  if (ageDays > MAX_PREVIOUS_REVIEW_AGE_DAYS) return null;
+
+  const prevUnit: BodyWeightUnit = payload.weightUnit === "kg" ? "KG" : "LB";
+  const sameUnit = prevUnit === unit;
+  const oppositeUnitPattern = unit === "LB" ? /\bkg\b/i : /\blbs?\b/i;
+  const targetSuffix = unitSuffix(unit);
+  const keepText = (text: string): string | null => {
+    const cleaned = stripOpaqueIds(text).trim();
+    if (!cleaned) return null;
+    if (!sameUnit && oppositeUnitPattern.test(cleaned)) return null;
+    return cleaned;
+  };
+
+  const headline = keepText(payload.review.headline);
+  const lifts = payload.review.lifts.slice(0, 8).map((lift) => {
+    let next: string | null = null;
+    if (sameUnit && !oppositeUnitPattern.test(lift.next)) {
+      next = stripOpaqueIds(lift.next).trim() || null;
+    } else if (lift.target) {
+      const converted =
+        lift.target.weight != null && lift.target.weight > 0
+          ? loadInUnit(prevUnit === "KG" ? lift.target.weight : lbToKg(lift.target.weight), unit)
+          : null;
+      const loadPart = converted != null ? `${converted} ${targetSuffix}` : "Bodyweight";
+      const sets = lift.target.sets;
+      const reps = lift.target.reps;
+      const repRange =
+        lift.target.repRangeMin != null && lift.target.repRangeMax != null
+          ? lift.target.repRangeMin === lift.target.repRangeMax
+            ? `${lift.target.repRangeMin}`
+            : `${lift.target.repRangeMin}–${lift.target.repRangeMax}`
+          : reps != null
+            ? `${reps}`
+            : lift.target.durationSeconds != null
+              ? `${lift.target.durationSeconds}s`
+              : null;
+      const volumePart =
+        sets != null && repRange != null ? `${sets}×${repRange}` : repRange ?? null;
+      next = volumePart ? `${loadPart} × ${volumePart}` : converted != null ? loadPart : null;
+    }
+    const workoutName = lift.target?.workoutName ? stripOpaqueIds(lift.target.workoutName).trim() : "";
+    return {
+      name: stripOpaqueIds(lift.name).trim(),
+      trend: lift.trend,
+      ...(next ? { next } : {}),
+      ...(lift.target?.action ? { action: lift.target.action } : {}),
+      ...(workoutName ? { workoutName } : {}),
+    };
+  });
+
+  const nextWeek = payload.review.nextWeek
+    .slice(0, 3)
+    .map((item) => keepText(item.action))
+    .filter((s): s is string => s != null);
+
+  return {
+    date: prevDate,
+    periodLabel: stripOpaqueIds(payload.periodLabel || "Previous review"),
+    ...(headline ? { headline } : {}),
+    lifts,
+    ...(nextWeek.length > 0 ? { nextWeek } : {}),
+  };
+}
+
 /**
  * Review context uses names only. Ids stay in the library for later workout edits.
  * Loads are converted to the athlete's unit (pounds by default) and rounded, so the model
@@ -74,6 +197,7 @@ export function buildAnalysisContext(
     periodWeeks: number | null;
     todayIso?: string;
     newDataSince?: string | null;
+    previousReview?: CoachReviewSyncPayload | null;
   },
 ): AnalysisContext {
   const base = JSON.parse(buildTrainingContextJson(input)) as Record<string, unknown>;
@@ -149,6 +273,14 @@ export function buildAnalysisContext(
       buildWellnessSummary(input.wellnessRecords ?? [], { today, periodStart: start, weightUnit: unit }),
     );
     if (wellness) context.wellness = wellness;
+    const activeProgram = activeProgramForReview(input.activeProgram, input.workouts);
+    if (activeProgram) context.activeProgram = activeProgram;
+    const prevPayload =
+      options.previousReview !== undefined
+        ? options.previousReview
+        : extractStoredCoachReviewPayload(input.wellnessRecords);
+    const previousReview = previousReviewForAnalysis(prevPayload, today, unit);
+    if (previousReview) context.previousReview = previousReview;
     context.equipment = equipmentForReview(input.equipment, unit);
     context.progressionGuardrails = guardrailsForReview(
       base.progressionGuardrails as ProgressionGuardrailContext | undefined,

@@ -1,6 +1,7 @@
 /** Who coaches this person, and the keys their own agents use (SCHEMA §5, §11.2). */
 import type { CoachChoice } from "../api";
 import { parseCoachReviewJson, type CoachReviewJson } from "../coachReview";
+import type { CoachLiftTarget } from "../coachReviewSync";
 import { send as realSend } from "./http";
 import type { Entry, Row } from "./entries";
 import type { Sender, Store } from "./store";
@@ -40,7 +41,15 @@ export function onCoachChosen(then: () => void): () => void {
   return () => window.removeEventListener(CHANGED, then);
 }
 
-export type PastReview = { id: string; label: string; model: string; at: string; review: CoachReviewJson };
+export type PastReview = {
+  id: string;
+  label: string;
+  model: string;
+  at: string;
+  review: CoachReviewJson;
+  weightUnit?: "lb" | "kg";
+  liftTargets?: CoachLiftTarget[];
+};
 
 /** What a saved or proposed review says, or `null` when it isn't in the shape the pages show. */
 export function reviewOf(row: Entry): CoachReviewJson | null {
@@ -56,7 +65,20 @@ export function pastReviews(store: Store): PastReview[] {
     .filter((r: Row) => r.kind === "review")
     .flatMap((r: Row) => {
       const review = reviewOf(r as unknown as Entry);
-      return review ? [{ id: r.id, label: text(r.period_label) || "Review", model: text(r.model), at: text(r.generated_utc), review }] : [];
+      if (!review) return [];
+      const weightUnit: "lb" | "kg" = r.weight_unit === "kg" ? "kg" : "lb";
+      const liftTargets = Array.isArray(r.lift_targets) ? (r.lift_targets as CoachLiftTarget[]) : undefined;
+      return [
+        {
+          id: r.id,
+          label: text(r.period_label) || "Review",
+          model: text(r.model),
+          at: text(r.generated_utc),
+          review,
+          weightUnit,
+          ...(liftTargets ? { liftTargets } : {}),
+        },
+      ];
     })
     .sort((a, b) => b.at.localeCompare(a.at));
 }

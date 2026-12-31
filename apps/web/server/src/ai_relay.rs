@@ -51,6 +51,8 @@ const CONTEXT_KEYS: &[&str] = &[
     "wellness",
     "catalogs",
     "activeProgram",
+    "previousReview",
+    "latestCoachReview",
 ];
 
 #[derive(Debug, Deserialize)]
@@ -624,7 +626,10 @@ mod tests {
             "weeklyTraining": {"weeks": []},
             "weeklySetsByMuscle": [{"muscleGroup": "Chest", "setsPerWeek": 9.0}],
             "bodyWeight": {"unit": "lb", "latest": {"date": "2026-11-24", "weight": 182.4}},
-            "wellness": {"periodDays": 28, "sauna": {"sessions": 6, "minutes": 90.0}}
+            "wellness": {"periodDays": 28, "sauna": {"sessions": 6, "minutes": 90.0}},
+            "activeProgram": {"name": "Upper / Lower", "days": []},
+            "previousReview": {"date": "2026-11-17", "periodLabel": "Last 4 weeks", "lifts": []},
+            "latestCoachReview": {"date": "2026-11-24", "periodLabel": "Last 4 weeks", "weightUnit": "lb", "liftTargets": []}
         }))
         .is_ok());
     }

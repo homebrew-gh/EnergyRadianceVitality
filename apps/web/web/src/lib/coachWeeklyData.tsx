@@ -100,6 +100,14 @@ export function WeeklyCoachProvider({ children }: { children: ReactNode }) {
   const { weightLogs, cardioLogs, relayRecords, lastLoadedAt, reload } = history;
   const bodyWeights = useMemo(() => parseBodyWeightLogs(relayRecords), [relayRecords]);
 
+  const activeProgram = useMemo(
+    () =>
+      training.programMaster.activeProgramId
+        ? training.programMaster.programs.find((p) => p.id === training.programMaster.activeProgramId) ?? null
+        : null,
+    [training.programMaster],
+  );
+
   const bundleInput = useMemo<TrainingContextBundleInput>(
     () => ({
       profile,
@@ -122,6 +130,7 @@ export function WeeklyCoachProvider({ children }: { children: ReactNode }) {
       equipmentUnit: weightLoadUnit,
       bodyWeights,
       wellnessRecords: relayRecords,
+      activeProgram,
     }),
     [
       profile,
@@ -141,6 +150,7 @@ export function WeeklyCoachProvider({ children }: { children: ReactNode }) {
       weightLoadUnit,
       bodyWeights,
       relayRecords,
+      activeProgram,
     ],
   );
 
@@ -157,11 +167,14 @@ export function WeeklyCoachProvider({ children }: { children: ReactNode }) {
       set("running", `Writing your coach update for ${label}…`);
       try {
         const input = weeklyBundleInput(bundleInput, week);
+        const priorWeeklyPayload =
+          updates.find((u) => u.weekStart < week.weekStart)?.payload ?? null;
         const analysis = buildAnalysisContext(input, {
           contextLevel,
           periodWeeks: COACH_WEEKLY_CONTEXT_WEEKS,
           todayIso: week.weekEnd,
           newDataSince: week.weekStart,
+          previousReview: priorWeeklyPayload,
         });
         const result = await runCoachReview({
           context: analysis.context,

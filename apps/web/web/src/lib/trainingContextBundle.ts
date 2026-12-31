@@ -17,6 +17,7 @@ import {
   type BodyWeightUnit,
   type FitnessEquipmentPayload,
 } from "./fitnessEquipment";
+import type { FitnessProgram } from "./programTraining";
 import type { StretchRoutine } from "./stretchTraining";
 import type { CardioDayLog, WeightDayLog } from "./trainingHistory";
 import {
@@ -112,6 +113,8 @@ export type TrainingContextBundleInput = {
   bodyWeights?: BodyWeightEntry[];
   /** Relay records holding the phone's wellness logs, for the coach review only. */
   wellnessRecords?: AppDataRecord[];
+  /** Active weekly program, when one is configured. */
+  activeProgram?: FitnessProgram | null;
 };
 
 function mdListSection(title: string, items: string[], emptyMessage: string): string {

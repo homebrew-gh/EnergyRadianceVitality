@@ -708,7 +708,15 @@ export function ProgressTab() {
     routines: weightRoutines,
     cardioRoutines,
     stretchRoutines,
+    programMaster,
   } = useTraining();
+  const activeProgram = useMemo(
+    () =>
+      programMaster.activeProgramId
+        ? programMaster.programs.find((p) => p.id === programMaster.activeProgramId) ?? null
+        : null,
+    [programMaster],
+  );
   const { profile } = useTrainingProfile();
   const { gymMembership, equipment, enabledWeightExercisePackIds } = useEquipment();
   const {
@@ -766,6 +774,7 @@ export function ProgressTab() {
       stretchRoutines,
       weightLogs,
       cardioLogs,
+      activeProgram,
     }),
     [
       profile,
@@ -782,6 +791,7 @@ export function ProgressTab() {
       stretchRoutines,
       weightLogs,
       cardioLogs,
+      activeProgram,
     ],
   );
 

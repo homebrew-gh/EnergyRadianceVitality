@@ -55,6 +55,7 @@ import {
   applyCoachTargetToPrescription,
   evaluateBuilderCoachChecks,
   parseLatestCoachReview,
+  pickCoachTargetForWorkoutItem,
   resolveCoachTarget,
 } from "../lib/coachBuilderSignals";
 import type { CoachLiftTarget } from "../lib/coachReviewSync";
@@ -271,12 +272,20 @@ export function WorkoutEditorPage() {
     routines,
     stretchRoutines,
     cardioRoutines,
+    programMaster,
     loading,
     saving,
     error,
     saveWorkouts,
     reload,
   } = useTraining();
+  const activeProgram = useMemo(
+    () =>
+      programMaster.activeProgramId
+        ? programMaster.programs.find((p) => p.id === programMaster.activeProgramId) ?? null
+        : null,
+    [programMaster],
+  );
   const { equipment, gymMembership, enabledWeightExercisePackIds } = useEquipment();
   const { weightLogs, cardioLogs, relayRecords, lastLoadedAt } = useTrainingHistory();
   const [weightLoadUnit] = useWeightLoadUnit();
@@ -294,16 +303,6 @@ export function WorkoutEditorPage() {
     () => parseLatestCoachReview(relayRecords, exercises),
     [relayRecords, exercises],
   );
-  const coachTargets = useMemo(() => {
-    if (!latestCoachReview || latestCoachReview.isStale || latestCoachReview.byExerciseId.size === 0) {
-      return undefined;
-    }
-    const map = new Map<string, { target: CoachLiftTarget; weightUnit: "lb" | "kg" }>();
-    for (const [exId, target] of latestCoachReview.byExerciseId) {
-      map.set(exId, { target, weightUnit: latestCoachReview.weightUnit });
-    }
-    return map;
-  }, [latestCoachReview]);
   const [coachOpen, setCoachOpen] = useState(false);
   const [coachChecksOpen, setCoachChecksOpen] = useState(false);
   const [aiMeta, setAiMeta] = useState<AiDraftMeta | null>(() => readAiDraftMeta(workoutId));
@@ -315,6 +314,40 @@ export function WorkoutEditorPage() {
   const published = workouts.find((w) => w.id === workoutId);
   const [editor, dispatch] = useReducer(workoutEditorReducer, undefined, () => initialWorkoutEditorState());
   const { name, segments } = editor.draft;
+  const coachTargets = useMemo(() => {
+    if (!latestCoachReview || latestCoachReview.isStale || latestCoachReview.targetsByExerciseId.size === 0) {
+      return undefined;
+    }
+    const exerciseById = new Map(exercises.map((e) => [e.id, e]));
+    const map = new Map<
+      string,
+      { target: CoachLiftTarget; weightUnit: "lb" | "kg"; dupMismatch?: boolean; mismatchReason?: string }
+    >();
+    for (const seg of segments) {
+      for (const item of segmentItems(seg)) {
+        if (item.type !== "weight") continue;
+        const candidates = latestCoachReview.targetsByExerciseId.get(item.exerciseId) ?? [];
+        if (candidates.length === 0) continue;
+        const ex = exerciseById.get(item.exerciseId);
+        const supportsWeight = ex ? exerciseSupportsTargetWeight(ex) : true;
+        const match = pickCoachTargetForWorkoutItem({
+          candidates,
+          workoutName: name,
+          prescription: item.prescription,
+          supportsWeight,
+          weightUnit: latestCoachReview.weightUnit,
+        });
+        if (match.kind !== "matched") continue;
+        map.set(item.id ?? item.exerciseId, {
+          target: match.target,
+          weightUnit: latestCoachReview.weightUnit,
+          ...(match.dupMismatch ? { dupMismatch: true } : {}),
+          ...(match.mismatchReason ? { mismatchReason: match.mismatchReason } : {}),
+        });
+      }
+    }
+    return map.size > 0 ? map : undefined;
+  }, [latestCoachReview, name, segments, exercises]);
   const [baseline, setBaseline] = useState(EMPTY_FINGERPRINT);
   const [loadedId, setLoadedId] = useState<string | null>(null);
   /** The version of the workout that `baseline` is, on ERV's own server. */
@@ -787,12 +820,18 @@ export function WorkoutEditorPage() {
   const applyCoachTargets = () => {
     if (!coachTargets) return;
     let applied = 0;
+    let skippedDup = 0;
     const nextSegments = segments.map((seg) => ({
       ...seg,
       items: segmentItems(seg).map((item) => {
         if (item.type !== "weight") return item;
-        const entry = coachTargets.get(item.exerciseId);
+        const entry =
+          coachTargets.get(item.id ?? item.exerciseId) ?? coachTargets.get(item.exerciseId);
         if (!entry) return item;
+        if (entry.dupMismatch) {
+          skippedDup += 1;
+          return item;
+        }
         const raw = resolveCoachTarget(entry.target, entry.weightUnit);
         if (!raw) return item;
         const ex = exercises.find((e) => e.id === item.exerciseId);
@@ -812,9 +851,18 @@ export function WorkoutEditorPage() {
     }));
     if (applied > 0) {
       dispatch({ type: "replaceSegments", segments: nextSegments });
+      const skipNote =
+        skippedDup > 0
+          ? ` Skipped ${skippedDup} ${skippedDup === 1 ? "lift" : "lifts"} whose target differs from this workout.`
+          : "";
       setMessage({
         tone: "ok",
-        text: `Applied coach targets to ${applied} ${applied === 1 ? "lift" : "lifts"}. Ctrl+Z undoes it.`,
+        text: `Applied coach targets to ${applied} ${applied === 1 ? "lift" : "lifts"}.${skipNote} Ctrl+Z undoes it.`,
+      });
+    } else if (skippedDup > 0) {
+      setMessage({
+        tone: "error",
+        text: `Skipped ${skippedDup} ${skippedDup === 1 ? "lift" : "lifts"} because the target does not match this workout's rep/load scheme. Use inline Apply if you want to override.`,
       });
     }
   };
@@ -856,7 +904,11 @@ export function WorkoutEditorPage() {
       Boolean(
         coachTargets &&
           segments.some((seg) =>
-            segmentItems(seg).some((item) => item.type === "weight" && coachTargets.has(item.exerciseId)),
+            segmentItems(seg).some(
+              (item) =>
+                item.type === "weight" &&
+                (coachTargets.has(item.id ?? item.exerciseId) || coachTargets.has(item.exerciseId)),
+            ),
           ),
       ),
     [coachTargets, segments],
@@ -876,6 +928,8 @@ export function WorkoutEditorPage() {
       weightLogs,
       cardioLogs,
       equipmentUnit: weightLoadUnit,
+      wellnessRecords: relayRecords,
+      activeProgram,
     }),
     [
       profile,
@@ -893,6 +947,8 @@ export function WorkoutEditorPage() {
       weightLogs,
       cardioLogs,
       weightLoadUnit,
+      relayRecords,
+      activeProgram,
     ],
   );
   const showCoachButton = coachMode.mapleEnabled || (SERVER && coachMode.coach === "AGENT");
@@ -1409,6 +1465,7 @@ export function WorkoutEditorPage() {
           bundleInput={bundleInput}
           weightLoadUnit={weightLoadUnit}
           subjectWorkout={{ id: workoutId, name, segments }}
+          latestCoachReview={latestCoachReview}
           onClose={() => setCoachOpen(false)}
           onApplyWorkout={(nextWorkout, meta) => {
             dispatch({

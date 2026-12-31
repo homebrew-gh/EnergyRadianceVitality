@@ -1,6 +1,6 @@
 //! Server-owned coach prompts. The browser cannot replace these.
 
-pub const PROMPT_VERSION: &str = "5";
+pub const PROMPT_VERSION: &str = "6";
 pub const WORKOUT_GUIDE_VERSION: &str = "2";
 pub const PROGRAM_GUIDE_VERSION: &str = "1";
 
@@ -18,6 +18,7 @@ Workout schema (inside ervWorkoutImportVersion: 1 envelope):\n\
   - note: {id, type: \"note\", text}\n\
 - Warm-up sets: place leading {warmup: true, reps, targetReps, weightKg, targetWeightKg} entries before working sets in prescription.sets, and set setCount to the total length of sets. Only use warm-up sets inside straight_sets segments (supersets and circuits run one set per round without warm-ups or per-lift rest).\n\
 - Use context.liftTrends (recentSessions, trend, flags, ruleSuggestion) when setting or progressing loads. Never raise a lift's target weight if it has no recent logged sessions or missed its rep target last session.\n\
+- If context.latestCoachReview is present, respect its headline, nextWeek priorities, and liftTargets (especially action: \"hold\" or hasNewData: false — never raise loads on held lifts).\n\
 - Never prescribe exercises that require equipment missing from context.equipment; only use ids from context.catalogs (or already present in subject.workout). Respect context.profile.movementsToAvoid, context.profile.limitationNotes, context.profile.typicalSessionMinutes, and context.profile.trainingStyles.";
 
 pub fn system_prompt(task: &str, json_object: bool) -> String {
@@ -62,7 +63,7 @@ Rules:\n\
 - Use ONLY exact id values from context.savedWorkouts[].id in workoutIds (empty array for rest days).\n\
 - Respect context.profile.trainingDaysPerWeek (do not exceed it by more than 1 day).\n\
 - Avoid scheduling the exact same workout on consecutive days (including Sunday -> Monday).\n\
-- Consider weeklySetsByMuscle, weeklyTraining, and context.activeProgram if present."
+- Consider weeklySetsByMuscle, weeklyTraining, context.activeProgram, and context.latestCoachReview if present."
         }
         _ => "",
     });
@@ -84,6 +85,8 @@ Do not make medical claims. Advice is training guidance, not a diagnosis.";
 const CONTEXT_GUIDE: &str = "\
 How to read the context:\n\
 - savedWorkouts and savedWeightRoutines are the plan. Each lists the exercises programmed in it.\n\
+- activeProgram, when present, is the athlete's active weekly schedule by day of week. Compare logged sessions against it to spot missed days or muscle-group gaps without penalizing missed lifts.\n\
+- previousReview, when present, summarizes the prior coach review (date, headline, lift targets, and nextWeek actions). Check follow-through, avoid repeating stale advice, and note whether prior targets were hit or missed.\n\
 - liftTrends are computed by ERV from the logs, one row per lift, most-trained first. recentSessions lists the sets done each session, newest first, with avgRir when logged and an estimated one-rep max. planned is the prescription from the saved workouts named in plannedIn (or plannedByWorkout when different workouts prescribe different sets/reps/loads). hasNewData is false when no new session was logged since the previous review or period start — treat it as a missed or unlogged workout: NEVER raise load and NEVER penalize or deload; set target.action to \"hold\" and keep the current planned or last working target. trend, flags, and ruleSuggestion are computed, so trust them over your own arithmetic.\n\
 - ruleSuggestion is the next load from a standard double-progression rule. Follow it unless the flags, RPE, or weekly training give a reason not to, and say that reason.\n\
 - weeklyTraining compares training days in each recent week with plannedDaysPerWeek. weeklySetsByMuscle is the average working sets per week for each muscle group.\n\
@@ -132,7 +135,7 @@ const REVIEW_SHAPE: &str = "\
 Reply with one JSON object with exactly these keys:\n\
 headline: one sentence of at most 25 words with the verdict and the single most important change.\n\
 status: an object with consistency (on_track, behind, ahead, or unknown), progress (improving, flat, slipping, or unknown), and recovery (ok, watch, or unknown).\n\
-lifts: up to 6 objects, most important first, each with name, trend (up, flat, down, or new), next (the next session's load and reps, for example \"185 × 8, 8, 8\"), target (an object with weight in units.weight or null for bodyweight/timed lifts, sets, reps, optional repRangeMin, repRangeMax, perSetReps, rir, durationSeconds, workoutName, and action: \"progress\", \"add_reps\", \"hold\", or \"deload\"), and why (one sentence with numbers).\n\
+lifts: up to 6 lifts (or up to 10 entries when plannedByWorkout shows distinct prescriptions for the same lift across workouts, setting target.workoutName to that workout's exact name), most important first, each with name, trend (up, flat, down, or new), next (the next session's load and reps, for example \"185 × 8, 8, 8\"), target (an object with weight in units.weight or null for bodyweight/timed lifts, sets, reps, optional repRangeMin, repRangeMax, perSetReps, rir, durationSeconds, workoutName, and action: \"progress\", \"add_reps\", \"hold\", or \"deload\"), and why (one sentence with numbers).\n\
 nextWeek: two or three objects, highest impact first, each with action (one sentence the athlete can do) and why (one sentence with numbers).\n\
 wins: zero to three short strings, each backed by a number.\n\
 watchOuts: zero to three objects, each with text and evidence.\n\
@@ -246,6 +249,7 @@ Coaching rules:\n\
 - For each lift, start from ruleSuggestion. Change it only when flags, RPE, weekly training, or body weight give a reason, and give that reason in why.\n\
 - Never raise the load on a lift that missed its rep target last session.\n\
 - If a lift had no new logged sessions recently (for example a missed workout), do not penalize the athlete or raise its load; hold the current target.\n\
+- If the Request includes an athlete check-in note (for example travel, fatigue, soreness, or a missed workout), factor it directly into recovery, watchOuts, and next-session targets without making medical claims.\n\
 - Prefer one change per lift. Do not rewrite the program.\n\
 - Only name lifts that appear in liftTrends, and use their names exactly.\n\
 - consistency: on_track when averageTrainingDaysPerWeek is within 0.5 of plannedDaysPerWeek, behind when lower, ahead when more than 1 higher, unknown when there is no plan.\n\
@@ -299,6 +303,8 @@ mod tests {
         assert!(prompt.contains("units.weight"));
         assert!(prompt.contains("target"));
         assert!(prompt.contains("hasNewData"));
+        assert!(prompt.contains("activeProgram"));
+        assert!(prompt.contains("previousReview"));
         assert!(prompt.contains("\"headline\":\"...\""));
         assert!(prompt.ends_with("Do not wrap it in Markdown fences."));
     }
@@ -349,11 +355,13 @@ mod tests {
         assert!(suggest.contains("ervWorkoutImportVersion"));
         assert!(suggest.contains("subject.workout.id"));
         assert!(suggest.contains("context.catalogs"));
+        assert!(suggest.contains("latestCoachReview"));
         let generate = system_prompt("workout_generate", true);
         assert!(generate.contains("AI · Maple"));
         assert!(generate.contains("targetWeightKg"));
         let plan = system_prompt("plan_suggest", true);
         assert!(plan.contains("context.savedWorkouts"));
         assert!(plan.contains("dayOfWeek"));
+        assert!(plan.contains("latestCoachReview"));
     }
 }

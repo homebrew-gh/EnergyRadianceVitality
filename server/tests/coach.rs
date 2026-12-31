@@ -184,7 +184,7 @@ async fn coach_context_is_what_was_shown() {
     assert!(got.starts_with("event: delta\ndata: Good\ndata: week\n\nevent: delta\ndata:  ✓\n\nevent: done\n"), "{got}");
     assert!(got.contains("\"finishReason\":\"stop\"") && got.contains("\"reasoningChars\":14") && !got.contains("hidden thought"), "{got}");
     let r = w.ts.post("/api/v1/ai/complete", web(&w.owner), &json!({"task": "analysis", "context": {"ervTrainingContextVersion": 1}, "user_prompt": "Hi"})).await;
-    assert_eq!((&r.json["content"], &r.json["model"], &r.json["prompt_version"]), (&json!("Fine."), &json!("m-1"), &json!("5")));
+    assert_eq!((&r.json["content"], &r.json["model"], &r.json["prompt_version"]), (&json!("Fine."), &json!("m-1"), &json!("6")));
     // Nothing of it was kept.
     for t in ["coach_reviews", "drafts", "jobs"] {
         assert_eq!(w.ts.count(&format!("SELECT count(*) FROM {t}")), 0, "{t}");
@@ -354,6 +354,7 @@ async fn maple_authoring_accepts_catalogs_and_program_subject() {
         "context": {
             "ervTrainingContextVersion": 1,
             "today": "2026-12-28",
+            "latestCoachReview": {"date": "2026-12-21", "periodLabel": "Last 4 weeks", "weightUnit": "lb", "liftTargets": []},
             "catalogs": {"exercises": [{"id": "erv-weight-exercise-bench-v1", "name": "Bench Press"}], "stretches": [], "cardio": []}
         },
         "subject": {"workout": {"id": "w-1", "name": "Upper", "segments": []}},
@@ -380,7 +381,9 @@ async fn maple_authoring_accepts_catalogs_and_program_subject() {
             "ervTrainingContextVersion": 1,
             "today": "2026-12-28",
             "savedWorkouts": [{"id": "w-1", "name": "Upper"}],
-            "activeProgram": {"id": "p-1", "name": "Current Week", "days": []}
+            "activeProgram": {"id": "p-1", "name": "Current Week", "days": []},
+            "previousReview": {"date": "2026-12-21", "periodLabel": "Last 4 weeks", "lifts": []},
+            "latestCoachReview": {"date": "2026-12-21", "periodLabel": "Last 4 weeks", "weightUnit": "lb", "liftTargets": []}
         },
         "subject": {"program": {"id": "p-1", "name": "Current Week", "weeklySchedule": []}},
         "user_prompt": "Build a 3-day week.",

@@ -5,13 +5,14 @@ import { parseCoachReviewJson, type CoachReviewJson, type CoachStructuredTarget 
 import {
   COACH_REVIEW_D_TAG,
   liftTargets as matchLiftTargets,
+  normalizeLiftKey,
   parseCoachTargetPrescription,
   type CoachLiftTarget,
   type ParsedCoachTarget,
 } from "./coachReviewSync";
 import { lbToKg, type BodyWeightUnit, type OwnedEquipmentItem } from "./fitnessEquipment";
 import type { TrainingProfilePayload } from "./trainingProfile";
-import { isWarmupSet, splitPrescriptionSets } from "./warmupSets";
+import { effectiveWorkingWeightKg, isWarmupSet, splitPrescriptionSets } from "./warmupSets";
 import { roundWeightKg } from "./workoutPrescriptionHints";
 import { buildWorkoutPreview } from "./workoutPreview";
 import { validateWorkoutProposal, type WorkoutProposalIssue } from "./workoutProposalCheck";
@@ -30,6 +31,7 @@ export type LatestCoachReview = {
   nextWeek: CoachReviewJson["nextWeek"];
   liftTargets: CoachLiftTarget[];
   byExerciseId: Map<string, CoachLiftTarget>;
+  targetsByExerciseId: Map<string, CoachLiftTarget[]>;
   isStale: boolean;
 };
 
@@ -74,8 +76,12 @@ export function parseLatestCoachReview(
     const nextWeek = review?.nextWeek ?? [];
     if (!headline && targets.length === 0 && nextWeek.length === 0) return null;
     const byExerciseId = new Map<string, CoachLiftTarget>();
+    const targetsByExerciseId = new Map<string, CoachLiftTarget[]>();
     for (const t of targets) {
       if (!byExerciseId.has(t.exerciseId)) byExerciseId.set(t.exerciseId, t);
+      const list = targetsByExerciseId.get(t.exerciseId) ?? [];
+      list.push(t);
+      targetsByExerciseId.set(t.exerciseId, list);
     }
     const nowSec = Math.floor(nowMs / 1000);
     const isStale = generatedAtEpochSeconds > 0 && nowSec - generatedAtEpochSeconds > STALE_REVIEW_SECONDS;
@@ -88,6 +94,7 @@ export function parseLatestCoachReview(
       nextWeek,
       liftTargets: targets,
       byExerciseId,
+      targetsByExerciseId,
       isStale,
     };
   } catch {
@@ -172,6 +179,175 @@ export function resolveCoachTarget(
     if (parsed) return parsed;
   }
   return parseCoachTargetPrescription(liftTarget.next, unit);
+}
+
+export function workoutNamesMatch(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): boolean {
+  const ta = a?.trim() ?? "";
+  const tb = b?.trim() ?? "";
+  if (!ta || !tb) return false;
+  if (ta.toLowerCase() === tb.toLowerCase()) return true;
+  const na = normalizeLiftKey(ta);
+  return Boolean(na && na === normalizeLiftKey(tb));
+}
+
+export type WorkoutTargetMatch =
+  | {
+      kind: "matched";
+      target: CoachLiftTarget;
+      parsed: ParsedCoachTarget;
+      scopedByWorkoutName: boolean;
+      dupMismatch: boolean;
+      mismatchReason?: string;
+    }
+  | {
+      kind: "excluded_other_workout";
+      target: CoachLiftTarget;
+      targetWorkoutName: string;
+    }
+  | { kind: "none" };
+
+function currentRepCenterOf(prescription: WorkoutWeightPrescription | undefined): number | null {
+  if (!prescription) return null;
+  if (
+    prescription.repRangeMin != null &&
+    prescription.repRangeMax != null &&
+    prescription.repRangeMin > 0 &&
+    prescription.repRangeMax >= prescription.repRangeMin
+  ) {
+    return (prescription.repRangeMin + prescription.repRangeMax) / 2;
+  }
+  if (prescription.targetReps != null && prescription.targetReps > 0) {
+    return prescription.targetReps;
+  }
+  const { working } = splitPrescriptionSets(prescription);
+  const firstReps = working[0]?.targetReps ?? working[0]?.reps ?? null;
+  return firstReps != null && firstReps > 0 ? firstReps : null;
+}
+
+function targetRepCenterOf(parsed: ParsedCoachTarget): number | null {
+  if (
+    parsed.repRangeMin != null &&
+    parsed.repRangeMax != null &&
+    parsed.repRangeMin > 0 &&
+    parsed.repRangeMax >= parsed.repRangeMin
+  ) {
+    return (parsed.repRangeMin + parsed.repRangeMax) / 2;
+  }
+  return parsed.targetReps != null && parsed.targetReps > 0 ? parsed.targetReps : null;
+}
+
+export function pickCoachTargetForWorkoutItem(options: {
+  candidates: CoachLiftTarget[];
+  workoutName: string;
+  prescription: WorkoutWeightPrescription | undefined;
+  supportsWeight: boolean;
+  weightUnit: "lb" | "kg";
+}): WorkoutTargetMatch {
+  const { candidates, workoutName, prescription, supportsWeight, weightUnit } = options;
+  if (candidates.length === 0) return { kind: "none" };
+
+  const resolveForItem = (candidate: CoachLiftTarget): ParsedCoachTarget | null => {
+    const raw = resolveCoachTarget(candidate, weightUnit);
+    if (!raw) return null;
+    if (supportsWeight) return raw;
+    return raw.targetReps != null || raw.setCount != null || raw.durationSeconds != null
+      ? { ...raw, weightKg: null }
+      : null;
+  };
+
+  // Priority 1: explicit workoutName match
+  for (const candidate of candidates) {
+    if (!workoutNamesMatch(candidate.target?.workoutName, workoutName)) continue;
+    const parsed = resolveForItem(candidate);
+    if (parsed) {
+      return {
+        kind: "matched",
+        target: candidate,
+        parsed,
+        scopedByWorkoutName: true,
+        dupMismatch: false,
+      };
+    }
+  }
+
+  // Priority 2: all candidates explicitly scoped to OTHER workouts
+  const allScoped = candidates.every((c) => Boolean(c.target?.workoutName?.trim()));
+  if (allScoped) {
+    const first = candidates[0]!;
+    return {
+      kind: "excluded_other_workout",
+      target: first,
+      targetWorkoutName: first.target!.workoutName!.trim(),
+    };
+  }
+
+  // Priority 3: unscoped candidate(s) evaluated for DUP compatibility
+  const unscoped = candidates
+    .filter((c) => !c.target?.workoutName?.trim())
+    .map((candidate) => ({ candidate, parsed: resolveForItem(candidate) }))
+    .filter((entry): entry is { candidate: CoachLiftTarget; parsed: ParsedCoachTarget } => entry.parsed != null);
+  if (unscoped.length === 0) return { kind: "none" };
+
+  const currentRepCenter = currentRepCenterOf(prescription);
+  const currentWeightKg = supportsWeight ? effectiveWorkingWeightKg(prescription) : null;
+
+  const evaluated = unscoped.map(({ candidate, parsed }) => {
+    const targetRepCenter = targetRepCenterOf(parsed);
+    const repDiff =
+      currentRepCenter != null && targetRepCenter != null
+        ? Math.abs(currentRepCenter - targetRepCenter)
+        : 0;
+    const repMismatch = currentRepCenter != null && targetRepCenter != null && repDiff > 3;
+
+    const weightRelDiff =
+      supportsWeight &&
+      currentWeightKg != null &&
+      currentWeightKg > 0 &&
+      parsed.weightKg != null &&
+      parsed.weightKg > 0
+        ? Math.abs(parsed.weightKg - currentWeightKg) / currentWeightKg
+        : 0;
+    const weightThreshold = candidate.target?.action === "deload" ? 0.22 : 0.15;
+    const weightMismatch = weightRelDiff > weightThreshold;
+    const dupMismatch = repMismatch || weightMismatch;
+
+    let mismatchReason: string | undefined;
+    if (repMismatch && weightMismatch) {
+      mismatchReason =
+        "Target rep scheme and load differ significantly from this workout's current prescription — review before applying.";
+    } else if (repMismatch) {
+      mismatchReason =
+        "Target rep range differs significantly from this workout's current rep scheme — review before applying.";
+    } else if (weightMismatch) {
+      mismatchReason = `Target load differs by more than ${Math.round(weightRelDiff * 100)}% from this workout's current load — review before applying.`;
+    }
+
+    return {
+      candidate,
+      parsed,
+      dupMismatch,
+      mismatchReason,
+      score: weightRelDiff * 10 + repDiff,
+    };
+  });
+
+  evaluated.sort((a, b) => {
+    if (a.dupMismatch !== b.dupMismatch) return a.dupMismatch ? 1 : -1;
+    return a.score - b.score;
+  });
+
+  const best = evaluated[0]!;
+  return {
+    kind: "matched",
+    target: best.candidate,
+    parsed: best.parsed,
+    scopedByWorkoutName: false,
+    dupMismatch: best.dupMismatch,
+    ...(best.mismatchReason ? { mismatchReason: best.mismatchReason } : {}),
+  };
 }
 
 /** Applies a parsed coach target to a weight prescription while preserving leading warm-up sets and matching rep ranges. */
